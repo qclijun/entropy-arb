@@ -15,6 +15,7 @@ Blocked by:
 
 - 已先认领；新上下文 research agent 在隔离克隆 `/tmp/entropy-spy-contracts-cNcE9H` 工作。
 - 研究分支：`research/spy-contracts-2026-11-07`；资产路径：`.scratch/spy-maker-hedge/research/spy-contracts.md`。只提交研究资产、推送分支、不创建 PR 或合并。
+- 后续[合约准入决定](10-decide-contract-admission.md)附本轮公开事实复核：Arcus 公司行动进入 oracle 的机制已确认；精确经济数量、结算及 RH 专属时段/定价仍有缺口。原研究快照保留，后续复核并未把全部 UNKNOWN 升格为已证明。
 
 ## Answer
 
