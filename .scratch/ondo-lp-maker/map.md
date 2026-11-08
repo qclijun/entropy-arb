@@ -28,6 +28,7 @@ Label: wayfinder:map
 - [比较并核实 SNDK 对冲场所候选](issues/12-verify-hedge-venue.md)：六个候选周末都能交易；Binance 最深最便宜，但用 USDT 计价，费率和准入未知；tradexyz 周末定价与 Ondo 同构；Lighter Core 0 费；entropy 太薄；Coinbase 无数据。持有到周一开盘的对冲误差 p90 为 6–17 bps，样本不足以排序。
 - [核实周末对冲条件与周一开盘基差风险](issues/03-verify-weekend-hedge.md)：Lighter Core 周末可以对冲（价差 0.73 bps、0 费）；真正的跳变点是周日 20:00 ET 切回 Pyth 隔夜价，未对冲库存变动中位 |290| bps，对冲后的基差变化中位 |2.7| bps；Ondo 一直比 Lighter Core 低约 8 bps。
 - [决定执行核心模块边界](issues/05-decide-core-seams.md)：新建核心包，不改造现有 taker 引擎；策略是纯函数，输出每侧期望挂单和对冲目标量；成交以 REST 按 fill id 去重为准；同侧重挂先撤后下；账本是 SQLite 只追加事件表，只推导净库存；风险按"已成交 + 未终态挂单"最坏情况算；SPY 工单 08 改为对齐本核心。
+- [决定挂单规则](issues/06-decide-quote-rules.md)：首版只挂周末，SNDK 双边各一张 post-only 单；挂在 0–5 bps 带内、比最优价至少差一档，前方他人深度 ≥ impact 数量，避免自我影响周末 oracle；超出容差带才跟价，位置失效立即撤单；库存到上限只停加仓侧；越过依赖 11 关闭，11 答复冲突时重开。
 
 ## Not yet specified
 

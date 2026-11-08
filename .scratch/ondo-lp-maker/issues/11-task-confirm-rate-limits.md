@@ -3,7 +3,7 @@
 Type: task
 Label: wayfinder:task
 Status: open
-Assignee:
+Assignee: qclijun（HITL：用户发送询问）
 Parent: [规划 Ondo 流动性池挂单 × Lighter 对冲策略](../map.md)
 Blocked by: 
 
@@ -16,3 +16,49 @@ Blocked by:
 来自[核实 Ondo Perps 交易 API 与保证金规则](01-verify-ondo-trading-api.md)的 UNKNOWN。如果限频是 1 次/秒，一次双边重挂（撤 2 + 挂 2）约需 4 秒，会直接约束挂单规则。HITL：需要用户联系支持或授权使用沙盒，本票不在主网下单。
 
 ## Comments
+
+- 2026-11-09 起草询问稿（下方英文），由用户通过 Ondo 支持渠道发出；收到答复后把原文和来源贴在本票。除原 ⑨ 项外，补问了周末定价切换时刻和 impact 价数量参数（API 研究 #31、#34），因为工单 06 的挂单规则依赖这两点。
+
+```text
+Subject: API trading questions — Perps liquidity rewards (market making)
+
+Hi Ondo Perps team,
+
+We have a verified non-US account and plan to provide passive liquidity on
+Perps (starting with SNDK-USD.P) for the USDC Rewards liquidity pool, quoting
+via the REST API with post-only orders. Before going live we'd like to confirm
+the following so we stay within limits and the program rules:
+
+Rate limits & orders
+1. Perps order/cancel rate limit: the Public Beta page says 1 request/second
+   by default, while the Spot API guide says 30 actions/s (burst 60), shared
+   between Spot and Perps. Which applies to Perps today? Can it be raised for
+   market makers, and how do we apply?
+2. Maximum number of open orders per account (and per market)?
+3. Perps minimum order size and minimum notional per market?
+4. Is the margin reserved for a resting order computed at the order's limit
+   price or at the mark price?
+5. If a post-only order would cross one of our own resting orders, is it
+   rejected (post_only_has_match), or handled by self-trade prevention?
+
+Rewards & compliance
+6. We plan to keep one order per side within 0-5 bps of mid, typically one tick or
+   more behind the best bid/ask, and re-quote when mid moves (minimum resting
+   time of several seconds). Is this consistent with your spoofing/layering
+   rules? Is there a minimum resting time or a re-quote frequency you
+   consider abusive?
+7. Are bid and ask scored as separate pools (each with half of the market's
+   budget) or combined into one score?
+8. Is a sub-account scored separately or combined with its main account? We
+   intend to use a single account only.
+9. What value of k is used in e^(-k x distance), and how does it combine with
+   the 85/10/5 band split (separate pools per band, or one global score)?
+
+Weekend pricing
+10. At what exact times (with timezone) does the oracle switch from the
+    external feed to the internal weekend oracle and back?
+11. Is the impact price used by the weekend oracle computed with the
+    `impactPriceQuoteSize` returned by /v1/markets (currently 1000 USDC)?
+
+Thank you!
+```
