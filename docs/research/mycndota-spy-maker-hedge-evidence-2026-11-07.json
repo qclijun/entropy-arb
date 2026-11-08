@@ -1,0 +1,51 @@
+{
+  "retrieved_on": "2026-11-07",
+  "source": "https://x.com/mycndota/status/2117639722621354132",
+  "published_at_utc": "2026-11-03T15:27:08Z",
+  "quoted_source": "https://x.com/mycndota/status/2117584587211866489",
+  "quoted_published_at_utc": "2026-11-03T11:48:03Z",
+  "images": [
+    "https://pbs.twimg.com/media/HWNd7K-boAEcviB.jpg?name=orig",
+    "https://pbs.twimg.com/media/HWMr4odaEAEFSWx.jpg?name=orig"
+  ],
+  "provenance": "Manual transcription of the author's summary image, not exchange fill evidence",
+  "columns": ["row_id", "entry_beijing", "exit_beijing", "arcus_direction", "each_leg_notional_usd", "holding_minutes", "pnl_bps_as_shown", "pnl_usd_as_shown", "arcus_turnover_usd"],
+  "rows": [
+    [31, "2026-11-02T14:27", "2026-11-02T15:20", "short", 5000, 53, 0.66, 0.33, 10000],
+    [32, "2026-11-02T16:00", "2026-11-02T16:10", "long", 5000, 11, 1.05, 0.53, 10000],
+    [33, "2026-11-03T10:24", "2026-11-03T10:27", "long", 5000, 3, 0.27, 0.13, 10000],
+    [34, "2026-11-03T14:40", "2026-11-03T15:13", "long", 10000, 33, -1.46, -1.46, 20000],
+    [35, "2026-11-03T15:14", "2026-11-03T16:01", "short", 10000, 47, -1.54, -1.54, 20000]
+  ],
+  "transcription_note": "Row 32 displays 11 holding minutes even though its minute-resolution endpoints differ by 10 minutes; preserve the displayed values. Underlying seconds are unavailable.",
+  "checks": {
+    "total_pnl_usd": -2.01,
+    "arcus_turnover_usd": 70000,
+    "summed_entry_notional_usd": 35000,
+    "pnl_5000_subsample_usd": 0.99,
+    "pnl_10000_subsample_usd": -3.0,
+    "cost_usd_per_100k_arcus_volume": 2.8714285714,
+    "pnl_bps_per_arcus_volume": -0.2871428571,
+    "pnl_bps_per_summed_entry_notional": -0.5742857143
+  },
+  "scope_limits": ["Author-provided summaries only", "No authenticated account audit", "No complete open-position equity or funding ledger", "Five rounds with varying size and conditions"],
+  "clarification_replies": [
+    "https://x.com/mycndota/status/2117764216052670571",
+    "https://x.com/mycndota/status/2117772221100032319",
+    "https://x.com/mycndota/status/2117785234309882061"
+  ],
+  "rh_official_source": "https://docs.lighter.xyz/developers/robinhood-chain/overview.md",
+  "arcus_current_spy_fee_schedule": {
+    "source": "https://api.arcus.xyz/v1/markets/feeSchedules",
+    "market_id": 23,
+    "base_maker_bps": 0,
+    "base_taker_bps": 2.25,
+    "vip_maker_bps": -0.2,
+    "max_maker_bps": -0.3,
+    "tier_threshold_source": "https://api.arcus.xyz/v1/feetiers",
+    "vip_30day_volume_usd": 500000000,
+    "max_30day_volume_usd": 1500000000,
+    "author_actual_tier": "UNKNOWN",
+    "historical_2026_11_03_schedule": "UNKNOWN"
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "retrieved_on": "2026-11-07",
+  "source": "https://x.com/ApriloneHS/status/2118225549655236761",
+  "author": "ApriloneHS",
+  "published_at_utc": "2026-11-05T06:15:00Z",
+  "retrieval": "agent-reach twitter thread, read-only; source images downloaded and visually inspected",
+  "provenance_limit": "Manual transcription of author-created summary images, not original exchange fills. No independent proof of realized account returns.",
+  "image_sources": [
+    "https://pbs.twimg.com/media/HWVwaXrbcAAzgUt.jpg?name=orig",
+    "https://pbs.twimg.com/media/HWVwcGgbcAAuOaV.jpg?name=orig"
+  ],
+  "disclosures": {
+    "fees_included": true,
+    "funding_included": false,
+    "arcus_round_trip_count_rule": "One closing event counts as one round trip; equal weight per event",
+    "arcus_actual_max_single_order_usd": 670,
+    "arcus_larger_capacity_claims": "Estimated from late-October Lighter book; not verified by live trades at those sizes",
+    "arcus_excludes_other_removed_symbols": true,
+    "ondo_includes_removed_symbols_with_closed_samples": ["COIN", "META", "XAG", "AAPL", "MSFT"]
+  },
+  "arcus_columns": ["symbol", "closed_events", "mean_profit_bps_ex_funding", "win_percent_rounded"],
+  "arcus_rows": [
+    ["AMD", 50, 4.92, 92],
+    ["SNDK", 92, 2.54, 76],
+    ["NVDA", 211, 2.50, 86],
+    ["SPY", 81, 1.88, 81],
+    ["AAPL", 63, 1.73, 68],
+    ["CRCL", 726, 1.50, 69],
+    ["QQQ", 80, 0.68, 63]
+  ],
+  "ondo_columns": ["symbol", "opening_events", "closed_events", "mean_profit_bps_ex_funding", "win_percent_rounded"],
+  "ondo_rows": [
+    ["GOOGL", 18, 6, 7.52, 100],
+    ["TSLA", 2, 0, null, null],
+    ["CRCL", 2, 1, 21.29, 100],
+    ["SNDK", 5, 3, 8.81, 100],
+    ["AMD", 40, 12, 6.57, 75],
+    ["SPCX", 2, 0, null, null],
+    ["QQQ", 3, 2, 3.62, 100],
+    ["XAU", 2, 0, null, null],
+    ["SPY", 1, 0, null, null],
+    ["COIN", 1, 1, -9.05, 0],
+    ["META", 1, 2, -13.77, 0],
+    ["XAG", 2, 1, -8.56, 0],
+    ["AAPL", 4, 2, -0.40, 50],
+    ["MSFT", 1, 1, -6.50, 0]
+  ],
+  "arithmetic_checks": {
+    "arcus_event_count": 1303,
+    "arcus_mean_from_rounded_rows_bps": 1.8509976976,
+    "arcus_win_rate_limit": "Rounded row win percentages do not establish exact underlying win counts",
+    "ondo_event_count": 31,
+    "ondo_mean_from_rounded_rows_bps": 4.0796774194,
+    "ondo_inferred_wins": 22,
+    "ondo_inferred_win_percent": 70.9677419355
+  },
+  "author_replies": [
+    {"url": "https://x.com/ApriloneHS/status/2118230270222758235", "summary": "Author says results are live trading; no independent account evidence in this reply"},
+    {"url": "https://x.com/ApriloneHS/status/2118246515412291909", "summary": "Author says Rust improvement mainly addresses high p99; usual latency improves little"}
+  ]
+}
