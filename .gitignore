@@ -8,8 +8,12 @@ logs/
 *.log
 *.pid
 *.lock
-# agent 临时工作区：API 快照、原始 CSV、HANDOFF/审查记录，不进仓库
-.scratch/
+# agent 临时工作区：API 快照、原始 CSV、HANDOFF/审查记录，不进仓库；地图与工单例外
+.scratch/**
+!.scratch/*/
+!.scratch/*/map.md
+!.scratch/*/issues/
+!.scratch/*/issues/*.md
 
 # python
 __pycache__/
