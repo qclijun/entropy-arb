@@ -31,6 +31,7 @@ Label: wayfinder:map
 - [决定挂单规则](issues/06-decide-quote-rules.md)：首版只挂周末，SNDK 双边各一张 post-only 单；挂在 0–5 bps 带内、比最优价至少差一档，前方他人深度 ≥ impact 数量，避免自我影响周末 oracle；超出容差带才跟价，位置失效立即撤单；库存到上限只停加仓侧；越过依赖 11 关闭，11 答复冲突时重开。
 - [计算周日切换时点盘口深度与 Ondo 资金费历史](issues/13-task-switch-depth-funding.md)：周日 17:00 EST 起（切换前 3 小时）Ondo 三个市场 0–5 bps 深度中位降到平时的 13–20%，20:00 时较薄一侧只剩 $0.1–2k（仅一次样本）；Lighter Core 深度没有采样；Ondo 工作日资金费固定在 0.063 bps/h，SNDK 每个周末合计 −15 到 +18 bps（Lighter Core 为 −1 到 +4），跨所净资金费与对冲误差同一量级。
 - [决定对冲场所、库存与对冲规则](issues/07-decide-inventory-hedge.md)：只用 Lighter Core，逐笔对冲（WS 先触发、REST 核对，按基础币数量对齐，IOC 限 mid ± 5 bps）；新增持仓上限 $15k 控制停挂加仓侧，库存上限即对冲死区；周日只撤单、带已对冲两腿过切换，下一交易日用 Ondo maker 平仓，15:30 ET 用 taker 兜底。
+- [决定风控与 kill switch](issues/08-decide-risk-killswitch.md)：四级动作 L1 暂停市场（自动恢复）/ L2 停止挂单 / L3 强制平仓 / HALT，任何一级都不拦对冲；对冲失败或周日 19:45 ET 未确认对冲时，Ondo 只减到与 Lighter 匹配；周亏 $100、累计 $300；两所各按 40% 占用备资金，超过 60% 进 L2，强平即 HALT；`decide` 增加平仓目标量；L2 及以上推送 Telegram。
 
 ## Not yet specified
 
