@@ -30,6 +30,7 @@ Label: wayfinder:map
 - [决定执行核心模块边界](issues/05-decide-core-seams.md)：新建核心包，不改造现有 taker 引擎；策略是纯函数，输出每侧期望挂单和对冲目标量；成交以 REST 按 fill id 去重为准；同侧重挂先撤后下；账本是 SQLite 只追加事件表，只推导净库存；风险按"已成交 + 未终态挂单"最坏情况算；SPY 工单 08 改为对齐本核心。
 - [决定挂单规则](issues/06-decide-quote-rules.md)：首版只挂周末，SNDK 双边各一张 post-only 单；挂在 0–5 bps 带内、比最优价至少差一档，前方他人深度 ≥ impact 数量，避免自我影响周末 oracle；超出容差带才跟价，位置失效立即撤单；库存到上限只停加仓侧；越过依赖 11 关闭，11 答复冲突时重开。
 - [计算周日切换时点盘口深度与 Ondo 资金费历史](issues/13-task-switch-depth-funding.md)：周日 17:00 EST 起（切换前 3 小时）Ondo 三个市场 0–5 bps 深度中位降到平时的 13–20%，20:00 时较薄一侧只剩 $0.1–2k（仅一次样本）；Lighter Core 深度没有采样；Ondo 工作日资金费固定在 0.063 bps/h，SNDK 每个周末合计 −15 到 +18 bps（Lighter Core 为 −1 到 +4），跨所净资金费与对冲误差同一量级。
+- [决定对冲场所、库存与对冲规则](issues/07-decide-inventory-hedge.md)：只用 Lighter Core，逐笔对冲（WS 先触发、REST 核对，按基础币数量对齐，IOC 限 mid ± 5 bps）；新增持仓上限 $15k 控制停挂加仓侧，库存上限即对冲死区；周日只撤单、带已对冲两腿过切换，下一交易日用 Ondo maker 平仓，15:30 ET 用 taker 兜底。
 
 ## Not yet specified
 
