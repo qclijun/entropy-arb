@@ -2,7 +2,7 @@
 
 Type: task
 Label: wayfinder:task
-Status: open
+Status: resolved
 Assignee: qclijun（HITL：用户发送询问）
 Parent: [规划 Ondo 流动性池挂单 × Lighter 对冲策略](../map.md)
 Blocked by: 
@@ -46,3 +46,8 @@ Thank you!
   - ⑩ **周末切换时刻**：按时刻表（周五/周日 20:00 ET），03 与 13 的数据吻合。
   - ⑪ **impact 数量**：按 `/v1/markets` 的 `impactPriceQuoteSize`（当前 1000）。
   - 本票保持 open，只等 ⑥ 合规答复（HITL：用户发送）。答复前按 06 规则 9 只做小额实盘；10 的扩量条件 3 也等它。
+- 2026-11-13 用户转述 Ondo 支持答复：上述挂单方式（每侧一张 post-only、mid 0–5 bps、通常比最优价差一档以上、随 mid 重挂、最短驻留数秒）不违反 spoofing/layering 规则。答复原文与来源尚未贴入，收到后补在本条下。
+
+## Answer
+
+Ondo 确认合规（⑥）：按 06 的挂单规则做，不构成 spoofing/layering，无需改规则。06 规则 9 的门槛解除，10 的扩量条件 3 满足。其余各问按 2026-11-12 用户决定落定（见上），不再等答复：限频按 30 次/秒配置、以 HTTP 429 为准；最小名义额 $10、数量按 0.001 取整。10 扩量条件 4（"11 已确认限频与最小单量"）据此视为满足，实盘中出现 429 或最小单量被拒时按 08 处理并回到本票。
