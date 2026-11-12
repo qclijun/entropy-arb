@@ -14,7 +14,10 @@ SCHEMA: Dict[str, Any] = {
     "maker": {"instance": str, "market": str, "ledger": str},
     "quote": {"d_target_bps": float, "size_usd": float},
     "sim": {"qty_step": float, "min_notional_usd": float, "price_tick": float},
-    "replay": {"depth_csv": str, "trades_csv": str},
+    "hedge": {"market": str, "slip_bps": float, "push_confirm_sec": float},
+    "sim_hedge": {"qty_step": float, "min_qty": float, "min_notional_usd": float,
+                  "price_tick": float, "top_notional_usd": float},
+    "replay": {"depth_csv": str, "trades_csv": str, "hedge_book_csv": str},
 }
 
 
@@ -38,7 +41,8 @@ def load_maker_config(path: str) -> Tuple[Dict[str, Any], str]:
     _require(raw, SCHEMA)
     digest = hashlib.sha256(json.dumps(raw, sort_keys=True).encode()).hexdigest()
     cfg_dir = os.path.dirname(os.path.abspath(path))
-    for section, key in (("maker", "ledger"), ("replay", "depth_csv"), ("replay", "trades_csv")):
+    for section, key in (("maker", "ledger"), ("replay", "depth_csv"), ("replay", "trades_csv"),
+                         ("replay", "hedge_book_csv")):
         if raw[section][key] != ":memory:":
             raw[section][key] = _resolve_data_path(raw[section][key], cfg_dir)
     return raw, digest

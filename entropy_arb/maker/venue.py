@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import List, Optional, Protocol, Tuple
+from typing import Callable, List, Optional, Protocol, Tuple
 
 from entropy_arb.book import OrderBook
 
@@ -18,6 +18,7 @@ UNKNOWN = "unknown"  # timed out; the order may or may not exist
 
 # query_order() states
 OPEN, FILLED, CANCELED, REJECTED = "open", "filled", "canceled", "rejected"
+TERMINAL = (FILLED, CANCELED, REJECTED)
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,7 @@ class MarketMeta:
     qty_step: float
     min_notional: float
     price_tick: float
+    min_qty: float = 0.0  # venue minimum base amount, if any
 
     def round_px(self, px: float, up: bool) -> float:
         """Snap to the tick grid; `up` rounds toward +inf (asks), else toward -inf (bids)."""
@@ -53,6 +55,10 @@ class Fill:
     qty: float
     ts: float
 
+    @property
+    def signed_qty(self) -> float:
+        return self.qty if self.side == "buy" else -self.qty
+
 
 @dataclass(frozen=True)
 class OrderStatus:
@@ -62,13 +68,16 @@ class OrderStatus:
 
 
 class Venue(Protocol):
-    # shortcut: cancel-all, margin, dead-man heartbeat and pushes join the contract
-    # with the tickets that first use them (04/06/12)
+    # shortcut: cancel-all, margin, dead-man heartbeat and book pushes join the
+    # contract with the tickets that first use them (04/06/12)
     name: str
 
     def meta(self, market: str) -> MarketMeta: ...
 
     def book(self, market: str) -> OrderBook: ...
+
+    # private fill push: early trigger only, unordered, no replay after a disconnect
+    def subscribe_fills(self, cb: Callable[[Fill], None]) -> None: ...
 
     async def place(self, req: OrderRequest) -> str: ...
 

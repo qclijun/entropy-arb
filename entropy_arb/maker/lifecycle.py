@@ -12,11 +12,10 @@ from typing import Any, Callable, Dict
 
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.strategy import Desired, Quote
-from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, REJECTED, UNKNOWN,
+from entropy_arb.maker.venue import (ACCEPTED, FILLED, REJECTED, TERMINAL, UNKNOWN,
                                      Fill, OrderRequest, Venue)
 
 LIVE, PARTIAL, CANCEL_PENDING = "live", "partial", "cancel_pending"
-TERMINAL = (FILLED, CANCELED, REJECTED)
 
 
 @dataclass

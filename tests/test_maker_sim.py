@@ -6,8 +6,8 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from entropy_arb.maker.sim import SimVenue  # noqa: E402
-from entropy_arb.maker.venue import (ACCEPTED, REJECTED_POST_ONLY,  # noqa: E402
-                                     MarketMeta, OrderRequest)
+from entropy_arb.maker.venue import (ACCEPTED, REJECTED_POST_ONLY, UNKNOWN,  # noqa: E402
+                                     Fill, MarketMeta, OrderRequest, OrderStatus)
 
 META = MarketMeta(qty_step=0.001, min_notional=10.0, price_tick=0.01)
 BINS = ("0_1", "1_2", "2_3", "3_4", "4_5", "5_10", "10_25")
@@ -79,3 +79,64 @@ def test_cancelled_order_no_longer_fills():
     assert run(sim.fetch_fills("SNDK", None))[0] == []
     assert run(sim.query_order("c1")).state == "canceled"
     assert run(sim.query_order("nope")) is None
+
+
+# ---- hedge venue: IOC against the top of book, pushed fills ----
+
+HMETA = MarketMeta(qty_step=0.0001, min_notional=10.0, price_tick=0.01, min_qty=0.0035)
+
+
+def hedge_sim(top_notional=1000.0):
+    sim = SimVenue({"SNDK": HMETA}, name="lighter")
+    sim.set_top("SNDK", bid=999.9, ask=1000.1, notional=top_notional, ts=0.0)
+    return sim
+
+
+def ioc(coid, side, px, qty):
+    return OrderRequest(coid=coid, market="SNDK", side=side, px=px, qty=qty, post_only=False)
+
+
+def test_ioc_fills_within_limit_and_cancels_the_rest():
+    sim = hedge_sim(top_notional=1000.1)               # exactly 1.0 SNDK at the ask
+    assert run(sim.place(ioc("h1", "buy", 1000.6, 1.5))) == ACCEPTED
+    assert run(sim.query_order("h1")) == OrderStatus("h1", "canceled", 1.0)
+    (f,), _ = run(sim.fetch_fills("SNDK", None))
+    assert (f.side, f.px, f.qty) == ("buy", 1000.1, 1.0)
+    assert run(sim.place(ioc("h2", "buy", 1000.6, 0.5))) == ACCEPTED  # top consumed
+    assert run(sim.query_order("h2")) == OrderStatus("h2", "canceled", 0.0)
+    assert run(sim.place(ioc("h3", "sell", 1000.0, 0.5))) == ACCEPTED  # bid 999.9 < limit
+    assert run(sim.query_order("h3")).filled_qty == 0.0
+
+
+def test_fills_are_pushed_before_rest_shows_them():
+    sim = make_sim()
+    pushed = []
+    sim.subscribe_fills(pushed.append)
+    run(sim.place(req("c1", "buy", 999.8, qty=0.05)))
+    sim.on_trade("SNDK", ts=5.0, px=999.0, notional=1e6, aggressor="sell", rest_delay=3.0)
+    assert [f.coid for f in pushed] == ["c1"]
+    assert run(sim.fetch_fills("SNDK", None))[0] == []           # REST lags
+    sim.now = 8.0
+    assert [f.fill_id for f in run(sim.fetch_fills("SNDK", None))[0]] == [pushed[0].fill_id]
+
+
+def test_injected_missed_and_phantom_pushes():
+    sim = make_sim()
+    pushed = []
+    sim.subscribe_fills(pushed.append)
+    run(sim.place(req("c1", "buy", 999.8, qty=0.05)))
+    sim.on_trade("SNDK", ts=5.0, px=999.0, notional=1e6, aggressor="sell", push=False)
+    assert pushed == [] and len(run(sim.fetch_fills("SNDK", None))[0]) == 1
+    sim.push_phantom(Fill("ghost", "c1", "SNDK", "buy", 999.8, 0.01, 6.0))
+    assert [f.fill_id for f in pushed] == ["ghost"]
+    assert abs(run(sim.position("SNDK")) - 0.05) < 1e-12              # phantom never happened
+
+
+def test_injected_unknown_place_result():
+    sim = hedge_sim()
+    sim.inject_unknown(executed=True)
+    assert run(sim.place(ioc("h1", "buy", 1000.6, 0.5))) == UNKNOWN
+    assert run(sim.query_order("h1")).filled_qty == 0.5
+    sim.inject_unknown(executed=False)
+    assert run(sim.place(ioc("h2", "buy", 1000.6, 0.5))) == UNKNOWN
+    assert run(sim.query_order("h2")) is None

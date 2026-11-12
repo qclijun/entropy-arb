@@ -1,14 +1,22 @@
-"""One market's core loop: pull fills -> ledger -> decide -> lifecycle."""
+"""One market's core loop: fills -> ledger -> hedge -> decide -> lifecycle.
+
+Inventory is only what the REST pull booked. A pushed fill counts toward the
+hedge target at once as unconfirmed; it leaves that set when REST books it.
+After `push_confirm_sec` without it, the order is queried: if the venue's
+filled quantity exceeds what is booked, REST is just slow and we keep waiting;
+otherwise the push is dropped and the target falls back to REST (REST wins).
+"""
 from __future__ import annotations
 
 import os
 import subprocess
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
+from entropy_arb.maker.hedge import Hedger
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.lifecycle import Lifecycle
 from entropy_arb.maker.strategy import decide
-from entropy_arb.maker.venue import Venue
+from entropy_arb.maker.venue import Fill, Venue
 
 
 def git_commit() -> str:
@@ -29,19 +37,52 @@ def record_run(ledger: Ledger, ts: float, cfg: Dict[str, Any], cfg_hash: str) ->
 
 
 class Core:
-    def __init__(self, venue: Venue, ledger: Ledger, cfg: Dict[str, Any],
+    def __init__(self, venue: Venue, hedge_venue: Venue, ledger: Ledger, cfg: Dict[str, Any],
                  clock: Callable[[], float]) -> None:
-        self.venue, self.ledger, self.cfg = venue, ledger, cfg
+        self.venue, self.ledger, self.cfg, self.clock = venue, ledger, cfg, clock
         self.market = cfg["maker"]["market"]
-        self.lifecycle = Lifecycle(venue, ledger, self.market, cfg["maker"]["instance"], clock)
+        instance = cfg["maker"]["instance"]
+        self.lifecycle = Lifecycle(venue, ledger, self.market, instance, clock)
+        self.hedger = Hedger(hedge_venue, ledger, cfg["hedge"]["market"], instance, clock,
+                             cfg["hedge"]["slip_bps"])
         # shortcut: cursor lives in memory; ticket 04 restores it on restart
         self._cursor: Optional[str] = None
+        self._unconfirmed: Dict[str, Tuple[Fill, float]] = {}  # fill id -> (pushed fill, received)
+        venue.subscribe_fills(self._on_push)
+
+    def _on_push(self, f: Fill) -> None:
+        # shortcut: replay steps after every event; a live loop must also wake on this push
+        if f.market == self.market and not self.ledger.has_fill(self.venue.name, f.fill_id):
+            self._unconfirmed[f.fill_id] = (f, self.clock())
+            self.ledger.append("fill_push", ts=self.clock(), market=self.market,
+                               venue=self.venue.name, coid=f.coid, push_fill_id=f.fill_id,
+                               side=f.side, qty=f.qty)
+
+    async def _expire_pushes(self) -> None:
+        now, window = self.clock(), self.cfg["hedge"]["push_confirm_sec"]
+        for fid, (f, seen) in list(self._unconfirmed.items()):
+            if now - seen <= window:
+                continue
+            st = await self.venue.query_order(f.coid)
+            unbooked = (st.filled_qty if st else 0.0) - self.ledger.filled(self.venue.name, f.coid) \
+                - sum(g.qty for gid, (g, _) in self._unconfirmed.items() if g.coid == f.coid and gid != fid)
+            if unbooked >= f.qty - self.venue.meta(self.market).qty_step / 2:
+                self._unconfirmed[fid] = (f, now)  # venue confirms the fill; REST lags
+                continue
+            del self._unconfirmed[fid]
+            self.ledger.append("push_dropped", ts=now, market=self.market, venue=self.venue.name,
+                               coid=f.coid, push_fill_id=fid)
 
     async def step(self) -> None:
         fills, self._cursor = await self.venue.fetch_fills(self.market, self._cursor)
         for f in fills:
-            if self.ledger.append("fill", ts=f.ts, market=self.market, venue=self.venue.name,
-                                  coid=f.coid, fill_id=f.fill_id, side=f.side, px=f.px, qty=f.qty):
+            self._unconfirmed.pop(f.fill_id, None)
+            if self.ledger.book_fill(self.venue.name, f):
                 self.lifecycle.on_fill(f)
+        await self._expire_pushes()
+        exposure = self.ledger.inventory(self.market, self.venue.name) + sum(
+            f.signed_qty for f, _ in self._unconfirmed.values())
+        note = {"unconfirmed_fills": sorted(self._unconfirmed)} if self._unconfirmed else {}
+        await self.hedger.step(-exposure, **note)
         book = self.venue.book(self.market)
         await self.lifecycle.apply(decide(book, self.venue.meta(self.market), self.cfg["quote"]))

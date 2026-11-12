@@ -1,16 +1,21 @@
-"""Simulated passive venue replaying sampled depth and public trades.
+"""Simulated venue for replay and fault injection.
 
-The book holds other participants only, synthesised from the depth sampler's
-bps bins. Our resting order fills when a public trade from the opposite
-aggressor prints at or through our price.
+As the passive venue, the book holds other participants only, synthesised from
+the depth sampler's bps bins, and our resting order fills when a public trade
+from the opposite aggressor prints at or through our price. As the hedge venue,
+the book is the recorded top of book and IOC orders take from it.
+
+Fills are pushed to subscribers at once and become visible to the REST pull
+after an optional delay; missed pushes, phantom pushes and unknown place
+results can be injected.
 """
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from entropy_arb.book import OrderBook, floor_step
 from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, OPEN, REJECTED,
-                                     REJECTED_POST_ONLY, Fill, MarketMeta,
+                                     REJECTED_POST_ONLY, UNKNOWN, Fill, MarketMeta,
                                      OrderRequest, OrderStatus)
 
 BINS = ((0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 10), (10, 25))  # bps from mid
@@ -24,14 +29,26 @@ class _Order:
 
 
 class SimVenue:
-    name = "sim"
-
-    def __init__(self, metas: Dict[str, MarketMeta]) -> None:
+    def __init__(self, metas: Dict[str, MarketMeta], name: str = "sim") -> None:
+        self.name = name
+        self.now = 0.0  # replay clock; advanced by every replay input
         self._metas = metas
         self._books = {m: OrderBook() for m in metas}
         self._orders: Dict[str, _Order] = {}
-        self._fills: List[Fill] = []
+        self._fills: List[Tuple[float, Fill]] = []  # (visible to REST from, fill)
         self._pos = {m: 0.0 for m in metas}
+        self._subs: List[Callable[[Fill], None]] = []
+        self._unknown: Optional[bool] = None  # next place() times out; order executed?
+
+    def _fill(self, o: _Order, px: float, q: float, *, push: bool = True, rest_delay: float = 0.0) -> None:
+        r = o.req
+        o.filled += q
+        self._pos[r.market] += q if r.side == "buy" else -q
+        f = Fill(f"{self.name}-{len(self._fills) + 1}", r.coid, r.market, r.side, px, q, self.now)
+        self._fills.append((self.now + rest_delay, f))
+        if push:
+            for cb in self._subs:
+                cb(f)
 
     # ---- replay inputs (not part of the venue contract) ----
     def set_depth(self, market: str, row: Dict[str, str], ts: float) -> None:
@@ -54,9 +71,21 @@ class SimVenue:
                 px = meta.round_px(mid * (1 + sign * d / 1e4), up=sign > 0)
                 levels[px] = levels.get(px, 0.0) + notional / px
         book.ready = True
-        book.last_update_ts = book.alive_ts = ts
+        book.last_update_ts = book.alive_ts = self.now = ts
 
-    def on_trade(self, market: str, *, ts: float, px: float, notional: float, aggressor: str) -> None:
+    def set_top(self, market: str, *, bid: float, ask: float, notional: float, ts: float) -> None:
+        """Hedge venue book: `notional` USD resting at each side of the recorded touch."""
+        # shortcut: one level per side; real Lighter SNDK has ~$0.7-1.1M within 25 bps
+        book = self._books[market]
+        book.bids = {bid: notional / bid}
+        book.asks = {ask: notional / ask}
+        book.ready = True
+        book.last_update_ts = book.alive_ts = self.now = ts
+
+    def on_trade(self, market: str, *, ts: float, px: float, notional: float, aggressor: str,
+                 push: bool = True, rest_delay: float = 0.0) -> None:
+        """A public trade; `push=False` injects a missed push, `rest_delay` a lagging REST."""
+        self.now = ts
         step = self._metas[market].qty_step
         left = notional / px
         for o in self._orders.values():
@@ -71,11 +100,18 @@ class SimVenue:
             if q <= 0:
                 continue
             left -= q
-            o.filled += q
+            self._fill(o, r.px, q, push=push, rest_delay=rest_delay)
             if r.qty - o.filled < step / 2:
                 o.state = FILLED
-            self._pos[market] += q if r.side == "buy" else -q
-            self._fills.append(Fill(f"sim-{len(self._fills) + 1}", r.coid, market, r.side, r.px, q, ts))
+
+    def push_phantom(self, f: Fill) -> None:
+        """Inject a pushed fill that never happened (REST will not show it)."""
+        for cb in self._subs:
+            cb(f)
+
+    def inject_unknown(self, executed: bool) -> None:
+        """Next place() times out; the order either went through or never arrived."""
+        self._unknown = executed
 
     # ---- venue contract ----
     def meta(self, market: str) -> MarketMeta:
@@ -84,15 +120,37 @@ class SimVenue:
     def book(self, market: str) -> OrderBook:
         return self._books[market]
 
+    def subscribe_fills(self, cb: Callable[[Fill], None]) -> None:
+        self._subs.append(cb)
+
     async def place(self, req: OrderRequest) -> str:
+        unknown, self._unknown = self._unknown, None
+        if unknown is False:
+            return UNKNOWN
         o = _Order(req)
         self._orders[req.coid] = o
         book = self._books[req.market]
-        best = book.best_ask() if req.side == "buy" else book.best_bid()
-        if best is not None and (req.px >= best if req.side == "buy" else req.px <= best):
-            o.state = REJECTED
-            return REJECTED_POST_ONLY
-        return ACCEPTED
+        buy = req.side == "buy"
+        if req.post_only:
+            best = book.best_ask() if buy else book.best_bid()
+            if best is not None and (req.px >= best if buy else req.px <= best):
+                o.state = REJECTED
+                return REJECTED_POST_ONLY
+        else:  # IOC: take opposite levels within the limit, cancel the rest
+            levels = book.asks if buy else book.bids
+            step = self._metas[req.market].qty_step
+            for px in sorted(levels, reverse=not buy):
+                if (px > req.px) if buy else (px < req.px):
+                    break
+                q = floor_step(min(req.qty - o.filled, levels[px]), step)
+                if q <= 0:
+                    break
+                levels[px] -= q
+                if levels[px] <= 0:
+                    del levels[px]
+                self._fill(o, px, q)
+            o.state = FILLED if req.qty - o.filled < step / 2 else CANCELED
+        return UNKNOWN if unknown else ACCEPTED
 
     async def cancel(self, coid: str) -> bool:
         o = self._orders.get(coid)
@@ -105,8 +163,10 @@ class SimVenue:
         return OrderStatus(coid, o.state, o.filled) if o else None
 
     async def fetch_fills(self, market: str, cursor: Optional[str]) -> Tuple[List[Fill], Optional[str]]:
-        start = int(cursor or 0)
-        return [f for f in self._fills[start:] if f.market == market], str(len(self._fills))
+        start = end = int(cursor or 0)
+        while end < len(self._fills) and self._fills[end][0] <= self.now:  # REST is in order
+            end += 1
+        return [f for _, f in self._fills[start:end] if f.market == market], str(end)
 
     async def position(self, market: str) -> float:
         return self._pos[market]

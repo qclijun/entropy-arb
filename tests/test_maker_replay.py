@@ -1,4 +1,4 @@
-"""End to end: replay depth + trades through sim venue, lifecycle and ledger."""
+"""End to end: replay Ondo depth + trades and the Lighter book through the core."""
 import asyncio
 import os
 import sys
@@ -7,13 +7,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from entropy_arb.maker.ledger import Ledger  # noqa: E402
 from entropy_arb.maker.replay import replay  # noqa: E402
+from entropy_arb.maker.venue import Fill  # noqa: E402
 
 CFG = {
     "maker": {"instance": "t1", "market": "SNDK-USD.P", "ledger": ":memory:"},
     "quote": {"d_target_bps": 3.0, "size_usd": 100.0},
     "sim": {"qty_step": 0.001, "min_notional_usd": 10.0, "price_tick": 0.01},
-    "replay": {"depth_csv": "", "trades_csv": ""},
+    "hedge": {"market": "SNDK", "slip_bps": 5.0, "push_confirm_sec": 10.0},
+    "sim_hedge": {"qty_step": 0.0001, "min_qty": 0.0035, "min_notional_usd": 10.0,
+                  "price_tick": 0.01, "top_notional_usd": 1e6},
+    "replay": {"depth_csv": "", "trades_csv": "", "hedge_book_csv": ""},
 }
+DEAD_ZONE = 10.0 / 1000  # $10 at ~1000 dominates the 0.0035 SNDK minimum
 BINS = ("0_1", "1_2", "2_3", "3_4", "4_5", "5_10", "10_25")
 
 
@@ -33,18 +38,61 @@ TRADES = [
 ]
 
 
-def run():
+HEDGE_BOOK = [(0.0, 999.9, 1000.1), (60.0, 1000.9, 1001.1), (120.0, 999.9, 1000.1)]
+
+
+def run(**faults):
     led = Ledger(":memory:")
-    trace = asyncio.run(replay(CFG, "cfghash", DEPTH, TRADES, led))
+    trace = asyncio.run(replay(CFG, "cfghash", DEPTH, TRADES, led, HEDGE_BOOK, **faults))
     return led, trace
+
+
+def hedge_fills(led):
+    return [e for e in led.events("fill") if e["venue"] == "lighter"]
 
 
 def test_ledger_inventory_tracks_venue_position_at_every_step():
     led, trace = run()
-    assert len(trace) == len(DEPTH) + len(TRADES)
-    for ts, booked, venue in trace:
-        assert abs(booked - venue) < 1e-9, ts
-    assert trace[-1][1] > 0.04 + 0.029  # all three fills landed
+    assert len(trace) == len(DEPTH) + len(TRADES) + len(HEDGE_BOOK)
+    for s in trace:
+        assert abs(s.ondo_booked - s.ondo_venue) < 1e-9, s
+        assert abs(s.hedge_booked - s.hedge_venue) < 1e-9, s
+    assert trace[-1].ondo_booked > 0.04 + 0.029  # all three fills landed
+
+
+def test_every_ondo_fill_is_hedged_into_the_dead_zone():
+    led, trace = run()
+    for s in trace:
+        assert abs(s.ondo_booked + s.hedge_booked) < DEAD_ZONE, s
+    assert [round(e["qty"], 4) for e in hedge_fills(led)] == [0.04, 0.029, 0.1]
+    assert all(e["side"] == "sell" for e in hedge_fills(led))
+
+
+def test_push_hedges_before_lagging_rest_without_double_hedging():
+    # REST shows the fill only after 100 s, far past push_confirm_sec: the order
+    # query still confirms it, so the hedge is kept, not unwound and redone
+    led, trace = run(trade_faults={0: {"rest_delay": 100.0}})
+    first = next(s for s in trace if s.ts == 10.0)
+    assert first.ondo_booked == 0.0 and round(first.hedge_booked, 4) == -0.04  # hedged on the push
+    intents = [e for e in led.events("intent") if e["venue"] == "lighter"]
+    assert intents[0]["unconfirmed_fills"] and len(hedge_fills(led)) == 3
+    assert led.events("push_dropped") == []
+    assert abs(trace[-1].ondo_booked + trace[-1].hedge_booked) < DEAD_ZONE
+
+
+def test_missed_push_is_still_hedged_from_rest():
+    led, trace = run(trade_faults={0: {"push": False}})
+    assert round(next(s for s in trace if s.ts == 10.0).hedge_booked, 4) == -0.04
+
+
+def test_phantom_push_is_dropped_and_rest_wins():
+    ghost = Fill("ghost", "t1-SNDK-USD.P-buy-1", "SNDK-USD.P", "buy", 999.7, 0.5, 30.0)
+    led, trace = run(phantoms=[(30.0, ghost)])
+    at = {s.ts: s for s in trace}
+    assert round(at[30.0].hedge_booked, 4) == -0.54   # hedged the ghost on the push
+    assert round(at[60.0].hedge_booked, 4) == -0.04   # ghost expired after 10 s: unwound
+    assert [e["push_fill_id"] for e in led.events("push_dropped")] == ["ghost"]
+    assert abs(trace[-1].ondo_booked + trace[-1].hedge_booked) < DEAD_ZONE
 
 
 def test_every_order_is_written_as_intent_before_it_is_sent():
@@ -63,6 +111,8 @@ def test_reprice_cancels_before_placing_so_one_bid_at_a_time():
     led, _ = run()
     live = set()
     for ev in led.events():
+        if ev["venue"] != "ondo":
+            continue
         if ev["kind"] == "place_result" and ev["result"] == "accepted":
             assert not live, f"second bid while {live} still open"
             live.add(ev["coid"])

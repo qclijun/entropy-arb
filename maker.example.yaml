@@ -11,6 +11,17 @@ sim:                       # simulated venue market metadata
   qty_step: 0.001
   min_notional_usd: 10
   price_tick: 0.01
+hedge:                     # Lighter Core leg (spec 6.1)
+  market: SNDK
+  slip_bps: 5              # IOC limit = Lighter mid +/- this
+  push_confirm_sec: 10     # a pushed fill REST has not confirmed by then is dropped
+sim_hedge:                 # simulated Lighter market metadata
+  qty_step: 0.0001
+  min_qty: 0.0035
+  min_notional_usd: 10
+  price_tick: 0.01
+  top_notional_usd: 500000 # resting at each side of the recorded touch
 replay:
   depth_csv: logs/ondo-depth.csv
   trades_csv: logs/ondo-trades-SNDK.csv
+  hedge_book_csv: logs/minutes-lighter-SNDK.csv

@@ -1,0 +1,91 @@
+"""Hedge executor: turns the hedge target into bounded IOCs on the hedge venue."""
+import asyncio
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from entropy_arb.maker.hedge import Hedger  # noqa: E402
+from entropy_arb.maker.ledger import Ledger  # noqa: E402
+from entropy_arb.maker.sim import SimVenue  # noqa: E402
+from entropy_arb.maker.venue import MarketMeta  # noqa: E402
+
+HMETA = MarketMeta(qty_step=0.0001, min_notional=10.0, price_tick=0.01, min_qty=0.0035)
+
+
+def setup(bid=999.9, ask=1000.1, notional=1e6):
+    sim = SimVenue({"SNDK": HMETA}, name="lighter")
+    sim.set_top("SNDK", bid=bid, ask=ask, notional=notional, ts=0.0)
+    led = Ledger(":memory:")
+    return sim, led, Hedger(sim, led, "SNDK", "t1", clock=lambda: sim.now, slip_bps=5.0)
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def held(led):
+    return round(led.inventory("SNDK", "lighter"), 6)
+
+
+def sends(led):
+    return [(e["side"], e["px"], e["qty"]) for e in led.events("intent") if e["venue"] == "lighter"]
+
+
+def test_differences_below_venue_minimum_accumulate():
+    sim, led, h = setup()
+    run(h.step(0.003))    # < 0.0035 SNDK
+    run(h.step(0.009))    # 0.009 * 1000 < $10
+    assert sends(led) == []
+    run(h.step(0.011))
+    assert sends(led) == [("buy", 1000.5, 0.011)]   # limit = mid 1000 + 5 bps
+    assert held(led) == 0.011
+    run(h.step(0.011))
+    run(h.step(0.005))    # back down by 0.006 SNDK = $6: still inside the dead zone
+    assert len(sends(led)) == 1
+
+
+def test_sell_side_limit_and_base_quantity():
+    sim, led, h = setup()
+    run(h.step(-0.0371))
+    assert sends(led) == [("sell", 999.5, 0.0371)] and held(led) == -0.0371
+
+
+def test_short_ioc_is_not_chased_until_the_book_updates():
+    sim, led, h = setup(notional=500.0)              # 0.4999 SNDK at the ask
+    run(h.step(1.0))
+    assert held(led) == 0.4999
+    run(h.step(1.0))                                 # same book: no resend
+    assert len(sends(led)) == 1
+    sim.set_top("SNDK", bid=999.9, ask=1000.1, notional=1e6, ts=60.0)
+    run(h.step(1.0))
+    assert sends(led)[-1] == ("buy", 1000.5, 0.5001) and held(led) == 1.0
+
+
+def test_unfilled_ioc_waits_for_next_book():
+    sim, led, h = setup(bid=990.0, ask=1010.0)       # limit 1000.5 cannot reach 1010
+    run(h.step(0.5))
+    run(h.step(0.5))
+    assert len(sends(led)) == 1 and held(led) == 0.0
+    sim.set_top("SNDK", bid=999.9, ask=1000.1, notional=1e6, ts=60.0)
+    run(h.step(0.5))
+    assert len(sends(led)) == 2 and held(led) == 0.5
+
+
+def test_unknown_result_is_queried_not_resent():
+    sim, led, h = setup()
+    sim.inject_unknown(executed=True)
+    run(h.step(0.5))
+    run(h.step(0.5))
+    assert len(sends(led)) == 1 and held(led) == 0.5
+    assert led.inflight("SNDK", "lighter") == 0.0
+
+
+def test_order_lost_in_flight_blocks_resend_and_shows_in_flight():
+    sim, led, h = setup()
+    sim.inject_unknown(executed=False)
+    run(h.step(0.5))
+    sim.set_top("SNDK", bid=999.9, ask=1000.1, notional=1e6, ts=60.0)
+    run(h.step(0.5))
+    assert len(sends(led)) == 1 and held(led) == 0.0
+    assert led.inflight("SNDK", "lighter") == 0.5

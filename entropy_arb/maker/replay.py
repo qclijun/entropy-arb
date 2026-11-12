@@ -1,10 +1,11 @@
-"""Replay sampled Ondo depth + public trades through the maker core on SimVenue.
+"""Replay sampled Ondo depth + public trades and the recorded Lighter book through
+the maker core on two simulated venues.
 
     python3 tools/ondo_lp.py trades --market SNDK-USD.P --days 7 --out logs/ondo-trades-SNDK.csv
-    python3 -m entropy_arb.maker.replay --config maker.yaml \
+    python3 -m entropy_arb.maker.replay --config maker.example.yaml \
         --start 2026-11-08T11:00:00+00:00 --end 2026-11-08T12:00:00+00:00
 
-Exits non-zero if the ledger's inventory ever differs from the venue position.
+Exits non-zero if either ledger inventory ever differs from its venue position.
 """
 from __future__ import annotations
 
@@ -13,41 +14,70 @@ import asyncio
 import csv
 import datetime as dt
 import sys
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from entropy_arb.maker.config import load_maker_config
 from entropy_arb.maker.core import Core, record_run
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.sim import SimVenue
-from entropy_arb.maker.venue import MarketMeta
+from entropy_arb.maker.venue import Fill, MarketMeta
 
 DepthRow = Tuple[float, Dict[str, str]]
 Trade = Tuple[float, float, float, str]  # ts, px, notional, aggressor side
-Trace = List[Tuple[float, float, float]]  # ts, ledger inventory, venue position
+HedgeTop = Tuple[float, float, float]    # ts, bid, ask
 
 
-async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow],
-                 trades: List[Trade], ledger: Ledger) -> Trace:
+class Step(NamedTuple):
+    ts: float
+    ondo_booked: float
+    ondo_venue: float
+    hedge_booked: float
+    hedge_venue: float
+
+
+# same-instant order: books before trades, phantom pushes last
+DEPTH, HEDGE_BOOK, TRADE, PHANTOM = range(4)
+
+
+async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trades: List[Trade],
+                 ledger: Ledger, hedge_book: List[HedgeTop],
+                 trade_faults: Optional[Dict[int, Dict[str, Any]]] = None,
+                 phantoms: Iterable[Tuple[float, Fill]] = ()) -> List[Step]:
+    """`trade_faults` maps a trade's index to SimVenue.on_trade fault kwargs
+    (push=False, rest_delay=s); `phantoms` are pushed fills that never happened."""
     market, s = cfg["maker"]["market"], cfg["sim"]
-    sim = SimVenue({market: MarketMeta(s["qty_step"], s["min_notional_usd"], s["price_tick"])})
-    # depth before a trade at the same instant; indices keep the two row types apart
-    events = sorted([(ts, 0, i) for i, (ts, _) in enumerate(depth)]
-                    + [(t[0], 1, i) for i, t in enumerate(trades)])
+    hmarket, h = cfg["hedge"]["market"], cfg["sim_hedge"]
+    ondo = SimVenue({market: MarketMeta(s["qty_step"], s["min_notional_usd"], s["price_tick"])},
+                    name="ondo")
+    lighter = SimVenue({hmarket: MarketMeta(h["qty_step"], h["min_notional_usd"], h["price_tick"],
+                                            h["min_qty"])}, name="lighter")
+    phantoms = list(phantoms)
+    events = sorted([(ts, DEPTH, i) for i, (ts, _) in enumerate(depth)]
+                    + [(t[0], HEDGE_BOOK, i) for i, t in enumerate(hedge_book)]
+                    + [(t[0], TRADE, i) for i, t in enumerate(trades)]
+                    + [(ts, PHANTOM, i) for i, (ts, _) in enumerate(phantoms)])
     if not events:
         return []
     now = events[0][0]
-    core = Core(sim, ledger, cfg, clock=lambda: now)
+    core = Core(ondo, lighter, ledger, cfg, clock=lambda: now)
     record_run(ledger, now, cfg, cfg_hash)
-    trace: Trace = []
+    trace: List[Step] = []
     for ts, kind, i in events:
-        now = ts
-        if kind == 0:
-            sim.set_depth(market, depth[i][1], ts)
-        else:
+        now = ondo.now = lighter.now = ts
+        if kind == DEPTH:
+            ondo.set_depth(market, depth[i][1], ts)
+        elif kind == HEDGE_BOOK:
+            _, bid, ask = hedge_book[i]
+            lighter.set_top(hmarket, bid=bid, ask=ask, notional=h["top_notional_usd"], ts=ts)
+        elif kind == TRADE:
             _, px, notional, aggressor = trades[i]
-            sim.on_trade(market, ts=ts, px=px, notional=notional, aggressor=aggressor)
+            ondo.on_trade(market, ts=ts, px=px, notional=notional, aggressor=aggressor,
+                          **(trade_faults or {}).get(i, {}))
+        else:
+            ondo.push_phantom(phantoms[i][1])
         await core.step()
-        trace.append((ts, ledger.inventory(market, sim.name), await sim.position(market)))
+        trace.append(Step(ts, ledger.inventory(market, ondo.name), await ondo.position(market),
+                          ledger.inventory(hmarket, lighter.name), await lighter.position(hmarket)))
     return trace
 
 
@@ -67,6 +97,13 @@ def load_trades(path: str, start: float, end: float) -> List[Trade]:
                 for r in csv.DictReader(f) if start <= (t := float(r["ts"])) < end]
 
 
+def load_hedge_book(path: str, start: float, end: float) -> List[HedgeTop]:
+    """Recorder minute rows; a minute's closing touch is usable only once it ends."""
+    with open(path) as f:
+        return [(t, float(r["hedge_bid"]), float(r["hedge_ask"])) for r in csv.DictReader(f)
+                if start <= (t := float(r["minute_ts"]) + 60) < end]
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", required=True)
@@ -75,17 +112,33 @@ def main() -> None:
     a = p.parse_args()
     cfg, cfg_hash = load_maker_config(a.config)
     start, end = _ts(a.start), _ts(a.end)
-    depth = load_depth(cfg["replay"]["depth_csv"], cfg["maker"]["market"].removesuffix("-USD.P"), start, end)
-    trades = load_trades(cfg["replay"]["trades_csv"], start, end)
+    r = cfg["replay"]
+    depth = load_depth(r["depth_csv"], cfg["maker"]["market"].removesuffix("-USD.P"), start, end)
+    trades = load_trades(r["trades_csv"], start, end)
+    hedge_book = load_hedge_book(r["hedge_book_csv"], start - 120, end)  # book ready at start
     ledger = Ledger(cfg["maker"]["ledger"])
-    trace = asyncio.run(replay(cfg, cfg_hash, depth, trades, ledger))
+    trace = asyncio.run(replay(cfg, cfg_hash, depth, trades, ledger, hedge_book))
+    if not trace:
+        sys.exit("no replay input in the window")
+    h = cfg["sim_hedge"]
+    mid = {ts: (bid + ask) / 2 for ts, bid, ask in hedge_book}
+    last_mid, outside, worst_net = None, 0, 0.0
+    for st in trace:
+        last_mid = mid.get(st.ts, last_mid)
+        net = abs(st.ondo_booked + st.hedge_booked)
+        worst_net = max(worst_net, net)
+        if last_mid and net >= max(h["min_qty"], h["min_notional_usd"] / last_mid):
+            outside += 1
+    mismatch = max(max(abs(st.ondo_booked - st.ondo_venue), abs(st.hedge_booked - st.hedge_venue))
+                   for st in trace)
     places = [e for e in ledger.events("intent") if e["action"] == "place"]
-    worst = max((abs(b - v) for _, b, v in trace), default=0.0)
-    print(f"{len(depth)} depth rows, {len(trades)} trades -> {len(places)} orders, "
-          f"{len(ledger.events('fill'))} fills; final inventory ledger "
-          f"{trace[-1][1] if trace else 0:.3f} venue {trace[-1][2] if trace else 0:.3f}; "
-          f"max mismatch {worst:.2e}")
-    sys.exit(1 if worst > 1e-9 else 0)
+    hedges = [e for e in places if e["venue"] == "lighter"]
+    print(f"{len(depth)} depth rows, {len(trades)} trades, {len(hedge_book)} hedge books -> "
+          f"{len(places) - len(hedges)} quotes, {len(hedges)} hedge IOCs; final ondo "
+          f"{trace[-1].ondo_booked:.3f} lighter {trace[-1].hedge_booked:.4f}; "
+          f"max |net| {worst_net:.4f}, steps outside dead zone {outside}/{len(trace)}; "
+          f"max ledger/venue mismatch {mismatch:.2e}")
+    sys.exit(1 if mismatch > 1e-9 else 0)
 
 
 if __name__ == "__main__":

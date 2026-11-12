@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
+
+if TYPE_CHECKING:
+    from entropy_arb.maker.venue import Fill
 
 _COLS = ("seq", "ts", "kind", "market", "venue", "coid", "fill_id")
 
@@ -51,11 +54,39 @@ class Ledger:
             else self._db.execute(sql + " ORDER BY seq")
         return [dict(zip(_COLS, r[:-1])) | json.loads(r[-1]) for r in rows]
 
+    def book_fill(self, venue: str, f: "Fill") -> bool:
+        """Book a venue fill; False when it was already booked."""
+        return self.append("fill", ts=f.ts, market=f.market, venue=venue, coid=f.coid,
+                           fill_id=f.fill_id, side=f.side, px=f.px, qty=f.qty)
+
+    def filled(self, venue: str, coid: str) -> float:
+        """Booked fill quantity of one order."""
+        (q,) = self._db.execute(
+            "SELECT COALESCE(SUM(json_extract(data, '$.qty')), 0.0) FROM events"
+            " WHERE kind = 'fill' AND venue = ? AND coid = ?", (venue, coid)).fetchone()
+        return float(q)
+
+    def has_fill(self, venue: str, fill_id: str) -> bool:
+        return self._db.execute("SELECT 1 FROM events WHERE venue = ? AND fill_id = ?",
+                                (venue, fill_id)).fetchone() is not None
+
     def inventory(self, market: str, venue: str) -> float:
         """Net filled base quantity (buys positive)."""
         (net,) = self._db.execute(
             "SELECT COALESCE(SUM(CASE json_extract(data, '$.side') WHEN 'buy' THEN 1 ELSE -1 END"
             " * json_extract(data, '$.qty')), 0.0)"
             " FROM events WHERE kind = 'fill' AND market = ? AND venue = ?",
+            (market, venue)).fetchone()
+        return float(net)
+
+    def inflight(self, market: str, venue: str) -> float:
+        """Signed unfilled quantity of orders sent but not yet final (buys positive)."""
+        (net,) = self._db.execute(
+            "SELECT COALESCE(SUM(CASE json_extract(i.data, '$.side') WHEN 'buy' THEN 1 ELSE -1 END"
+            " * (json_extract(i.data, '$.qty') - COALESCE((SELECT SUM(json_extract(f.data, '$.qty'))"
+            "    FROM events f WHERE f.kind = 'fill' AND f.venue = i.venue AND f.coid = i.coid), 0))), 0.0)"
+            " FROM events i WHERE i.kind = 'intent' AND json_extract(i.data, '$.action') = 'place'"
+            " AND i.market = ? AND i.venue = ? AND NOT EXISTS (SELECT 1 FROM events e"
+            "    WHERE e.kind = 'order_final' AND e.venue = i.venue AND e.coid = i.coid)",
             (market, venue)).fetchone()
         return float(net)
