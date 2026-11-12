@@ -19,46 +19,30 @@ Blocked by:
 
 - 2026-11-09 起草询问稿（下方英文），由用户通过 Ondo 支持渠道发出；收到答复后把原文和来源贴在本票。除原 ⑨ 项外，补问了周末定价切换时刻和 impact 价数量参数（API 研究 #31、#34），因为工单 06 的挂单规则依赖这两点。
 
+（2026-11-12 起由下方精简稿取代，原 11 问稿见 git 历史）
+
 ```text
-Subject: API trading questions — Perps liquidity rewards (market making)
+Subject: Liquidity rewards — is this quoting pattern compliant?
 
 Hi Ondo Perps team,
 
 We have a verified non-US account and plan to provide passive liquidity on
-Perps (starting with SNDK-USD.P) for the USDC Rewards liquidity pool, quoting
-via the REST API with post-only orders. Before going live we'd like to confirm
-the following so we stay within limits and the program rules:
+Perps (starting with SNDK-USD.P) for the USDC Rewards liquidity pool, via the
+REST API with post-only orders, from a single account.
 
-Rate limits & orders
-1. Perps order/cancel rate limit: the Public Beta page says 1 request/second
-   by default, while the Spot API guide says 30 actions/s (burst 60), shared
-   between Spot and Perps. Which applies to Perps today? Can it be raised for
-   market makers, and how do we apply?
-2. Maximum number of open orders per account (and per market)?
-3. Perps minimum order size and minimum notional per market?
-4. Is the margin reserved for a resting order computed at the order's limit
-   price or at the mark price?
-5. If a post-only order would cross one of our own resting orders, is it
-   rejected (post_only_has_match), or handled by self-trade prevention?
-
-Rewards & compliance
-6. We plan to keep one order per side within 0-5 bps of mid, typically one tick or
-   more behind the best bid/ask, and re-quote when mid moves (minimum resting
-   time of several seconds). Is this consistent with your spoofing/layering
-   rules? Is there a minimum resting time or a re-quote frequency you
-   consider abusive?
-7. Are bid and ask scored as separate pools (each with half of the market's
-   budget) or combined into one score?
-8. Is a sub-account scored separately or combined with its main account? We
-   intend to use a single account only.
-9. What value of k is used in e^(-k x distance), and how does it combine with
-   the 85/10/5 band split (separate pools per band, or one global score)?
-
-Weekend pricing
-10. At what exact times (with timezone) does the oracle switch from the
-    external feed to the internal weekend oracle and back?
-11. Is the impact price used by the weekend oracle computed with the
-    `impactPriceQuoteSize` returned by /v1/markets (currently 1000 USDC)?
+We plan to keep one order per side within 0-5 bps of mid, typically one tick or
+more behind the best bid/ask, and re-quote when mid moves (minimum resting time
+of several seconds). Is this consistent with your spoofing/layering rules? Is
+there a minimum resting time or a re-quote frequency you consider abusive?
 
 Thank you!
 ```
+- 2026-11-12 用户决定，其余问题不再询问，询问稿精简为只问合规（上方）：
+  - ① **限频**：不问。限频调度按文档默认 30 次/秒配置，遇 HTTP 429 退避并记录，按实际触发情况再调。
+  - ③ **最小单量**：按名义额 $10，数量按 `baseIncrement` 0.001 取整。
+  - ⑦ **买卖两侧各分该市场一半预算**：按此假设。库存到持仓上限、只挂一侧时，该市场奖励最多减半。
+  - ②④⑤⑧ 与本策略无关，不问：每市场只挂 2 张单；保证金占用 ≤ 40%；买价永远低于卖价；只用一个账户。
+  - ⑨ **k**：由工单 10 用 k 网格校准。
+  - ⑩ **周末切换时刻**：按时刻表（周五/周日 20:00 ET），03 与 13 的数据吻合。
+  - ⑪ **impact 数量**：按 `/v1/markets` 的 `impactPriceQuoteSize`（当前 1000）。
+  - 本票保持 open，只等 ⑥ 合规答复（HITL：用户发送）。答复前按 06 规则 9 只做小额实盘；10 的扩量条件 3 也等它。

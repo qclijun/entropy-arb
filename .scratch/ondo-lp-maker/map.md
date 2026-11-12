@@ -34,6 +34,7 @@ Label: wayfinder:map
 - [决定风控与 kill switch](issues/08-decide-risk-killswitch.md)：四级动作 L1 暂停市场（自动恢复）/ L2 停止挂单 / L3 强制平仓 / HALT，任何一级都不拦对冲；对冲失败或周日 19:45 ET 未确认对冲时，Ondo 只减到与 Lighter 匹配；周亏 $100、累计 $300；两所各按 40% 占用备资金，超过 60% 进 L2，强平即 HALT；`decide` 增加平仓目标量；L2 及以上推送 Telegram。
 - [决定小额实盘验证、奖励校准与停止条件](issues/10-decide-validation.md)：上线前须过三道门：故障注入回放、Ondo 沙盒、Lighter $10 实单；只做 SNDK 周末，先 $2k 跑 1 个周末，再 $5k 跑 3 个周末；每周二用 k 网格回算奖励，多周可行区间取交集；停止条件只看安全与正确性，经济停止条件取消；四条条件全部满足才扩大，先加单量再加市场；周二出分项周报。
 - [保活深度采样并复算工作日成交与奖励](issues/04-task-weekday-data.md)：工作日竞争深度约为周末的 1/3（SNDK $62k vs $207k），按同分估算，SNDK 工作日奖励约 $472/周，周末约 $63；工作日成交成本对 mid 新鲜度口径极其敏感（SNDK 3 bps：−$60 至 −$404/周）；定时运行遇 11-10 断网失败，已手动重跑。
+- [决定工作日是否挂单](issues/09-decide-weekday-quoting.md)：工作日不挂单，只挂周末；工作日奖励上界约 $472/周，但成交成本的符号定不下来，按时段只有盘后 markout 为正；10 的校准完成并测出实盘 markout 后，或周末无法再扩量时重新评估。
 
 ## Not yet specified
 
