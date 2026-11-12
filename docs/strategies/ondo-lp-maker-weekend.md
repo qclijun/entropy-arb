@@ -2,6 +2,8 @@
 
 整理日期：2026-11-08（周日）。本文是针对 Ondo Perps 每周 USDC 奖励活动制定的研究策略，尚未实盘；数字均为公开数据的模拟估算，不是已实现收益。
 
+> 开发规格见 [ondo-lp-maker-spec.md](ondo-lp-maker-spec.md)（2026-11-13）；交易结构、风控、验证与上线门槛以规格为准。
+
 来源：[官方奖励公告（2026-11-04）](https://x.com/OndoPerps/status/2118057431263571982)、[奖励规则文档](https://docs.ondoperps.xyz/usdc-rewards-program.md)、[费率文档](https://docs.ondoperps.xyz/fees.md)、公开 API `https://api.ondoperps.xyz/v1/perps/{depth,trades,volume,open_interest}`。工具：`tools/ondo_lp.py`（提交 2fb8066）。
 
 ## 结论
