@@ -67,7 +67,7 @@
 
 ## 验证与上线门槛
 
-1. **只读**：`tools/ondo_lp.py sample` 每分钟采样 20 个市场分档深度至 `logs/ondo-depth.csv`（2026-11-08 起后台运行，无自动保活）。
+1. **只读**：`tools/ondo_lp.py sample` 每分钟采样 20 个市场分档深度至 `logs/ondo-depth.csv`（2026-11-08 起；12:50 UTC 起由 systemd 用户服务 `ondo-depth-sampler` 保活）。
 2. **离线复算**：有工作日样本后（2026-11-10 起）运行：
    `.venv/bin/python tools/ondo_lp.py fills --market SNDK-USD.P --stale 10`（DRAM、CRCL 同），补齐工作日奖励列，决定是否工作日挂单。
 3. **小额实盘**：SNDK 每边 $5k、仅周末、Lighter Core 对冲；用周二公布的实际奖励校准份额和 k，与模拟对照后再决定扩量或扩市场。
