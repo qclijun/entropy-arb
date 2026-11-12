@@ -1,0 +1,16 @@
+# Maker core (Ondo LP quoting) config. Every key is required; see
+# docs/strategies/ondo-lp-maker-spec.md section 8 for where the values come from.
+maker:
+  instance: sndk1          # part of every clientOrderId
+  market: SNDK-USD.P
+  ledger: logs/maker-replay.db
+quote:
+  d_target_bps: 3
+  size_usd: 2000
+sim:                       # simulated venue market metadata
+  qty_step: 0.001
+  min_notional_usd: 10
+  price_tick: 0.01
+replay:
+  depth_csv: logs/ondo-depth.csv
+  trades_csv: logs/ondo-trades-SNDK.csv

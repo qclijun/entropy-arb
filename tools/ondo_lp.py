@@ -5,6 +5,8 @@
     python3 tools/ondo_lp.py sample
     # pull N days of public trades and estimate fills / markout / weekly net
     python3 tools/ondo_lp.py fills --market SNDK-USD.P --days 7 --size 5000
+    # dump public trades for the maker-core replay
+    python3 tools/ondo_lp.py trades --market SNDK-USD.P --days 7
 
 Public endpoints only (no credentials, no orders). Reward model: the market's
 0-5 bps share of the weekly pool split by our share of resting notional in that
@@ -189,6 +191,13 @@ def fills(args):
           'weekly totals = reward + cost columns')
 
 
+def dump_trades(args):
+    with open(args.out, 'w', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(['ts', 'price', 'notional', 'aggressor'])
+        w.writerows(pull_trades(args.market, args.days))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='cmd', required=True)
@@ -216,6 +225,11 @@ def main():
     f.add_argument('--band-share', type=float, default=0.85, help='share of a market pool for 0-5 bps')
     f.add_argument('--depth-csv', default=str(ROOT / 'logs/ondo-depth.csv'))
     f.set_defaults(func=fills)
+    t = sub.add_parser('trades', help='dump public trades to CSV (input for the maker replay)')
+    t.add_argument('--market', default='SNDK-USD.P')
+    t.add_argument('--days', type=float, default=7)
+    t.add_argument('--out', default=str(ROOT / 'logs/ondo-trades-SNDK.csv'))
+    t.set_defaults(func=dump_trades)
     args = p.parse_args()
     args.func(args)
 

@@ -1,0 +1,44 @@
+"""Maker config: strict YAML schema, every key required (no silent defaults)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from typing import Any, Dict, Tuple
+
+import yaml
+
+from entropy_arb.config import ConfigError, _resolve_data_path, _validate
+
+SCHEMA: Dict[str, Any] = {
+    "maker": {"instance": str, "market": str, "ledger": str},
+    "quote": {"d_target_bps": float, "size_usd": float},
+    "sim": {"qty_step": float, "min_notional_usd": float, "price_tick": float},
+    "replay": {"depth_csv": str, "trades_csv": str},
+}
+
+
+def _require(node: Dict[str, Any], schema: Dict[str, Any], path: str = "") -> None:
+    for key, want in schema.items():
+        here = f"{path}.{key}" if path else key
+        if key not in node:
+            raise ConfigError(f"missing config key '{here}'")
+        if isinstance(want, dict):
+            _require(node[key], want, here)
+
+
+def load_maker_config(path: str) -> Tuple[Dict[str, Any], str]:
+    """Return (config, sha256 of its canonical JSON) for run metadata.
+
+    Relative data paths resolve against the config file's directory, not the cwd.
+    """
+    with open(path) as f:
+        raw = yaml.safe_load(f) or {}
+    _validate(raw, SCHEMA)
+    _require(raw, SCHEMA)
+    digest = hashlib.sha256(json.dumps(raw, sort_keys=True).encode()).hexdigest()
+    cfg_dir = os.path.dirname(os.path.abspath(path))
+    for section, key in (("maker", "ledger"), ("replay", "depth_csv"), ("replay", "trades_csv")):
+        if raw[section][key] != ":memory:":
+            raw[section][key] = _resolve_data_path(raw[section][key], cfg_dir)
+    return raw, digest
