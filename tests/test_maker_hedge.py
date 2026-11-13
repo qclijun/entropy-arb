@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from entropy_arb.maker.hedge import Hedger  # noqa: E402
 from entropy_arb.maker.ledger import Ledger  # noqa: E402
 from entropy_arb.maker.sim import SimVenue  # noqa: E402
-from entropy_arb.maker.venue import MarketMeta  # noqa: E402
+from entropy_arb.maker.venue import MarketMeta, RateLimited  # noqa: E402
 
 HMETA = MarketMeta(qty_step=0.0001, min_notional=10.0, price_tick=0.01, min_qty=0.0035)
 
@@ -94,3 +94,23 @@ def test_order_lost_in_flight_blocks_resend_then_is_released_after_the_window():
     run(h.step(0.5))                                 # never found: lost, resend by the diff
     assert len(sends(led)) == 2 and held(led) == 0.5
     assert led.inflight("SNDK", "lighter") == 0.0
+
+
+def test_rate_limited_ioc_waits_for_the_next_book():
+    from entropy_arb.maker.ratelimit import RateLimitedVenue
+    sim, led, _ = setup()
+    v = RateLimitedVenue(sim, per_sec=100.0, pause_sec=0.01, log=lambda kind, **d: None)
+    h = Hedger(v, led, "SNDK", "t1", clock=lambda: sim.now, slip_bps=5.0, unknown_window_sec=10.0)
+    real = sim.place
+
+    async def refuse_once(req):
+        sim.place = real
+        raise RateLimited("lighter")
+
+    sim.place = refuse_once
+    run(h.step(0.5))
+    run(h.step(0.5))
+    assert len(sends(led)) == 1 and held(led) == 0.0
+    sim.set_top("SNDK", bid=999.9, ask=1000.1, notional=1e6, ts=60.0)
+    run(h.step(0.5))
+    assert held(led) == 0.5

@@ -1,0 +1,103 @@
+"""Per-venue request budget in front of an adapter (spec 3.1, section 2).
+
+A token bucket of `per_sec` (burst = one second's worth) per venue. When calls
+must wait, they leave in priority order: cancel > hedge IOC > fill / status
+queries > new post-only quotes. A `RateLimited` answer (HTTP 429) pauses the
+whole venue for `pause_sec` and is logged. Cancels and queries are retried in
+their original queue position; an order placement is not (its price would be
+stale) and returns RATE_LIMITED for the caller to re-price on the next book.
+"""
+from __future__ import annotations
+
+import asyncio
+import heapq
+import time
+from typing import Any, Awaitable, Callable, List, Optional, Tuple
+
+from entropy_arb.book import OrderBook
+from entropy_arb.maker.venue import (RATE_LIMITED, Fill, MarketMeta, OrderRequest,
+                                     OrderStatus, RateLimited, Venue)
+
+CANCEL, HEDGE, QUERY, QUOTE = range(4)  # lower leaves first
+
+
+class RateLimitedVenue:
+    def __init__(self, inner: Venue, per_sec: float, pause_sec: float,
+                 log: Callable[..., None]) -> None:
+        if per_sec <= 0:
+            raise ValueError(f"{inner.name}: per_sec must be positive, got {per_sec}")
+        self.inner, self.name = inner, inner.name
+        self.per_sec, self.pause_sec, self._log = per_sec, pause_sec, log
+        self._burst = max(1.0, per_sec)
+        self._tokens, self._last = self._burst, time.monotonic()
+        self._paused_until = 0.0
+        self._queue: List[Tuple[int, int, asyncio.Future]] = []
+        self._seq = 0
+        self._timer: Optional[asyncio.TimerHandle] = None
+
+    # ---- scheduling ----
+    def _dispatch(self) -> None:
+        now = time.monotonic()  # same clock as the loop's call_later
+        self._tokens = min(self._burst, self._tokens + max(0.0, now - self._last) * self.per_sec)
+        self._last = max(self._last, now)
+        if now >= self._paused_until:
+            while self._queue and self._tokens >= 1:
+                _, _, fut = heapq.heappop(self._queue)
+                if not fut.done():  # skip waiters whose task was cancelled
+                    self._tokens -= 1
+                    fut.set_result(None)
+        if self._queue and self._timer is None:
+            wait = max(self._paused_until - now, (1 - self._tokens) / self.per_sec, 0.0)
+            self._timer = asyncio.get_running_loop().call_later(wait, self._on_timer)
+
+    def _on_timer(self) -> None:
+        self._timer = None
+        self._dispatch()
+
+    async def _call(self, prio: int, name: str, fn: Callable[[], Awaitable[Any]],
+                    retry: bool = True) -> Any:
+        self._seq += 1
+        seq = self._seq  # a retry keeps its place among equal priorities
+        while True:
+            fut = asyncio.get_running_loop().create_future()
+            heapq.heappush(self._queue, (prio, seq, fut))
+            self._dispatch()
+            await fut
+            try:
+                return await fn()
+            except RateLimited:
+                # shortcut: retries are unbounded; repeated failures escalate via risk (ticket 06)
+                self._paused_until = self._last = time.monotonic() + self.pause_sec
+                self._tokens = 0.0  # nothing accrues during the pause
+                self._log("rate_limited", venue=self.name, call=name, pause_sec=self.pause_sec)
+                if not retry:
+                    return RATE_LIMITED
+
+    # ---- venue contract ----
+    def meta(self, market: str) -> MarketMeta:
+        return self.inner.meta(market)
+
+    def book(self, market: str) -> OrderBook:
+        return self.inner.book(market)
+
+    def subscribe_fills(self, cb: Callable[[Fill], None]) -> None:
+        self.inner.subscribe_fills(cb)
+
+    async def place(self, req: OrderRequest) -> str:
+        return await self._call(QUOTE if req.post_only else HEDGE, "place",
+                                lambda: self.inner.place(req), retry=False)
+
+    async def cancel(self, coid: str) -> bool:
+        return await self._call(CANCEL, "cancel", lambda: self.inner.cancel(coid))
+
+    async def cancel_all(self, market: str) -> None:
+        await self._call(CANCEL, "cancel_all", lambda: self.inner.cancel_all(market))
+
+    async def query_order(self, coid: str) -> Optional[OrderStatus]:
+        return await self._call(QUERY, "query_order", lambda: self.inner.query_order(coid))
+
+    async def fetch_fills(self, market: str, cursor: Optional[str]) -> Tuple[List[Fill], Optional[str]]:
+        return await self._call(QUERY, "fetch_fills", lambda: self.inner.fetch_fills(market, cursor))
+
+    async def position(self, market: str) -> float:
+        return await self._call(QUERY, "position", lambda: self.inner.position(market))

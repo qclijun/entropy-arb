@@ -23,6 +23,10 @@ lifecycle:                 # debounce; placeholders until the replay gate (ticke
 core:
   reconcile_sec: 30        # ledger vs venue position check interval
   reconcile_tol: 0.001     # base units; beyond it on two checks in a row -> adjust + alert
+rate_limit:                # live adapters only; the replay calls the simulator directly
+  ondo_per_sec: 30         # spec: 30/s, tune on real 429s
+  lighter_per_sec: 10      # placeholder until the Lighter adapter (ticket 13)
+  pause_sec: 5             # pause the whole venue after a 429
 sim:                       # simulated venue market metadata
   qty_step: 0.001
   min_notional_usd: 10

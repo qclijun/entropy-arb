@@ -23,8 +23,8 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.strategy import Desired, Quote
-from entropy_arb.maker.venue import (ACCEPTED, FILLED, LOST, OPEN, REJECTED, TERMINAL,
-                                     UNKNOWN, Fill, OrderRequest, Venue)
+from entropy_arb.maker.venue import (ACCEPTED, FILLED, LOST, OPEN, RATE_LIMITED, REJECTED,
+                                     TERMINAL, UNKNOWN, Fill, OrderRequest, Venue)
 
 LIVE, PARTIAL, CANCEL_PENDING = "live", "partial", "cancel_pending"
 
@@ -134,6 +134,9 @@ class Lifecycle:
             await self._probe(o)
         elif result == ACCEPTED:
             self._rejects[side] = 0
+        elif result == RATE_LIMITED:  # never placed: re-price on the next book, not a reject
+            self._final(o, RATE_LIMITED)
+            self._reject_book[side] = self.venue.book(self.market).last_update_ts
         else:  # post-only rejected: no chasing, wait for the next book
             self._final(o, REJECTED)
             self._reject_book[side] = self.venue.book(self.market).last_update_ts

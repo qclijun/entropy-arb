@@ -146,3 +146,18 @@ def test_remaining_within_qty_tolerance_is_not_cancelled():
     assert cancels(led) == 0
     at(sim, lc, 0.6, bid(999.70, 0.9))
     assert cancels(led) == 1
+
+
+def test_rate_limited_quote_waits_for_the_next_book_without_counting_as_a_reject():
+    from entropy_arb.maker.ratelimit import RateLimitedVenue
+    sim, led, _ = setup()
+    v = RateLimitedVenue(sim, per_sec=100.0, pause_sec=0.01, log=lambda kind, **d: None)
+    lc = Lifecycle(v, led, "SNDK", "t1", clock=lambda: sim.now, cfg={**CFG, "n_reject": 1})
+    sim.inject_rate_limit(1)
+    at(sim, lc, 1.0, bid(999.70))
+    at(sim, lc, 2.0, bid(999.70))           # same book: not resent
+    assert finals(led) == ["rate_limited"] and len(placed(led)) == 1
+    assert led.events("side_backoff") == []
+    depth(3.0, sim)
+    at(sim, lc, 3.0, bid(999.70))
+    assert lc.resting() == bid(999.70)

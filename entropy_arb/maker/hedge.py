@@ -13,7 +13,7 @@ from typing import Any, Callable, NamedTuple, Optional
 
 from entropy_arb.book import floor_step
 from entropy_arb.maker.ledger import Ledger
-from entropy_arb.maker.venue import LOST, TERMINAL, UNKNOWN, OrderRequest, Venue
+from entropy_arb.maker.venue import LOST, RATE_LIMITED, TERMINAL, UNKNOWN, OrderRequest, Venue
 
 
 class _Sent(NamedTuple):
@@ -92,6 +92,10 @@ class Hedger:
         self._log("intent", coid, action="place", side=side, px=px, qty=qty, ioc=True, **note)
         result = await self.venue.place(OrderRequest(coid, self.market, side, px, qty, post_only=False))
         self._log("place_result", coid, result=result)
+        if result == RATE_LIMITED:  # never sent: re-price on the next hedge-venue book
+            self._log("order_final", coid, state=RATE_LIMITED, filled=0.0)
+            self._wait_book_after = book.last_update_ts
+            return
         self._pending = _Sent(coid, qty, book.last_update_ts, self.clock() + self.unknown_window_sec)
         if result != UNKNOWN:
             await self._settle()

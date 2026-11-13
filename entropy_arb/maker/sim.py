@@ -17,7 +17,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from entropy_arb.book import OrderBook, floor_step
 from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, OPEN, REJECTED,
                                      REJECTED_POST_ONLY, UNKNOWN, Fill, MarketMeta,
-                                     OrderRequest, OrderStatus)
+                                     OrderRequest, OrderStatus, RateLimited)
 
 BINS = ((0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 10), (10, 25))  # bps from mid
 
@@ -40,6 +40,7 @@ class SimVenue:
         self._pos = {m: 0.0 for m in metas}
         self._subs: List[Callable[[Fill], None]] = []
         self._unknown: Optional[bool] = None  # next place() times out; order executed?
+        self._limited = 0  # this many next contract calls answer 429
 
     def _fill(self, o: _Order, px: float, q: float, *, push: bool = True, rest_delay: float = 0.0) -> None:
         r = o.req
@@ -123,6 +124,15 @@ class SimVenue:
         """Move the venue position without any fill the REST pull will report."""
         self._pos[market] += delta
 
+    def inject_rate_limit(self, calls: int) -> None:
+        """The next `calls` async contract calls raise RateLimited."""
+        self._limited = calls
+
+    def _gate(self) -> None:
+        if self._limited:
+            self._limited -= 1
+            raise RateLimited(self.name)
+
     def inject_unknown(self, executed: bool) -> None:
         """Next place() times out; the order either went through or never arrived."""
         self._unknown = executed
@@ -142,6 +152,7 @@ class SimVenue:
         self._subs.append(cb)
 
     async def place(self, req: OrderRequest) -> str:
+        self._gate()
         unknown, self._unknown = self._unknown, None
         if unknown is False:
             return UNKNOWN
@@ -171,25 +182,30 @@ class SimVenue:
         return UNKNOWN if unknown else ACCEPTED
 
     async def cancel(self, coid: str) -> bool:
+        self._gate()
         o = self._orders.get(coid)
         if o and o.state == OPEN:
             o.state = CANCELED
         return o is not None
 
     async def cancel_all(self, market: str) -> None:
+        self._gate()
         for o in self._orders.values():
             if o.state == OPEN and o.req.market == market:
                 o.state = CANCELED
 
     async def query_order(self, coid: str) -> Optional[OrderStatus]:
+        self._gate()
         o = self._orders.get(coid)
         return OrderStatus(coid, o.state, o.filled) if o else None
 
     async def fetch_fills(self, market: str, cursor: Optional[str]) -> Tuple[List[Fill], Optional[str]]:
+        self._gate()
         start = end = int(cursor or 0)
         while end < len(self._fills) and self._fills[end][0] <= self.now:  # REST is in order
             end += 1
         return [f for _, f in self._fills[start:end] if f.market == market], str(end)
 
     async def position(self, market: str) -> float:
+        self._gate()
         return self._pos[market]

@@ -15,12 +15,17 @@ from entropy_arb.book import OrderBook
 ACCEPTED = "accepted"
 REJECTED_POST_ONLY = "rejected_post_only"
 UNKNOWN = "unknown"  # timed out; the order may or may not exist
+RATE_LIMITED = "rate_limited"  # refused for rate (429): certainly not placed
 
 # query_order() states
 OPEN, FILLED, CANCELED, REJECTED = "open", "filled", "canceled", "rejected"
 TERMINAL = (FILLED, CANCELED, REJECTED)
 # core verdict, not a venue state: an unknown order still not found when its window ended
 LOST = "lost"
+
+
+class RateLimited(Exception):
+    """The venue refused a request for rate (HTTP 429); safe to retry later."""
 
 
 @dataclass(frozen=True)

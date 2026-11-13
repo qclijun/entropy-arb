@@ -18,6 +18,7 @@ SCHEMA: Dict[str, Any] = {
     "lifecycle": {"t_min_rest_sec": float, "min_reprice_bps": float, "n_reject": int,
                   "t_backoff_sec": float, "qty_tol": float, "unknown_window_sec": float},
     "core": {"reconcile_sec": float, "reconcile_tol": float},
+    "rate_limit": {"ondo_per_sec": float, "lighter_per_sec": float, "pause_sec": float},
     "sim": {"qty_step": float, "min_notional_usd": float, "price_tick": float},
     "hedge": {"market": str, "slip_bps": float, "push_confirm_sec": float},
     "sim_hedge": {"qty_step": float, "min_qty": float, "min_notional_usd": float,
