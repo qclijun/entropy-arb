@@ -10,16 +10,21 @@ Debounce: a price change is acted on only after the order rested
 strategy dropped, or one whose remaining is too large, is cancelled at once.
 After a post-only reject the side waits for the next book update; `n_reject`
 rejects in a row pause it for `t_backoff_sec`.
+
+A timed-out place is queried by its clientOrderId at once and on every pass:
+found open, it is adopted; found terminal, it is finalised; never found within
+`unknown_window_sec`, it is declared lost and the side is released. Until then
+the side places nothing and its full remaining counts toward worst-case risk.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.strategy import Desired, Quote
-from entropy_arb.maker.venue import (ACCEPTED, FILLED, REJECTED, TERMINAL, UNKNOWN,
-                                     Fill, OrderRequest, Venue)
+from entropy_arb.maker.venue import (ACCEPTED, FILLED, LOST, OPEN, REJECTED, TERMINAL,
+                                     UNKNOWN, Fill, OrderRequest, Venue)
 
 LIVE, PARTIAL, CANCEL_PENDING = "live", "partial", "cancel_pending"
 
@@ -33,6 +38,7 @@ class _Order:
     state: str
     placed_at: float
     filled: float = 0.0
+    deadline: float = float("inf")  # UNKNOWN only: give up looking after this
 
     @property
     def remaining(self) -> float:
@@ -55,6 +61,15 @@ class Lifecycle:
         q = {s: Quote(o.px, o.remaining) for s, o in self.live.items()}
         return Desired(bid=q.get("buy"), ask=q.get("sell"))
 
+    @property
+    def has_unknown(self) -> bool:
+        return any(o.state == UNKNOWN for o in self.live.values())
+
+    def worst_case(self, position: float) -> Tuple[float, float]:
+        """(longest, shortest) position if every non-terminal order fills in full."""
+        rem = {s: o.remaining for s, o in self.live.items()}
+        return position + rem.get("buy", 0.0), position - rem.get("sell", 0.0)
+
     def _log(self, kind: str, coid: str, **data: Any) -> None:
         self.ledger.append(kind, ts=self.clock(), market=self.market, venue=self.venue.name,
                            coid=coid, **data)
@@ -75,7 +90,8 @@ class Lifecycle:
             o.state = PARTIAL
 
     def _must_cancel(self, o: _Order, want: Optional[Quote]) -> bool:
-        if want is None or o.remaining > want.qty + self.venue.meta(self.market).qty_step / 2:
+        slack = self.cfg["qty_tol"] + self.venue.meta(self.market).qty_step / 2
+        if want is None or o.remaining > want.qty + slack:
             return True
         rested = self.clock() - o.placed_at >= self.cfg["t_min_rest_sec"]
         return rested and abs(want.px - o.px) / o.px * 1e4 >= self.cfg["min_reprice_bps"] - 1e-9
@@ -89,6 +105,9 @@ class Lifecycle:
     async def apply(self, desired: Desired) -> None:
         for side, want in (("buy", desired.bid), ("sell", desired.ask)):
             o = self.live.get(side)
+            if o and o.state == UNKNOWN:
+                await self._probe(o)
+                o = self.live.get(side)
             if o and o.state in (LIVE, PARTIAL) and self._must_cancel(o, want):
                 self._log("intent", o.coid, action="cancel")
                 ack = await self.venue.cancel(o.coid)
@@ -98,7 +117,6 @@ class Lifecycle:
                 st = await self.venue.query_order(o.coid)
                 if st and st.state in TERMINAL:
                     self._final(o, st.state)
-            # shortcut: an UNKNOWN place blocks its side until ticket 04 resolves it
             if side not in self.live and want and self._may_place(side):
                 await self._place(side, want)
 
@@ -111,9 +129,12 @@ class Lifecycle:
         o = _Order(coid, side, want.px, want.qty, LIVE if result == ACCEPTED else UNKNOWN,
                    self.clock())
         self.live[side] = o
-        if result == ACCEPTED:
+        if result == UNKNOWN:
+            o.deadline = self.clock() + self.cfg["unknown_window_sec"]
+            await self._probe(o)
+        elif result == ACCEPTED:
             self._rejects[side] = 0
-        elif result != UNKNOWN:  # post-only rejected: no chasing, wait for the next book
+        else:  # post-only rejected: no chasing, wait for the next book
             self._final(o, REJECTED)
             self._reject_book[side] = self.venue.book(self.market).last_update_ts
             self._rejects[side] = self._rejects.get(side, 0) + 1
@@ -122,3 +143,17 @@ class Lifecycle:
                 self._backoff_until[side] = self.clock() + self.cfg["t_backoff_sec"]
                 self._log("side_backoff", coid, side=side, until=self._backoff_until[side])
 
+    async def _probe(self, o: _Order) -> None:
+        """Ask the venue about an UNKNOWN order by its clientOrderId."""
+        st = await self.venue.query_order(o.coid)
+        if st is None:
+            if self.clock() >= o.deadline:
+                # best effort: should it surface late, it must not rest beside a replacement
+                self._log("intent", o.coid, action="cancel")
+                self._log("cancel_ack", o.coid, ack=await self.venue.cancel(o.coid))
+                self._final(o, LOST)
+        elif st.state == OPEN:
+            o.state = PARTIAL if o.filled > 0 else LIVE
+            self._log("order_found", o.coid, state=st.state, filled=st.filled_qty)
+        else:
+            self._final(o, st.state)

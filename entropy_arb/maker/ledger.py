@@ -1,6 +1,8 @@
 """Append-only SQLite event ledger; all state the core trusts is derived from it.
 
-Rows are never updated or deleted. A fill id may appear only once, per venue, so the
+Rows are never updated or deleted. Inventory is fills plus explicit
+`reconcile_adjust` events; the venue's own figure is never adopted silently.
+A fill id may appear only once per venue, so the
 same fill arriving twice (push + REST, or a re-pulled page) is booked once.
 """
 from __future__ import annotations
@@ -66,6 +68,15 @@ class Ledger:
             " WHERE kind = 'fill' AND venue = ? AND coid = ?", (venue, coid)).fetchone()
         return float(q)
 
+    def save_cursor(self, ts: float, venue: str, market: str, cursor: Optional[str]) -> None:
+        self.append("cursor", ts=ts, market=market, venue=venue, cursor=cursor)
+
+    def last_cursor(self, venue: str, market: str) -> Optional[str]:
+        row = self._db.execute(
+            "SELECT json_extract(data, '$.cursor') FROM events WHERE kind = 'cursor'"
+            " AND venue = ? AND market = ? ORDER BY seq DESC LIMIT 1", (venue, market)).fetchone()
+        return row[0] if row else None
+
     def has_fill(self, venue: str, fill_id: str) -> bool:
         return self._db.execute("SELECT 1 FROM events WHERE venue = ? AND fill_id = ?",
                                 (venue, fill_id)).fetchone() is not None
@@ -75,7 +86,7 @@ class Ledger:
         (net,) = self._db.execute(
             "SELECT COALESCE(SUM(CASE json_extract(data, '$.side') WHEN 'buy' THEN 1 ELSE -1 END"
             " * json_extract(data, '$.qty')), 0.0)"
-            " FROM events WHERE kind = 'fill' AND market = ? AND venue = ?",
+            " FROM events WHERE kind IN ('fill', 'reconcile_adjust') AND market = ? AND venue = ?",
             (market, venue)).fetchone()
         return float(net)
 

@@ -12,7 +12,8 @@ from entropy_arb.maker.strategy import Desired, Quote  # noqa: E402
 from entropy_arb.maker.venue import MarketMeta  # noqa: E402
 
 META = MarketMeta(qty_step=0.001, min_notional=10.0, price_tick=0.01)
-CFG = {"t_min_rest_sec": 3.0, "min_reprice_bps": 0.5, "n_reject": 2, "t_backoff_sec": 30.0}
+CFG = {"t_min_rest_sec": 3.0, "min_reprice_bps": 0.5, "n_reject": 2, "t_backoff_sec": 30.0,
+       "qty_tol": 0.0, "unknown_window_sec": 10.0}
 BINS = ("0_1", "1_2", "2_3", "3_4", "4_5", "5_10", "10_25")
 
 
@@ -104,3 +105,44 @@ def test_accepted_order_resets_the_reject_count():
     depth(3.0, sim)
     at(sim, lc, 3.0, bid(1000.10))          # reject 1 again, not 2
     assert led.events("side_backoff") == []
+
+
+def finals(led):
+    return [e["state"] for e in led.events("order_final")]
+
+
+def test_timed_out_place_that_went_through_is_adopted_not_resent():
+    sim, led, lc = setup()
+    sim.inject_unknown(executed=True)
+    at(sim, lc, 0.0, bid(999.70))
+    at(sim, lc, 1.0, bid(999.70))
+    assert placed(led) == [999.70] and lc.resting() == bid(999.70)
+    assert [e["result"] for e in led.events("place_result")] == ["unknown"]
+
+
+def test_timed_out_place_that_never_arrived_blocks_the_side_until_the_window_ends():
+    sim, led, lc = setup()
+    sim.inject_unknown(executed=False)
+    at(sim, lc, 0.0, bid(999.70))
+    at(sim, lc, 9.0, bid(999.70))           # still inside the 10 s window: no resend
+    assert placed(led) == [999.70] and lc.resting() == bid(999.70)
+    at(sim, lc, 10.5, bid(999.70))          # never found: released and placed afresh
+    assert finals(led) == ["lost"] and len(placed(led)) == 2 and cancels(led) == 1
+    assert len({e["coid"] for e in led.events("intent")}) == 2
+
+
+def test_worst_case_counts_unknown_and_open_remaining():
+    sim, led, lc = setup()
+    sim.inject_unknown(executed=False)
+    at(sim, lc, 0.0, Desired(bid=Quote(999.70, 1.0), ask=Quote(1000.30, 0.4)))
+    assert [round(x, 9) for x in lc.worst_case(0.5)] == [1.5, 0.1]  # bid fills / ask fills
+
+
+def test_remaining_within_qty_tolerance_is_not_cancelled():
+    sim, led, lc = setup()
+    lc.cfg = {**CFG, "qty_tol": 0.05}
+    at(sim, lc, 0.0, bid(999.70, 1.0))
+    at(sim, lc, 0.5, bid(999.70, 0.96))
+    assert cancels(led) == 0
+    at(sim, lc, 0.6, bid(999.70, 0.9))
+    assert cancels(led) == 1

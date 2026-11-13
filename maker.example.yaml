@@ -18,6 +18,11 @@ lifecycle:                 # debounce; placeholders until the replay gate (ticke
   min_reprice_bps: 0.5
   n_reject: 3
   t_backoff_sec: 60
+  qty_tol: 0               # remaining above desired by more than this is cancelled
+  unknown_window_sec: 30   # a timed-out order not found by then is declared lost
+core:
+  reconcile_sec: 30        # ledger vs venue position check interval
+  reconcile_tol: 0.001     # base units; beyond it on two checks in a row -> adjust + alert
 sim:                       # simulated venue market metadata
   qty_step: 0.001
   min_notional_usd: 10

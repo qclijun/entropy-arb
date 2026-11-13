@@ -119,6 +119,10 @@ class SimVenue:
         for cb in self._subs:
             cb(f)
 
+    def inject_position(self, market: str, delta: float) -> None:
+        """Move the venue position without any fill the REST pull will report."""
+        self._pos[market] += delta
+
     def inject_unknown(self, executed: bool) -> None:
         """Next place() times out; the order either went through or never arrived."""
         self._unknown = executed
@@ -171,6 +175,11 @@ class SimVenue:
         if o and o.state == OPEN:
             o.state = CANCELED
         return o is not None
+
+    async def cancel_all(self, market: str) -> None:
+        for o in self._orders.values():
+            if o.state == OPEN and o.req.market == market:
+                o.state = CANCELED
 
     async def query_order(self, coid: str) -> Optional[OrderStatus]:
         o = self._orders.get(coid)

@@ -84,6 +84,7 @@ async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trad
     now = events[0][0]
     core = Core(ondo, lighter, ledger, cfg, clock=lambda: now)
     record_run(ledger, now, cfg, cfg_hash)
+    await core.start()
     trace: List[Step] = []
     for ts, kind, i in events:
         now = ondo.now = lighter.now = ts
@@ -170,7 +171,8 @@ def main() -> None:
     print(f"two-sided steps {two_sided}/{len(trace)}, steps with two orders on a side {doubles}, "
           f"resting orders breaking position rules {bad}, "
           f"post-only rejects {sum(e['result'] == 'rejected_post_only' for e in ledger.events('place_result'))}, "
-          f"side backoffs {len(ledger.events('side_backoff'))}")
+          f"side backoffs {len(ledger.events('side_backoff'))}, "
+          f"reconcile adjusts {len(ledger.events('reconcile_adjust'))}")
     sys.exit(1 if mismatch > 1e-9 or doubles or bad else 0)
 
 

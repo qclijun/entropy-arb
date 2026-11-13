@@ -19,6 +19,8 @@ UNKNOWN = "unknown"  # timed out; the order may or may not exist
 # query_order() states
 OPEN, FILLED, CANCELED, REJECTED = "open", "filled", "canceled", "rejected"
 TERMINAL = (FILLED, CANCELED, REJECTED)
+# core verdict, not a venue state: an unknown order still not found when its window ended
+LOST = "lost"
 
 
 @dataclass(frozen=True)
@@ -68,8 +70,8 @@ class OrderStatus:
 
 
 class Venue(Protocol):
-    # shortcut: cancel-all, margin, dead-man heartbeat and book pushes join the
-    # contract with the tickets that first use them (04/06/12)
+    # shortcut: margin, dead-man heartbeat and book pushes join the contract with
+    # the tickets that first use them (06/12)
     name: str
 
     def meta(self, market: str) -> MarketMeta: ...
@@ -82,6 +84,8 @@ class Venue(Protocol):
     async def place(self, req: OrderRequest) -> str: ...
 
     async def cancel(self, coid: str) -> bool: ...
+
+    async def cancel_all(self, market: str) -> None: ...
 
     async def query_order(self, coid: str) -> Optional[OrderStatus]: ...
 

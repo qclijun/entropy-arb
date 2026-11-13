@@ -17,7 +17,8 @@ def setup(bid=999.9, ask=1000.1, notional=1e6):
     sim = SimVenue({"SNDK": HMETA}, name="lighter")
     sim.set_top("SNDK", bid=bid, ask=ask, notional=notional, ts=0.0)
     led = Ledger(":memory:")
-    return sim, led, Hedger(sim, led, "SNDK", "t1", clock=lambda: sim.now, slip_bps=5.0)
+    return sim, led, Hedger(sim, led, "SNDK", "t1", clock=lambda: sim.now, slip_bps=5.0,
+                            unknown_window_sec=10.0)
 
 
 def run(coro):
@@ -81,11 +82,15 @@ def test_unknown_result_is_queried_not_resent():
     assert led.inflight("SNDK", "lighter") == 0.0
 
 
-def test_order_lost_in_flight_blocks_resend_and_shows_in_flight():
+def test_order_lost_in_flight_blocks_resend_then_is_released_after_the_window():
     sim, led, h = setup()
     sim.inject_unknown(executed=False)
     run(h.step(0.5))
-    sim.set_top("SNDK", bid=999.9, ask=1000.1, notional=1e6, ts=60.0)
+    sim.set_top("SNDK", bid=999.9, ask=1000.1, notional=1e6, ts=9.0)
     run(h.step(0.5))
     assert len(sends(led)) == 1 and held(led) == 0.0
     assert led.inflight("SNDK", "lighter") == 0.5
+    sim.now = 10.5
+    run(h.step(0.5))                                 # never found: lost, resend by the diff
+    assert len(sends(led)) == 2 and held(led) == 0.5
+    assert led.inflight("SNDK", "lighter") == 0.0
