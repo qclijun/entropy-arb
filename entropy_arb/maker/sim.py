@@ -103,6 +103,11 @@ class SimVenue:
             # shortcut: no queue position; we are first at our price. Upgrade with a
             # queue-share model if replay fills look too generous.
             q = floor_step(min(r.qty - o.filled, left), step)
+            # shortcut: a resting reduce-only order keeps its size and only its fills stop at
+            # flat; real venues may shrink or cancel it, check against the Ondo sandbox (ticket 12)
+            if r.reduce_only:
+                pos = self._pos[market]
+                q = min(q, floor_step(max(0.0, pos if r.side == "sell" else -pos), step))
             if q <= 0:
                 continue
             left -= q
@@ -175,7 +180,6 @@ class SimVenue:
         book = self._books[req.market]  # others only: we never trade with ourselves here
         buy = req.side == "buy"
         if req.post_only:
-            assert not req.reduce_only, "sim: reduce-only is modelled for IOC only"
             best = book.best_ask() if buy else book.best_bid()
             if best is not None and (req.px >= best if buy else req.px <= best):
                 o.state = REJECTED

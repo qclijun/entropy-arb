@@ -9,7 +9,7 @@ from typing import Any, Dict, Tuple
 import yaml
 
 from entropy_arb.config import ConfigError, _resolve_data_path, _validate
-from entropy_arb.maker.window import CHECK_BEFORE_SWITCH_SEC
+from entropy_arb.maker.window import CASH_CLOSE, CASH_OPEN, CHECK_BEFORE_SWITCH_SEC, parse_hhmm
 
 SCHEMA: Dict[str, Any] = {
     "maker": {"instance": str, "market": str, "ledger": str},
@@ -31,7 +31,8 @@ SCHEMA: Dict[str, Any] = {
     "sim_hedge": {"qty_step": float, "min_qty": float, "min_notional_usd": float,
                   "price_tick": float, "top_notional_usd": float},
     "window": {"start_offset_sec": float, "t_end_buffer_sec": float, "min_weekly_budget_usd": float,
-               "eligible_markets": list, "eligible_count": int, "holidays": list},
+               "eligible_markets": list, "eligible_count": int, "holidays": list,
+               "t_unwind_deadline_et": str},
     "replay": {"depth_csv": str, "trades_csv": str, "hedge_book_csv": str, "schedule_json": str},
 }
 
@@ -59,6 +60,13 @@ def load_maker_config(path: str) -> Tuple[Dict[str, Any], str]:
     for key in ("eligible_markets", "holidays"):  # dates must be quoted strings, not YAML dates
         if not isinstance(w[key], list) or not all(isinstance(v, str) for v in w[key]):
             raise ConfigError(f"'window.{key}' must be a list of strings, got {w[key]!r}")
+    try:
+        deadline = parse_hhmm(w["t_unwind_deadline_et"])
+    except (TypeError, ValueError):
+        deadline = None
+    if deadline is None or not CASH_OPEN < deadline < CASH_CLOSE:
+        raise ConfigError(f"window.t_unwind_deadline_et must be HH:MM between {CASH_OPEN:%H:%M} "
+                          f"and {CASH_CLOSE:%H:%M} ET, got {w['t_unwind_deadline_et']!r}")
     if w["t_end_buffer_sec"] <= CHECK_BEFORE_SWITCH_SEC:
         raise ConfigError("window.t_end_buffer_sec must close before the Sunday check "
                           f"(> {CHECK_BEFORE_SWITCH_SEC})")

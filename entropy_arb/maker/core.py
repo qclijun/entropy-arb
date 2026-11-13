@@ -34,6 +34,13 @@ any non-terminal order (quote, hedge or unwind IOC) is L3. From Sunday 00:00
 ET to the next trading day's open the close target always matches the hedge
 leg: no Ondo taker close of hedged inventory on a thin Sunday book. An
 ineligible weekend never opens.
+
+Monday unwind (spec 6.2) on the weekend's trading day: from 09:30 ET one
+reduce-only post-only order for the whole position on the reducing side
+(paused under L1+, like any quote); from `t_unwind_deadline` the close target
+is 0 and the reduce-only IOC executor works it whatever the level below HALT;
+at the 16:00 ET close what is left is a `carry_over` event plus an alert, and
+it counts toward the next weekend's position cap through the ledger.
 """
 from __future__ import annotations
 
@@ -45,7 +52,7 @@ from entropy_arb.maker.hedge import Hedger
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.lifecycle import Lifecycle
 from entropy_arb.maker.risk import HALT, L1, L2, L3, NAMES, Change, Observation, RiskGate
-from entropy_arb.maker.strategy import Desired, Snapshot, decide
+from entropy_arb.maker.strategy import Desired, Snapshot, book_stale, decide, decide_unwind
 from entropy_arb.maker.venue import Fill, Venue, VenueError
 from entropy_arb.maker.window import Weekend
 
@@ -94,6 +101,9 @@ class Core:
         self._closed_at: Optional[float] = None  # window close cancel went out
         self._close_ok = False
         self._check_done = False
+        self._carry_done = False
+        if weekend is not None:
+            self._restore_window(weekend)
         self._cursor = ledger.last_cursor(venue.name, self.market)
         self._last_check: Optional[float] = None
         self._pending_deviation: Dict[str, float] = {}  # venue name -> deviation at the last check
@@ -219,6 +229,7 @@ class Core:
         adjusted = False
         now, wk = self.clock(), self.weekend
         closing = wk is not None and now >= wk.close_ts
+        forced = wk is not None and wk.monday_ioc(now)
         confirming = closing and not self._close_ok and wk is not None and now < wk.check_ts
         if self._last_check is None or self.gate.wants_reconcile or confirming \
                 or now - self._last_check >= self.cfg["core"]["reconcile_sec"]:
@@ -235,7 +246,9 @@ class Core:
             self.ledger.append("window_close", ts=now, market=self.market)
         if level >= HALT:
             return
-        if level >= L3:
+        if forced and self.lifecycle.live:
+            await self.lifecycle.apply(Desired())  # the post-only unwind gives way to the IOC
+        if level >= L3 or forced:
             await self._unwind()
             exposure = self._exposure()
         note = {"unconfirmed_fills": sorted(self._unconfirmed)} if self._unconfirmed else {}
@@ -243,12 +256,52 @@ class Core:
         snap = Snapshot(book=self.venue.book(self.market), meta=self.venue.meta(self.market),
                         now=self.clock(), position=self.ledger.inventory(self.market, self.venue.name),
                         resting=self.lifecycle.resting())
-        quiet = adjusted or level >= L1 or not self._in_window(now)
-        await self.lifecycle.apply(Desired() if quiet else decide(snap, self.cfg["quote"]))
+        await self.lifecycle.apply(Desired() if adjusted else self._desired(snap, level, now))
         if self._closed_at is not None and not self._close_ok:
             self._confirm_close(now)
         if wk is not None and now >= wk.check_ts and not self._check_done:
             await self._window_check(now)  # after this step's cancels; L3 acts from the next step
+        if wk is not None and now >= wk.cash_close_ts and not self._carry_done:
+            await self._carry_over(now)
+
+    def _desired(self, snap: Snapshot, level: int, now: float) -> Desired:
+        wk = self.weekend
+        if level >= L1:
+            return Desired()
+        if self._in_window(now):
+            return decide(snap, self.cfg["quote"])
+        if wk is not None and wk.monday_quotes(now) and self.hedger.tradable:
+            return decide_unwind(snap, self.cfg["quote"])  # Lighter must be able to follow
+        return Desired()
+
+    def _restore_window(self, wk: Weekend) -> None:
+        """A restart mid-weekend picks up what this weekend already did."""
+        for e in self.ledger.events():
+            if e["ts"] < wk.close_ts:
+                continue
+            if e["kind"] == "window_close":
+                self._closed_at = e["ts"]
+            elif e["kind"] == "window_closed_ok":
+                self._close_ok = True
+            elif e["kind"] == "window_check":
+                self._check_done = True
+            elif e["kind"] == "carry_over":
+                self._carry_done = True
+
+    async def _carry_over(self, now: float) -> None:
+        """Monday close: whatever the unwind left stays (still hedged) until next weekend."""
+        if self.unwinder.has_unknown:
+            return  # the last IOC's outcome decides what is left
+        self._carry_done = True
+        pos, meta = self.ledger.inventory(self.market, self.venue.name), self.venue.meta(self.market)
+        px = self.venue.book(self.market).mid() or self._hedge_mid()
+        if abs(pos) < meta.qty_step / 2 or (px is not None and abs(pos) * px < meta.min_notional):
+            return  # flat, or dust below the minimum order that nothing could close
+        hedge = self._hedge_pos()
+        self.ledger.append("carry_over", ts=now, market=self.market, position=round(pos, 9),
+                           hedge_position=round(hedge, 9))
+        await self._send(f"[carry] {self.cfg['maker']['instance']} {self.market}: {pos:g} left after "
+                         f"the Monday unwind, carried to next weekend (hedge {hedge:g})", now)
 
     async def _cancel_all(self, now: float, **data: Any) -> bool:
         """Account-wide cancel; False (retried next step) if it did not go out."""
@@ -273,8 +326,11 @@ class Core:
         await self._send(f"[window] {self.cfg['maker']['instance']} {self.market}: "
                          f"weekend not opened: {reason}", now)
 
+    def _hedge_pos(self) -> float:
+        return self.ledger.inventory(self.hedger.market, self.hedge_venue.name)
+
     def _net_qty(self) -> float:
-        return self._exposure() + self.ledger.inventory(self.hedger.market, self.hedge_venue.name)
+        return self._exposure() + self._hedge_pos()
 
     def _hedge_mid(self) -> Optional[float]:
         return self.hedge_venue.book(self.hedger.market).mid()
@@ -313,12 +369,14 @@ class Core:
 
     async def _unwind(self) -> None:
         """Work the passive venue toward its close target; never past flat."""
-        if self._unconfirmed or "stale_book" in dict(self.gate.active()):
-            return  # booked position or mid is not to be trusted yet: wait a step
+        # the book's own age, not the gate's L1 (still cooling after the book is fresh again)
+        if self._unconfirmed or self.lifecycle.live \
+                or book_stale(self.venue.book(self.market), self.clock(), self.cfg["quote"]):
+            return  # position, mid or a resting quote not settled yet: wait a step
         tradable = self.hedger.tradable
         sunday = self.weekend is not None and self.weekend.no_sunday_taker(self.clock())
         keep_hedged = sunday or not tradable  # only shed the unhedged excess
-        target = -self.ledger.inventory(self.hedger.market, self.hedge_venue.name) if keep_hedged else 0.0
+        target = -self._hedge_pos() if keep_hedged else 0.0
         pos = self.ledger.inventory(self.market, self.venue.name)
         target = min(max(target, min(0.0, pos)), max(0.0, pos))  # only ever reduce
         if target != self._close_target:
@@ -332,7 +390,7 @@ class Core:
         ondo_book, hedge_book = self.venue.book(self.market), self.hedge_venue.book(self.hedger.market)
         ondo_mid, hedge_mid = ondo_book.mid(), hedge_book.mid()
         px = hedge_mid or ondo_mid or 0.0
-        unhedged = abs(exposure + self.ledger.inventory(self.hedger.market, self.hedge_venue.name))
+        unhedged = abs(exposure + self._hedge_pos())
         return Observation(
             now=self.clock(), ondo_book_ts=ondo_book.alive_ts, ondo_mid=ondo_mid, hedge_mid=hedge_mid,
             ondo_down_since=self.venue.disconnected_at(),

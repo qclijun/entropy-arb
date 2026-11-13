@@ -10,7 +10,8 @@ from entropy_arb.maker.window import eligibility, weekend_for  # noqa: E402
 
 FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "ondo-rewards-schedule-2026-11-13.json")
 CFG = {"start_offset_sec": 300.0, "t_end_buffer_sec": 1800.0, "min_weekly_budget_usd": 2500.0,
-       "eligible_markets": ["SNDK"], "eligible_count": 20, "holidays": ["2027-01-18"]}
+       "eligible_markets": ["SNDK"], "eligible_count": 20, "holidays": ["2027-01-18"],
+       "t_unwind_deadline_et": "15:30"}
 
 
 def utc(s):
@@ -24,6 +25,8 @@ def test_window_times_in_eastern_standard_time():
     assert w.check_ts == utc("2026-11-16T00:45:00+00:00")    # Sun 19:45 EST
     assert w.sunday_ts == utc("2026-11-15T05:00:00+00:00")
     assert w.trading_open_ts == utc("2026-11-16T14:30:00+00:00")  # Mon 09:30 EST
+    assert w.unwind_deadline_ts == utc("2026-11-16T20:30:00+00:00")  # Mon 15:30 EST
+    assert w.cash_close_ts == utc("2026-11-16T21:00:00+00:00")     # Mon 16:00 EST
     assert w.trading_day == dt.date(2026, 11, 16)
 
 
@@ -39,16 +42,18 @@ def test_dst_end_weekend_opens_in_edt_and_switches_in_est():
     assert w.check_ts == utc("2026-11-02T00:45:00+00:00")   # Sun 19:45 EST
 
 
-def test_a_weekend_lasts_until_the_next_trading_day_opens():
+def test_a_weekend_lasts_until_the_next_trading_day_closes():
     this = utc("2026-11-16T00:45:00+00:00")
     assert weekend_for(utc("2026-11-14T15:00:00+00:00"), CFG).check_ts == this
     assert weekend_for(utc("2026-11-16T03:00:00+00:00"), CFG).check_ts == this   # Sun 22:00: restart
-    assert weekend_for(utc("2026-11-16T14:30:00+00:00"), CFG).check_ts == utc("2026-11-23T00:45:00+00:00")
+    assert weekend_for(utc("2026-11-16T20:59:00+00:00"), CFG).check_ts == this   # Monday unwind
+    assert weekend_for(utc("2026-11-16T21:00:00+00:00"), CFG).check_ts == utc("2026-11-23T00:45:00+00:00")
 
 
 def test_monday_holiday_rolls_the_trading_day_forward():
     w = weekend_for(utc("2027-01-15T12:00:00+00:00"), CFG)
     assert w.trading_day == dt.date(2027, 1, 19)
+    assert w.trading_open_ts == utc("2027-01-19T14:30:00+00:00")       # Tuesday 09:30 EST
     assert weekend_for(utc("2027-01-18T15:00:00+00:00"), CFG) == w      # holiday Monday: same weekend
 
 

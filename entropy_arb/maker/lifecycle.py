@@ -122,9 +122,11 @@ class Lifecycle:
     async def _place(self, side: str, want: Quote) -> None:
         self._seq += 1
         coid = f"{self.instance}-{self.market}-{side}-{self._seq}"
-        self._log("intent", coid, action="place", side=side, px=want.px, qty=want.qty)
+        self._log("intent", coid, action="place", side=side, px=want.px, qty=want.qty,
+                  reduce_only=want.reduce_only)
         try:
-            result = await self.venue.place(OrderRequest(coid, self.market, side, want.px, want.qty))
+            result = await self.venue.place(OrderRequest(coid, self.market, side, want.px, want.qty,
+                                                         reduce_only=want.reduce_only))
             self.errors = 0
         except VenueError as e:  # it may have reached the venue: treat as unknown
             self.errors += 1

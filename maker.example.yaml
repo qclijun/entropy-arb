@@ -63,6 +63,7 @@ window:                    # spec 4: Fri 20:00 ET -> Sun 20:00 ET
   min_weekly_budget_usd: 2500  # this market's maker pool share (pool / eligible_count)
   eligible_markets: [SNDK] # from the weekly announcement (see the shortcut in window.eligibility)
   eligible_count: 20
+  t_unwind_deadline_et: "15:30"  # Monday: reduce-only IOC for what the post-only unwind left
   # shortcut: NYSE full closures by hand, extend each December; Ondo publishes no calendar
   holidays: ["2026-11-26", "2026-12-25", "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26"]
 replay:

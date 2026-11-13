@@ -53,10 +53,10 @@ class World:
         return Core(self.ondo, self.lighter, self.ledger, self.cfg, clock=lambda: self.ondo.now,
                     alert=alert, weekend=self.weekend)
 
-    def step(self, ts, depth=True, hedge_notional=1e6):
+    def step(self, ts, depth=True, hedge_notional=1e6, ondo_depth=DEPTH):
         self.ondo.now = self.lighter.now = ts
         if depth:  # fresh books on both venues
-            self.ondo.set_depth(M, DEPTH, ts=ts)
+            self.ondo.set_depth(M, ondo_depth, ts=ts)
             self.lighter.set_top(H, bid=999.9, ask=1000.1, notional=hedge_notional, ts=ts)
         asyncio.run(self.core.step())
 
@@ -320,7 +320,8 @@ def test_l3_unwind_waits_while_a_pushed_fill_is_unconfirmed():
 
 DAY = datetime.date(2026, 11, 16)
 WK = Weekend(open_ts=100.0, close_ts=1000.0, check_ts=1900.0, sunday_ts=900.0,
-             trading_open_ts=5000.0, trading_day=DAY)
+             trading_open_ts=5000.0, unwind_deadline_ts=6000.0,
+             cash_close_ts=7000.0, trading_day=DAY)
 
 
 def test_quotes_only_inside_the_window_and_closes_flat_and_terminal():
@@ -346,7 +347,8 @@ def test_quotes_only_inside_the_window_and_closes_flat_and_terminal():
 
 def test_unhedged_at_the_1945_check_is_l3_matching_lighter_even_if_lighter_trades():
     wk = Weekend(open_ts=0.0, close_ts=200.0, check_ts=250.0, sunday_ts=250.0,
-                 trading_open_ts=5000.0, trading_day=DAY)
+                 trading_open_ts=5000.0, unwind_deadline_ts=6000.0,
+             cash_close_ts=7000.0, trading_day=DAY)
     w = World(BIG, weekend=wk)
     w.step(0.0)
     w.fill_our_bid(1.0)
@@ -375,7 +377,8 @@ def test_ineligible_weekend_never_opens_and_alerts():
 
 def test_hedge_ioc_still_unknown_at_the_check_is_l3():
     wk = Weekend(open_ts=0.0, close_ts=1000.0, check_ts=1005.0, sunday_ts=0.0,
-                 trading_open_ts=5000.0, trading_day=DAY)
+                 trading_open_ts=5000.0, unwind_deadline_ts=6000.0,
+             cash_close_ts=7000.0, trading_day=DAY)
     w = World(weekend=wk)
     w.step(0.0)
     w.fill_our_bid(999.0)
@@ -389,7 +392,8 @@ def test_hedge_ioc_still_unknown_at_the_check_is_l3():
 
 def test_l3_on_sunday_keeps_the_hedged_part_even_before_the_check():
     wk = Weekend(open_ts=0.0, close_ts=900.0, check_ts=950.0, sunday_ts=0.0,
-                 trading_open_ts=5000.0, trading_day=DAY)
+                 trading_open_ts=5000.0, unwind_deadline_ts=6000.0,
+             cash_close_ts=7000.0, trading_day=DAY)
     w = World(BIG, weekend=wk)
     w.step(0.0)
     w.fill_our_bid(1.0)
@@ -398,3 +402,90 @@ def test_l3_on_sunday_keeps_the_hedged_part_even_before_the_check():
     assert ("hedge_failed", "L3", True) in w.risk()
     ct = w.ledger.events("close_target")[0]
     assert ct["hedge_tradable"] and ct["keep_hedged"] and ct["target"] > 0
+
+
+MON = Weekend(open_ts=0.0, close_ts=100.0, check_ts=150.0, sunday_ts=90.0, trading_open_ts=1000.0,
+              unwind_deadline_ts=2000.0, cash_close_ts=3000.0, trading_day=DAY)
+NO_NEAR_BIDS = DEPTH | {"spread_bps": "40"}   # touch 20 bps out: nothing within the 10 bps IOC limit
+
+
+def weekend_then_monday(w):
+    """Weekend: one bid fill (ondo +0.1, lighter -0.1), close, check; then Monday 09:30."""
+    w.step(0.0)
+    w.fill_our_bid(10.0)
+    for t in (10.0, 100.0, 101.0, 150.0, 500.0):
+        w.step(t)
+    assert w.ondo.open_orders(M) == [] and w.held(w.lighter, H) == -0.1
+    w.step(1000.0)
+
+
+def test_monday_quotes_reduce_only_on_the_reducing_side_and_lighter_follows_fills():
+    w = World(weekend=MON)
+    weekend_then_monday(w)
+    ((req, left),) = w.ondo.open_orders(M)
+    assert (req.side, req.px, left, req.reduce_only, req.post_only) == ("sell", 1000.1, 0.1, True, True)
+    w.ondo.on_trade(M, ts=1001.0, px=1000.1, notional=40.0, aggressor="buy")   # 0.039 of it
+    w.step(1001.0)
+    assert w.held(w.ondo, M) == 0.061 and w.held(w.lighter, H) == -0.061
+    w.step(2000.0)                                # 15:30: the rest goes by reduce-only IOC
+    assert w.ondo.open_orders(M) == [] and w.held(w.ondo, M) == 0.0 and w.held(w.lighter, H) == 0.0
+    w.step(3000.0)
+    assert w.ledger.events("carry_over") == []
+
+
+def test_residual_after_the_ioc_fallback_is_carried_and_alerted_at_the_cash_close():
+    w = World(weekend=MON)
+    weekend_then_monday(w)
+    for t in (2000.0, 2500.0, 2999.0):
+        w.step(t, ondo_depth=NO_NEAR_BIDS)
+    assert w.held(w.ondo, M) == 0.1
+    w.step(3000.0, ondo_depth=NO_NEAR_BIDS)
+    (c,) = w.ledger.events("carry_over")
+    assert (c["position"], c["hedge_position"]) == (0.1, -0.1) and "carry" in w.alerts[-1]
+    w.step(3100.0, ondo_depth=NO_NEAR_BIDS)
+    assert len(w.ledger.events("carry_over")) == 1 and w.held(w.lighter, H) == -0.1  # still hedged
+
+
+def test_carried_position_counts_against_the_next_weekends_cap():
+    cap = {**CFG, "quote": {**CFG["quote"], "pos_cap_usd": 150.0}}
+    w = World(cap, weekend=MON)
+    weekend_then_monday(w)
+    for t in (2000.0, 3000.0):
+        w.step(t, ondo_depth=NO_NEAR_BIDS)
+    w.weekend = Weekend(open_ts=4000.0, close_ts=5000.0, check_ts=5100.0, sunday_ts=4900.0,
+                        trading_open_ts=6000.0, unwind_deadline_ts=7000.0, cash_close_ts=8000.0,
+                        trading_day=DAY)
+    w.core = w.new_core()
+    asyncio.run(w.core.start())
+    w.step(4000.0)
+    sides = {r.side: left for r, left in w.ondo.open_orders(M)}
+    assert sides["sell"] == 0.099 and 0 < sides["buy"] < 0.06  # $100 carried of a $150 cap
+
+
+def test_monday_quote_pauses_under_l1_but_the_deadline_ioc_still_runs():
+    w = World(STALE5, weekend=MON)
+    weekend_then_monday(w)
+    w.step(1010.0, depth=False)                   # Ondo book 10 s old: L1
+    assert w.ondo.open_orders(M) == []
+    w.lighter.set_top(H, bid=999.9, ask=1000.1, notional=1e6, ts=2000.0)
+    w.ondo.set_depth(M, DEPTH, ts=2000.0)
+    w.step(2000.0, depth=False)                   # book fresh again but L1 still cooling
+    assert ("stale_book", "L1", True) in w.risk() and w.held(w.ondo, M) == 0.0
+
+
+def test_restart_on_monday_does_not_redo_the_sunday_close_or_check():
+    w = World(weekend=MON)
+    weekend_then_monday(w)
+    w.core = w.new_core()
+    asyncio.run(w.core.start())
+    w.step(1001.0)
+    assert len(w.ledger.events("window_close")) == 1 and len(w.ledger.events("window_check")) == 1
+    assert [r.side for r, _ in w.ondo.open_orders(M)] == ["sell"]
+
+
+def test_monday_quote_waits_while_lighter_cannot_follow():
+    w = World(weekend=MON)
+    weekend_then_monday(w)
+    w.lighter.down_since = 1001.0
+    w.step(1002.0)
+    assert w.ondo.open_orders(M) == []

@@ -5,7 +5,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from entropy_arb.book import OrderBook  # noqa: E402
-from entropy_arb.maker.strategy import Desired, Quote, Snapshot, decide  # noqa: E402
+from entropy_arb.maker.strategy import Desired, Quote, Snapshot, decide, decide_unwind  # noqa: E402
 from entropy_arb.maker.venue import MarketMeta  # noqa: E402
 
 META = MarketMeta(qty_step=0.001, min_notional=10.0, price_tick=0.01)
@@ -99,3 +99,20 @@ def test_out_of_band_order_stays_when_no_valid_new_price_exists():
     # 4.5 bps is beyond d_max but still valid; the 3 bp target has only $500 ahead
     d = decide(snap(bids={999.9: 0.5, 999.6: 10.0}, resting=Desired(bid=Quote(999.55, 2.0))), CFG)
     assert d.bid == Quote(999.55, 2.0)
+
+
+def test_monday_unwind_quotes_the_whole_position_at_the_reducing_best_only():
+    long = decide_unwind(snap(position=1.2345), CFG)
+    assert long == Desired(ask=Quote(1000.1, 1.234, reduce_only=True))   # joins others' best ask
+    short = decide_unwind(snap(position=-0.5), CFG)
+    assert short == Desired(bid=Quote(999.9, 0.5, reduce_only=True))
+    assert decide_unwind(snap(position=0.005), CFG) == Desired()          # below min notional
+
+
+def test_monday_unwind_ignores_its_own_order_and_holds_on_a_one_sided_or_stale_book():
+    ours = Quote(1000.1, 1.0, reduce_only=True)
+    d = decide_unwind(snap(position=1.0, resting=Desired(ask=ours)), CFG)
+    assert d == Desired(ask=ours)                                          # still at others' best
+    plain = Quote(1000.1, 1.0)                    # resting() does not carry the flag
+    assert decide_unwind(snap(position=1.0, asks={}, resting=Desired(ask=plain)), CFG) == Desired(ask=ours)
+    assert decide_unwind(snap(position=1.0, age=6.0), CFG) == Desired()   # stale: cancel

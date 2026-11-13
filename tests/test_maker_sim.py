@@ -152,3 +152,12 @@ def test_reduce_only_ioc_never_opens_a_reverse_position():
     again = OrderRequest("r2", "SNDK", "sell", 999.0, 0.1, post_only=False, reduce_only=True)
     run(sim.place(again))
     assert run(sim.query_order("r2")).filled_qty == 0.0 and run(sim.position("SNDK")) == 0.0
+
+
+def test_resting_reduce_only_order_fills_only_down_to_flat():
+    sim = make_sim()
+    sim.inject_position("SNDK", 0.3)
+    sell = OrderRequest("r1", "SNDK", "sell", 1000.1, 1.0, reduce_only=True)
+    assert run(sim.place(sell)) == ACCEPTED
+    sim.on_trade("SNDK", ts=1.0, px=1000.1, notional=5000.0, aggressor="buy")
+    assert run(sim.query_order("r1")).filled_qty == 0.3 and run(sim.position("SNDK")) == 0.0

@@ -4,8 +4,10 @@ Fixed by the venue: Ondo's internal oracle runs Fri 20:00 ET to Sun 20:00 ET;
 the risk check is Sun 19:45 ET. Configurable: the start offset after the open,
 `t_end_buffer` before the switch, and the eligibility inputs. The next regular
 trading day (ticket 09) skips weekends and the configured exchange holidays.
-A weekend lasts until that day's 09:30 ET open, so a restart on Sunday night
-still sees the weekend it is in.
+The weekend's Monday unwind (ticket 09) runs on that day: post-only from the
+09:30 ET open, IOC from `t_unwind_deadline_et`, residual carried over at the
+16:00 ET close. A weekend lasts until that close, so a restart on Sunday night
+or Monday still sees the weekend it is in.
 """
 from __future__ import annotations
 
@@ -16,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
 OPEN, CHECK, SWITCH = dt.time(20, 0), dt.time(19, 45), dt.time(20, 0)  # Fri / Sun / Sun, ET
-CASH_OPEN = dt.time(9, 30)
+CASH_OPEN, CASH_CLOSE = dt.time(9, 30), dt.time(16, 0)
 CHECK_BEFORE_SWITCH_SEC = (SWITCH.hour * 60 + SWITCH.minute - CHECK.hour * 60 - CHECK.minute) * 60
 
 
@@ -26,11 +28,24 @@ class Weekend:
     close_ts: float    # Sun 20:00 ET - t_end_buffer: cancel everything
     check_ts: float    # Sun 19:45 ET: still exposed or not terminal -> L3
     sunday_ts: float   # Sun 00:00 ET: from here no Ondo taker close of hedged inventory
-    trading_open_ts: float  # next regular trading day 09:30 ET: the weekend ends
-    trading_day: dt.date  # that day, for the Monday unwind (ticket 09)
+    trading_open_ts: float  # next regular trading day 09:30 ET: reduce-only post-only unwind
+    unwind_deadline_ts: float  # same day t_unwind_deadline: reduce-only IOC for the rest
+    cash_close_ts: float  # same day 16:00 ET: carry what is left over; the weekend ends
+    trading_day: dt.date
 
     def no_sunday_taker(self, ts: float) -> bool:
         return self.sunday_ts <= ts < self.trading_open_ts
+
+    def monday_quotes(self, ts: float) -> bool:
+        return self.trading_open_ts <= ts < self.unwind_deadline_ts
+
+    def monday_ioc(self, ts: float) -> bool:
+        return self.unwind_deadline_ts <= ts < self.cash_close_ts
+
+
+def parse_hhmm(text: str) -> dt.time:
+    """Strict HH:MM (ValueError otherwise)."""
+    return dt.datetime.strptime(text, "%H:%M").time()
 
 
 def _at(day: dt.date, t: dt.time) -> float:
@@ -45,19 +60,21 @@ def next_trading_day(after: dt.date, holidays: Iterable[str]) -> dt.date:
 
 
 def weekend_for(ts: float, cfg: Mapping[str, Any]) -> Weekend:
-    """The weekend in progress at `ts` (until the next trading day's open), else the next one."""
+    """The weekend in progress at `ts` (until its trading day's close), else the next one."""
     local = dt.datetime.fromtimestamp(ts, ET)
     friday = local.date() - dt.timedelta(days=(local.weekday() - 4) % 7)
     while True:
         sunday = friday + dt.timedelta(days=2)
         day = next_trading_day(sunday, cfg["holidays"])
-        if ts < _at(day, CASH_OPEN):
+        if ts < _at(day, CASH_CLOSE):
             break
         friday += dt.timedelta(days=7)
     return Weekend(open_ts=_at(friday, OPEN) + cfg["start_offset_sec"],
                    close_ts=_at(sunday, SWITCH) - cfg["t_end_buffer_sec"],
                    check_ts=_at(sunday, CHECK), sunday_ts=_at(sunday, dt.time(0, 0)),
-                   trading_open_ts=_at(day, CASH_OPEN), trading_day=day)
+                   trading_open_ts=_at(day, CASH_OPEN),
+                   unwind_deadline_ts=_at(day, parse_hhmm(cfg["t_unwind_deadline_et"])),
+                   cash_close_ts=_at(day, CASH_CLOSE), trading_day=day)
 
 
 def eligibility(schedule: Mapping[str, Any], symbol: str, weekend: Weekend,

@@ -14,10 +14,14 @@ Weekend quoting rules, spec section 5:
   that lost its position (became the touch, too little ahead, beyond d_cap)
   is dropped at once, so the lifecycle cancels it before re-placing. A valid
   order outside the band stays if no valid new price exists.
+
+Monday unwind, spec 6.2 (`decide_unwind`): one reduce-only post-only order for
+the whole booked position on the reducing side, joining others' best price
+there; the depth-ahead and mid rules do not apply. Debounce is the lifecycle's.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Mapping, Optional
 
 from entropy_arb.book import OrderBook, floor_step
@@ -30,6 +34,7 @@ _EPS = 1e-9
 class Quote:
     px: float
     qty: float  # desired resting (remaining) quantity
+    reduce_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,9 +96,13 @@ def _side(buy: bool, same: Dict[float, float], mid: float,
     return Quote(px, qty)
 
 
+def book_stale(book: OrderBook, now: float, cfg: Mapping[str, Any]) -> bool:
+    return not book.ready or now - book.alive_ts > cfg["t_stale_book_sec"]
+
+
 def decide(snap: Snapshot, cfg: Mapping[str, Any]) -> Desired:
     book = snap.book
-    if not book.ready or snap.now - book.alive_ts > cfg["t_stale_book_sec"]:
+    if book_stale(book, snap.now, cfg):
         return Desired()
     rest = snap.resting
     bids, asks = _others(book.bids, rest.bid), _others(book.asks, rest.ask)
@@ -105,3 +114,20 @@ def decide(snap: Snapshot, cfg: Mapping[str, Any]) -> Desired:
     return Desired(
         bid=_side(True, bids, mid, snap.meta, cfg, snap.position, rest.bid),
         ask=_side(False, asks, mid, snap.meta, cfg, snap.position, rest.ask))
+
+
+def decide_unwind(snap: Snapshot, cfg: Mapping[str, Any]) -> Desired:
+    book, buy = snap.book, snap.position < 0
+    if book_stale(book, snap.now, cfg):
+        return Desired()
+    live = snap.resting.bid if buy else snap.resting.ask
+    same = _others(book.bids if buy else book.asks, live)
+    if not same:  # nothing to join: leave our order as it is (a re-place stays reduce-only)
+        held = replace(live, reduce_only=True) if live else None
+        return Desired(bid=held) if buy else Desired(ask=held)
+    px = max(same) if buy else min(same)
+    qty = floor_step(abs(snap.position), snap.meta.qty_step)
+    if qty * px < snap.meta.min_notional:
+        return Desired()
+    q = Quote(px, qty, reduce_only=True)
+    return Desired(bid=q) if buy else Desired(ask=q)

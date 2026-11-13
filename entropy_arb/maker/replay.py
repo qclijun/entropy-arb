@@ -11,7 +11,8 @@ eligibility from the recorded schedule (`replay.schedule_json`).
 Exits non-zero if either ledger inventory ever differs from its venue position,
 a side ever has two resting orders, a resting order is ever at the touch,
 beyond d_cap, or has less than ahead_depth_min of others' notional in front,
-or any order is still resting after the window close.
+any weekend quote is still resting after the window close, or a Monday
+reduce-only order ever sits on the side that would add to the position.
 """
 from __future__ import annotations
 
@@ -44,7 +45,9 @@ class Step(NamedTuple):
     hedge_venue: float
     open_bids: int
     open_asks: int
-    bad_quotes: int      # resting orders breaking the section-5 position rules
+    bad_quotes: int      # resting weekend quotes breaking the section-5 position rules
+    unwind_orders: int   # resting reduce-only (Monday unwind) orders
+    bad_unwind: int      # of those, on the side that adds to the position
 
 
 def _bad_quotes(sim: SimVenue, market: str, q: Dict[str, Any]) -> int:
@@ -53,6 +56,8 @@ def _bad_quotes(sim: SimVenue, market: str, q: Dict[str, Any]) -> int:
     mid = book.mid()
     bad = 0
     for r, _ in sim.open_orders(market):
+        if r.reduce_only:  # Monday unwind: joins the touch by design (spec 6.2)
+            continue
         if mid is None:  # one-sided: an order on the empty side is the touch
             bad += not (book.bids if r.side == "buy" else book.asks)
             continue
@@ -111,11 +116,15 @@ async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trad
         else:
             ondo.push_phantom(phantoms[i][1])
         await core.step()
-        sides = [r.side for r, _ in ondo.open_orders(market)]
-        trace.append(Step(ts, ledger.inventory(market, ondo.name), await ondo.position(market),
+        orders = [r for r, _ in ondo.open_orders(market)]
+        sides = [r.side for r in orders]
+        booked = ledger.inventory(market, ondo.name)
+        unwind = [r for r in orders if r.reduce_only]
+        trace.append(Step(ts, booked, await ondo.position(market),
                           ledger.inventory(hmarket, lighter.name), await lighter.position(hmarket),
                           sides.count("buy"), sides.count("sell"),
-                          _bad_quotes(ondo, market, cfg["quote"])))
+                          _bad_quotes(ondo, market, cfg["quote"]), len(unwind),
+                          sum(booked != 0 and (r.side == "buy") == (booked > 0) for r in unwind)))
     return trace
 
 
@@ -201,8 +210,9 @@ def main() -> None:
     two_sided = sum(st.open_bids and st.open_asks for st in trace)
     places = [e for e in ledger.events("intent") if e["action"] == "place"]
     hedges = [e for e in places if e["venue"] == "lighter"]
+    quotes = [e for e in places if e["venue"] != "lighter" and not e.get("ioc")]
     print(f"{len(depth)} depth rows, {len(trades)} trades, {len(hedge_book)} hedge books -> "
-          f"{len(places) - len(hedges)} quotes, {len(hedges)} hedge IOCs; final ondo "
+          f"{len(quotes)} quotes, {len(hedges)} hedge IOCs; final ondo "
           f"{trace[-1].ondo_booked:.3f} lighter {trace[-1].hedge_booked:.4f}; "
           f"max |net| {worst_net:.4f}, steps outside dead zone {outside}/{len(trace)}; "
           f"max ledger/venue mismatch {mismatch:.2e}")
@@ -214,10 +224,18 @@ def main() -> None:
     risk = [e for e in ledger.events("risk_level") if e["active"]]
     by = {t: sum(e["trigger"] == t for e in risk) for t in sorted({e["trigger"] for e in risk})}
     print(f"risk entries {by or 'none'}, final level {core_level(ledger)}")
-    after_close = sum(st.open_bids + st.open_asks > 0 for st in trace if st.ts >= weekend.close_ts)
+    after_close = sum(st.open_bids + st.open_asks > st.unwind_orders for st in trace
+                      if st.ts >= weekend.close_ts)
     print(window_summary(ledger, weekend, budget, refused)
-          + f", steps with resting orders after the close {after_close}")
-    sys.exit(1 if mismatch > 1e-9 or doubles or bad or after_close else 0)
+          + f", steps with weekend quotes after the close {after_close}")
+    unwind_steps = sum(st.unwind_orders > 0 for st in trace)
+    bad_unwind = sum(st.bad_unwind for st in trace)
+    unwind_iocs = [e for e in places if e.get("reduce_only") and e.get("ioc")]
+    carry = ledger.events("carry_over")
+    print(f"monday unwind: steps with a reduce-only quote {unwind_steps} (on the adding side "
+          f"{bad_unwind}), reduce-only IOCs {len(unwind_iocs)}, "
+          f"carried {carry[0]['position'] if carry else 0}")
+    sys.exit(1 if mismatch > 1e-9 or doubles or bad or after_close or bad_unwind else 0)
 
 
 if __name__ == "__main__":
