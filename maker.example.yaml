@@ -4,9 +4,20 @@ maker:
   instance: sndk1          # part of every clientOrderId
   market: SNDK-USD.P
   ledger: logs/maker-replay.db
-quote:
-  d_target_bps: 3
+quote:                     # spec section 5 / 8; mechanism-validation sizes
   size_usd: 2000
+  pos_cap_usd: 6000
+  d_target_bps: 3
+  d_cap_bps: 4.5
+  d_min_bps: 2             # placeholder until the replay gate (ticket 11)
+  d_max_bps: 4             # placeholder until the replay gate (ticket 11)
+  ahead_depth_min_usd: 1000  # Ondo impactPriceQuoteSize
+  t_stale_book_sec: 90     # live: 5; replay depth is one snapshot a minute
+lifecycle:                 # debounce; placeholders until the replay gate (ticket 11)
+  t_min_rest_sec: 5
+  min_reprice_bps: 0.5
+  n_reject: 3
+  t_backoff_sec: 60
 sim:                       # simulated venue market metadata
   qty_step: 0.001
   min_notional_usd: 10

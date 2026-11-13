@@ -1,0 +1,101 @@
+"""decide: spec section 5 quoting rules as a pure function of the snapshot."""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from entropy_arb.book import OrderBook  # noqa: E402
+from entropy_arb.maker.strategy import Desired, Quote, Snapshot, decide  # noqa: E402
+from entropy_arb.maker.venue import MarketMeta  # noqa: E402
+
+META = MarketMeta(qty_step=0.001, min_notional=10.0, price_tick=0.01)
+CFG = {"size_usd": 2000.0, "pos_cap_usd": 6000.0, "d_target_bps": 3.0, "d_cap_bps": 4.5,
+       "d_min_bps": 2.0, "d_max_bps": 4.0, "ahead_depth_min_usd": 1000.0, "t_stale_book_sec": 5.0}
+# others: $10k at the touch 999.90 / 1000.10 -> mid 1000.00
+BIDS = {999.9: 10.0, 999.8: 1.0}
+ASKS = {1000.1: 10.0, 1000.2: 1.0}
+
+
+def snap(bids=None, asks=None, position=0.0, resting=Desired(), age=0.0):
+    b = OrderBook()
+    b.bids, b.asks = dict(BIDS if bids is None else bids), dict(ASKS if asks is None else asks)
+    for q, levels in ((resting.bid, b.bids), (resting.ask, b.asks)):  # venue book includes our orders
+        if q:
+            levels[q.px] = levels.get(q.px, 0.0) + q.qty
+    b.ready, b.alive_ts = True, 100.0
+    return Snapshot(book=b, meta=META, now=100.0 + age, position=position, resting=resting)
+
+
+def test_both_sides_rest_d_target_from_mid_rounded_away_and_sized_down():
+    d = decide(snap(), CFG)
+    # 3 bps: 999.70 / 1000.30; $2000 -> 2.0006 -> 2.000 and 1.9994 -> 1.999
+    assert d == Desired(bid=Quote(999.7, 2.0), ask=Quote(1000.3, 1.999))
+
+
+def test_one_tick_behind_the_touch_wins_when_it_is_farther_than_d_target():
+    d = decide(snap(bids={999.6: 10.0}, asks={1000.4: 10.0}), CFG)
+    assert (d.bid.px, d.ask.px) == (999.59, 1000.41)  # 4.1 bps, inside d_cap 4.5
+
+
+def test_side_beyond_d_cap_is_not_quoted_no_fallback_to_wider_band():
+    d = decide(snap(bids={999.5: 10.0}, asks={1000.5: 10.0}), CFG)  # touch+1 tick = 5.1 bps
+    assert d == Desired()
+
+
+def test_too_little_depth_ahead_skips_the_side():
+    d = decide(snap(bids={999.9: 0.5, 999.65: 10.0}), CFG)  # only $500 better than 999.70
+    assert d.bid is None and d.ask is not None
+
+
+def test_our_orders_are_removed_before_mid_and_ahead_depth():
+    # our 2.0 bid at 999.72 shares nothing with others; our ask sits inside the spread
+    resting = Desired(bid=Quote(999.72, 2.0), ask=Quote(1000.05, 1.0))
+    d = decide(snap(resting=resting), CFG)
+    assert d.bid == Quote(999.72, 2.0)    # mid still 1000.00 -> 2.8 bps, kept
+    assert d.ask is None                  # our ask is the best ask: cancel at once
+
+
+def test_stale_or_crossed_book_quotes_nothing():
+    live = Desired(bid=Quote(999.72, 2.0), ask=Quote(1000.28, 2.0))
+    assert decide(snap(age=5.1, resting=live), CFG) == Desired()
+    assert decide(snap(bids={1000.2: 10.0}, resting=live), CFG) == Desired()
+
+
+def test_one_sided_book_freezes_the_other_side_and_places_nothing_new():
+    assert decide(snap(asks={}), CFG) == Desired()
+    d = decide(snap(asks={}, resting=Desired(bid=Quote(999.72, 2.0), ask=Quote(1000.28, 2.0))), CFG)
+    assert d == Desired(bid=Quote(999.72, 2.0))   # our ask alone is the touch: dropped
+
+
+def test_below_min_notional_is_not_quoted():
+    assert decide(snap(), {**CFG, "size_usd": 9.0}) == Desired()
+
+
+def test_position_cap_shrinks_then_stops_the_adding_side_only():
+    near = decide(snap(position=4.5), CFG)          # $4.5k long, cap $6k -> $1.5k headroom
+    # headroom at the order's own price: $6000 / 999.70 - 4.5 = 1.5018 -> 1.501
+    assert near.bid == Quote(999.7, 1.501) and near.ask == Quote(1000.3, 1.999)
+    full = decide(snap(position=6.0), CFG)
+    assert full.bid is None and full.ask == Quote(1000.3, 1.999)   # reducing side: not enlarged
+    short = decide(snap(position=-6.0), CFG)
+    assert short.ask is None and short.bid == Quote(999.7, 2.0)
+
+
+def test_live_order_inside_band_is_kept_outside_band_is_repriced():
+    keep = decide(snap(resting=Desired(bid=Quote(999.65, 1.2))), CFG)   # 3.5 bps
+    assert keep.bid == Quote(999.65, 2.0)   # same price; desired qty, never topped up by core
+    move = decide(snap(resting=Desired(bid=Quote(999.85, 2.0))), CFG)   # 1.5 bps < d_min
+    assert move.bid == Quote(999.7, 2.0)
+
+
+def test_live_order_that_lost_its_position_is_cancelled():
+    thin = decide(snap(bids={999.9: 0.5, 999.6: 10.0}, resting=Desired(bid=Quote(999.65, 2.0))), CFG)
+    assert thin.bid is None                # only $500 ahead
+    wide = decide(snap(resting=Desired(bid=Quote(999.54, 2.0))), CFG)   # 4.6 bps > d_cap
+    assert wide.bid is None
+
+
+def test_out_of_band_order_stays_when_no_valid_new_price_exists():
+    # 4.5 bps is beyond d_max but still valid; the 3 bp target has only $500 ahead
+    d = decide(snap(bids={999.9: 0.5, 999.6: 10.0}, resting=Desired(bid=Quote(999.55, 2.0))), CFG)
+    assert d.bid == Quote(999.55, 2.0)

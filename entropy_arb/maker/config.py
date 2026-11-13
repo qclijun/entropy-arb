@@ -12,7 +12,11 @@ from entropy_arb.config import ConfigError, _resolve_data_path, _validate
 
 SCHEMA: Dict[str, Any] = {
     "maker": {"instance": str, "market": str, "ledger": str},
-    "quote": {"d_target_bps": float, "size_usd": float},
+    "quote": {"size_usd": float, "pos_cap_usd": float, "d_target_bps": float, "d_cap_bps": float,
+              "d_min_bps": float, "d_max_bps": float, "ahead_depth_min_usd": float,
+              "t_stale_book_sec": float},
+    "lifecycle": {"t_min_rest_sec": float, "min_reprice_bps": float, "n_reject": int,
+                  "t_backoff_sec": float},
     "sim": {"qty_step": float, "min_notional_usd": float, "price_tick": float},
     "hedge": {"market": str, "slip_bps": float, "push_confirm_sec": float},
     "sim_hedge": {"qty_step": float, "min_qty": float, "min_notional_usd": float,

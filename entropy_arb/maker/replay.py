@@ -5,7 +5,9 @@ the maker core on two simulated venues.
     python3 -m entropy_arb.maker.replay --config maker.example.yaml \
         --start 2026-11-08T11:00:00+00:00 --end 2026-11-08T12:00:00+00:00
 
-Exits non-zero if either ledger inventory ever differs from its venue position.
+Exits non-zero if either ledger inventory ever differs from its venue position,
+a side ever has two resting orders, or a resting order is ever at the touch,
+beyond d_cap, or has less than ahead_depth_min of others' notional in front.
 """
 from __future__ import annotations
 
@@ -33,6 +35,27 @@ class Step(NamedTuple):
     ondo_venue: float
     hedge_booked: float
     hedge_venue: float
+    open_bids: int
+    open_asks: int
+    bad_quotes: int      # resting orders breaking the section-5 position rules
+
+
+def _bad_quotes(sim: SimVenue, market: str, q: Dict[str, Any]) -> int:
+    """Independent check of our resting orders against others' book."""
+    book = sim.others_book(market)
+    mid = book.mid()
+    bad = 0
+    for r, _ in sim.open_orders(market):
+        if mid is None:  # one-sided: an order on the empty side is the touch
+            bad += not (book.bids if r.side == "buy" else book.asks)
+            continue
+        buy = r.side == "buy"
+        same = book.bids if buy else book.asks
+        at_touch = r.px >= max(same) if buy else r.px <= min(same)
+        ahead = sum(p * n for p, n in same.items() if (p > r.px if buy else p < r.px))
+        dist = abs(r.px - mid) / mid * 1e4
+        bad += at_touch or ahead < q["ahead_depth_min_usd"] - 1e-9 or dist > q["d_cap_bps"] + 1e-9
+    return bad
 
 
 # same-instant order: books before trades, phantom pushes last
@@ -76,8 +99,11 @@ async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trad
         else:
             ondo.push_phantom(phantoms[i][1])
         await core.step()
+        sides = [r.side for r, _ in ondo.open_orders(market)]
         trace.append(Step(ts, ledger.inventory(market, ondo.name), await ondo.position(market),
-                          ledger.inventory(hmarket, lighter.name), await lighter.position(hmarket)))
+                          ledger.inventory(hmarket, lighter.name), await lighter.position(hmarket),
+                          sides.count("buy"), sides.count("sell"),
+                          _bad_quotes(ondo, market, cfg["quote"])))
     return trace
 
 
@@ -131,6 +157,9 @@ def main() -> None:
             outside += 1
     mismatch = max(max(abs(st.ondo_booked - st.ondo_venue), abs(st.hedge_booked - st.hedge_venue))
                    for st in trace)
+    doubles = sum(st.open_bids > 1 or st.open_asks > 1 for st in trace)
+    bad = sum(st.bad_quotes for st in trace)
+    two_sided = sum(st.open_bids and st.open_asks for st in trace)
     places = [e for e in ledger.events("intent") if e["action"] == "place"]
     hedges = [e for e in places if e["venue"] == "lighter"]
     print(f"{len(depth)} depth rows, {len(trades)} trades, {len(hedge_book)} hedge books -> "
@@ -138,7 +167,11 @@ def main() -> None:
           f"{trace[-1].ondo_booked:.3f} lighter {trace[-1].hedge_booked:.4f}; "
           f"max |net| {worst_net:.4f}, steps outside dead zone {outside}/{len(trace)}; "
           f"max ledger/venue mismatch {mismatch:.2e}")
-    sys.exit(1 if mismatch > 1e-9 else 0)
+    print(f"two-sided steps {two_sided}/{len(trace)}, steps with two orders on a side {doubles}, "
+          f"resting orders breaking position rules {bad}, "
+          f"post-only rejects {sum(e['result'] == 'rejected_post_only' for e in ledger.events('place_result'))}, "
+          f"side backoffs {len(ledger.events('side_backoff'))}")
+    sys.exit(1 if mismatch > 1e-9 or doubles or bad else 0)
 
 
 if __name__ == "__main__":

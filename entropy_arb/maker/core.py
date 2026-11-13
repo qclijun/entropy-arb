@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from entropy_arb.maker.hedge import Hedger
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.lifecycle import Lifecycle
-from entropy_arb.maker.strategy import decide
+from entropy_arb.maker.strategy import Snapshot, decide
 from entropy_arb.maker.venue import Fill, Venue
 
 
@@ -42,7 +42,7 @@ class Core:
         self.venue, self.ledger, self.cfg, self.clock = venue, ledger, cfg, clock
         self.market = cfg["maker"]["market"]
         instance = cfg["maker"]["instance"]
-        self.lifecycle = Lifecycle(venue, ledger, self.market, instance, clock)
+        self.lifecycle = Lifecycle(venue, ledger, self.market, instance, clock, cfg["lifecycle"])
         self.hedger = Hedger(hedge_venue, ledger, cfg["hedge"]["market"], instance, clock,
                              cfg["hedge"]["slip_bps"])
         # shortcut: cursor lives in memory; ticket 04 restores it on restart
@@ -84,5 +84,7 @@ class Core:
             f.signed_qty for f, _ in self._unconfirmed.values())
         note = {"unconfirmed_fills": sorted(self._unconfirmed)} if self._unconfirmed else {}
         await self.hedger.step(-exposure, **note)
-        book = self.venue.book(self.market)
-        await self.lifecycle.apply(decide(book, self.venue.meta(self.market), self.cfg["quote"]))
+        snap = Snapshot(book=self.venue.book(self.market), meta=self.venue.meta(self.market),
+                        now=self.clock(), position=self.ledger.inventory(self.market, self.venue.name),
+                        resting=self.lifecycle.resting())
+        await self.lifecycle.apply(decide(snap, self.cfg["quote"]))

@@ -23,6 +23,12 @@ class OrderBook:
         self.last_update_ts = 0.0
         self.alive_ts = 0.0
 
+    def copy(self) -> "OrderBook":
+        out = OrderBook()
+        out.bids, out.asks = dict(self.bids), dict(self.asks)
+        out.ready, out.last_update_ts, out.alive_ts = self.ready, self.last_update_ts, self.alive_ts
+        return out
+
     def touch(self) -> None:
         self.alive_ts = time.time()
 

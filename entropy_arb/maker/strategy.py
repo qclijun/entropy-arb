@@ -1,11 +1,29 @@
-"""Strategy: a pure function from a market snapshot to desired quotes (no I/O)."""
+"""Strategy: a pure function from a market snapshot to desired quotes (no I/O).
+
+Weekend quoting rules, spec section 5:
+- mid is the touch of *other* participants (our orders removed); a stale or
+  crossed book quotes nothing (the lifecycle then cancels all); a one-sided
+  book places and reprices nothing, leaving the other side's order as it is.
+- each side rests at the farther of mid -/+ d_target and one tick behind the
+  touch, at most d_cap from mid, with at least ahead_depth_min of others'
+  notional strictly better; otherwise that side is not quoted.
+- size is size_usd in base units; the adding side is shrunk so the booked
+  position plus its remaining quantity stays within pos_cap_usd, valued at the
+  order's own price so a resting order's size does not churn with mid.
+- a live order inside [d_min, d_max] that kept its position is left alone; one
+  that lost its position (became the touch, too little ahead, beyond d_cap)
+  is dropped at once, so the lifecycle cancels it before re-placing. A valid
+  order outside the band stays if no valid new price exists.
+"""
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Mapping, Optional
+from dataclasses import dataclass, field
+from typing import Any, Dict, Mapping, Optional
 
 from entropy_arb.book import OrderBook, floor_step
 from entropy_arb.maker.venue import MarketMeta
+
+_EPS = 1e-9
 
 
 @dataclass(frozen=True)
@@ -20,13 +38,70 @@ class Desired:
     ask: Optional[Quote] = None
 
 
-def decide(book: OrderBook, meta: MarketMeta, quote: Mapping[str, Any]) -> Desired:
-    """Tracer version: one bid at mid - d_target. Full section-5 rules land in ticket 03."""
-    mid = book.mid()
-    if mid is None:
+@dataclass(frozen=True)
+class Snapshot:
+    book: OrderBook      # venue book, our own orders included
+    meta: MarketMeta
+    now: float
+    position: float      # passive-venue net position booked from REST, base units
+    resting: Desired = field(default_factory=Desired)  # our live orders: price, remaining
+
+
+def _others(levels: Dict[float, float], ours: Optional[Quote]) -> Dict[float, float]:
+    out = dict(levels)
+    if ours and ours.px in out:
+        left = out[ours.px] - ours.qty
+        if left > _EPS:
+            out[ours.px] = left
+        else:
+            del out[ours.px]
+    return out
+
+
+def _side(buy: bool, same: Dict[float, float], mid: float,
+          meta: MarketMeta, cfg: Mapping[str, Any], position: float,
+          live: Optional[Quote]) -> Optional[Quote]:
+    sign = -1 if buy else 1               # direction away from mid
+    touch = max(same) if buy else min(same)
+
+    def dist(px: float) -> float:
+        return sign * (px - mid) / mid * 1e4
+
+    def valid(px: float) -> bool:
+        behind = px < touch if buy else px > touch
+        ahead = sum(p * q for p, q in same.items() if (p > px if buy else p < px))
+        return behind and ahead >= cfg["ahead_depth_min_usd"] - _EPS and dist(px) <= cfg["d_cap_bps"] + _EPS
+
+    if live is not None and not valid(live.px):
+        return None
+    if live is not None and cfg["d_min_bps"] - _EPS <= dist(live.px) <= cfg["d_max_bps"] + _EPS:
+        px = live.px
+    else:
+        by_d = meta.round_px(mid * (1 + sign * cfg["d_target_bps"] / 1e4), up=not buy)
+        by_touch = touch + sign * meta.price_tick
+        px = round(min(by_d, by_touch) if buy else max(by_d, by_touch), 10)
+        if not valid(px):
+            if live is None:
+                return None
+            px = live.px  # out of band, but still valid: keep it rather than cancel early
+    headroom = cfg["pos_cap_usd"] / px - (position if buy else -position)
+    qty = floor_step(min(cfg["size_usd"] / px, headroom), meta.qty_step)
+    if qty <= 0 or qty * px < meta.min_notional:
+        return None
+    return Quote(px, qty)
+
+
+def decide(snap: Snapshot, cfg: Mapping[str, Any]) -> Desired:
+    book = snap.book
+    if not book.ready or snap.now - book.alive_ts > cfg["t_stale_book_sec"]:
         return Desired()
-    px = meta.round_px(mid * (1 - quote["d_target_bps"] / 1e4), up=False)
-    qty = floor_step(quote["size_usd"] / px, meta.qty_step)
-    if qty * px < meta.min_notional:
+    rest = snap.resting
+    bids, asks = _others(book.bids, rest.bid), _others(book.asks, rest.ask)
+    if not bids or not asks:  # no mid: keep the side that still has a book, place nothing
+        return Desired(bid=rest.bid if bids else None, ask=rest.ask if asks else None)
+    if max(bids) >= min(asks):
         return Desired()
-    return Desired(bid=Quote(px, qty))
+    mid = (max(bids) + min(asks)) / 2
+    return Desired(
+        bid=_side(True, bids, mid, snap.meta, cfg, snap.position, rest.bid),
+        ask=_side(False, asks, mid, snap.meta, cfg, snap.position, rest.ask))

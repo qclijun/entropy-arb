@@ -1,7 +1,8 @@
 """Simulated venue for replay and fault injection.
 
-As the passive venue, the book holds other participants only, synthesised from
-the depth sampler's bps bins, and our resting order fills when a public trade
+As the passive venue, other participants' book is synthesised from the depth
+sampler's bps bins; `book()` adds our resting orders on top, as a real venue
+would show them. Our resting order fills when a public trade
 from the opposite aggressor prints at or through our price. As the hedge venue,
 the book is the recorded top of book and IOC orders take from it.
 
@@ -104,6 +105,15 @@ class SimVenue:
             if r.qty - o.filled < step / 2:
                 o.state = FILLED
 
+    def others_book(self, market: str) -> OrderBook:
+        """Other participants only (replay checks; not part of the venue contract)."""
+        return self._books[market]
+
+    def open_orders(self, market: str) -> List[Tuple[OrderRequest, float]]:
+        """Resting orders with their remaining quantity (replay checks)."""
+        return [(o.req, o.req.qty - o.filled) for o in self._orders.values()
+                if o.state == OPEN and o.req.market == market and o.req.post_only]
+
     def push_phantom(self, f: Fill) -> None:
         """Inject a pushed fill that never happened (REST will not show it)."""
         for cb in self._subs:
@@ -118,7 +128,11 @@ class SimVenue:
         return self._metas[market]
 
     def book(self, market: str) -> OrderBook:
-        return self._books[market]
+        out = self._books[market].copy()
+        for r, left in self.open_orders(market):
+            levels = out.bids if r.side == "buy" else out.asks
+            levels[r.px] = levels.get(r.px, 0.0) + left
+        return out
 
     def subscribe_fills(self, cb: Callable[[Fill], None]) -> None:
         self._subs.append(cb)
@@ -129,7 +143,7 @@ class SimVenue:
             return UNKNOWN
         o = _Order(req)
         self._orders[req.coid] = o
-        book = self._books[req.market]
+        book = self._books[req.market]  # others only: we never trade with ourselves here
         buy = req.side == "buy"
         if req.post_only:
             best = book.best_ask() if buy else book.best_bid()

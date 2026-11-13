@@ -11,7 +11,10 @@ from entropy_arb.maker.venue import Fill  # noqa: E402
 
 CFG = {
     "maker": {"instance": "t1", "market": "SNDK-USD.P", "ledger": ":memory:"},
-    "quote": {"d_target_bps": 3.0, "size_usd": 100.0},
+    "quote": {"size_usd": 100.0, "pos_cap_usd": 1000.0, "d_target_bps": 3.0, "d_cap_bps": 4.5,
+              "d_min_bps": 2.0, "d_max_bps": 4.0, "ahead_depth_min_usd": 1000.0,
+              "t_stale_book_sec": 90.0},
+    "lifecycle": {"t_min_rest_sec": 5.0, "min_reprice_bps": 0.5, "n_reject": 3, "t_backoff_sec": 60.0},
     "sim": {"qty_step": 0.001, "min_notional_usd": 10.0, "price_tick": 0.01},
     "hedge": {"market": "SNDK", "slip_bps": 5.0, "push_confirm_sec": 10.0},
     "sim_hedge": {"qty_step": 0.0001, "min_qty": 0.0035, "min_notional_usd": 10.0,
@@ -41,9 +44,9 @@ TRADES = [
 HEDGE_BOOK = [(0.0, 999.9, 1000.1), (60.0, 1000.9, 1001.1), (120.0, 999.9, 1000.1)]
 
 
-def run(**faults):
+def run(cfg=CFG, trades=TRADES, **faults):
     led = Ledger(":memory:")
-    trace = asyncio.run(replay(CFG, "cfghash", DEPTH, TRADES, led, HEDGE_BOOK, **faults))
+    trace = asyncio.run(replay(cfg, "cfghash", DEPTH, trades, led, HEDGE_BOOK, **faults))
     return led, trace
 
 
@@ -107,17 +110,40 @@ def test_every_order_is_written_as_intent_before_it_is_sent():
     assert len(places) >= 3 and len({e["coid"] for e in places}) == len(places)
 
 
-def test_reprice_cancels_before_placing_so_one_bid_at_a_time():
-    led, _ = run()
-    live = set()
+def test_reprice_cancels_before_placing_so_one_order_per_side():
+    led, trace = run()
+    side, live = {}, {"buy": set(), "sell": set()}
     for ev in led.events():
         if ev["venue"] != "ondo":
             continue
-        if ev["kind"] == "place_result" and ev["result"] == "accepted":
-            assert not live, f"second bid while {live} still open"
-            live.add(ev["coid"])
+        if ev["kind"] == "intent" and ev["action"] == "place":
+            side[ev["coid"]] = ev["side"]
+        elif ev["kind"] == "place_result" and ev["result"] == "accepted":
+            s = side[ev["coid"]]
+            assert not live[s], f"second {s} while {live[s]} still open"
+            live[s].add(ev["coid"])
         elif ev["kind"] == "order_final":
-            live.discard(ev["coid"])
+            live[side[ev["coid"]]].discard(ev["coid"])
+    assert all(s.open_bids <= 1 and s.open_asks <= 1 for s in trace)
+
+
+def test_resting_orders_never_lose_their_position_and_both_sides_quote():
+    _, trace = run()
+    assert all(s.bad_quotes == 0 for s in trace)
+    assert any(s.open_bids and s.open_asks for s in trace)
+
+
+def test_position_cap_leaves_only_the_reducing_side_then_recovers():
+    cfg = {**CFG, "quote": {**CFG["quote"], "pos_cap_usd": 150.0}}
+    trades = [(10.0, 999.0, 1e6, "sell"),     # bid 0.100 filled -> $100 long, bid shrinks to 0.050
+              (20.0, 999.0, 1e6, "sell"),     # 0.050 filled -> at the $150 cap: no bid
+              (30.0, 1001.0, 1e6, "buy")]     # ask 0.099 filled -> 0.051 long: bid is back
+    _, trace = run(cfg=cfg, trades=trades)
+    at = {s.ts: s for s in trace}
+    assert (at[10.0].open_bids, at[10.0].open_asks) == (1, 1)
+    assert (at[20.0].open_bids, at[20.0].open_asks) == (0, 1)
+    assert round(at[20.0].ondo_booked, 3) == 0.15
+    assert (at[30.0].open_bids, at[30.0].open_asks) == (1, 1)
 
 
 def test_run_metadata_is_recorded():
