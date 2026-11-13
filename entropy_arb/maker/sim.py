@@ -17,7 +17,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from entropy_arb.book import OrderBook, floor_step
 from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, OPEN, REJECTED,
                                      REJECTED_POST_ONLY, UNKNOWN, Fill, MarketMeta,
-                                     OrderRequest, OrderStatus, RateLimited)
+                                     OrderRequest, OrderStatus, RateLimited, VenueError)
 
 BINS = ((0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 10), (10, 25))  # bps from mid
 
@@ -41,6 +41,10 @@ class SimVenue:
         self._subs: List[Callable[[Fill], None]] = []
         self._unknown: Optional[bool] = None  # next place() times out; order executed?
         self._limited = 0  # this many next contract calls answer 429
+        self._errors = 0   # this many next place/cancel calls fail in transport
+        self.margin = 0.0                       # injectable account state
+        self.down_since: Optional[float] = None
+        self.liquidating = False
 
     def _fill(self, o: _Order, px: float, q: float, *, push: bool = True, rest_delay: float = 0.0) -> None:
         r = o.req
@@ -128,6 +132,15 @@ class SimVenue:
         """The next `calls` async contract calls raise RateLimited."""
         self._limited = calls
 
+    def inject_error(self, calls: int) -> None:
+        """The next `calls` place/cancel/cancel_all calls raise VenueError before reaching the book."""
+        self._errors = calls
+
+    def _fail(self) -> None:
+        if self._errors:
+            self._errors -= 1
+            raise VenueError(self.name)
+
     def _gate(self) -> None:
         if self._limited:
             self._limited -= 1
@@ -153,6 +166,7 @@ class SimVenue:
 
     async def place(self, req: OrderRequest) -> str:
         self._gate()
+        self._fail()
         unknown, self._unknown = self._unknown, None
         if unknown is False:
             return UNKNOWN
@@ -183,6 +197,7 @@ class SimVenue:
 
     async def cancel(self, coid: str) -> bool:
         self._gate()
+        self._fail()
         o = self._orders.get(coid)
         if o and o.state == OPEN:
             o.state = CANCELED
@@ -190,6 +205,7 @@ class SimVenue:
 
     async def cancel_all(self, market: str) -> None:
         self._gate()
+        self._fail()
         for o in self._orders.values():
             if o.state == OPEN and o.req.market == market:
                 o.state = CANCELED
@@ -209,3 +225,13 @@ class SimVenue:
     async def position(self, market: str) -> float:
         self._gate()
         return self._pos[market]
+
+    async def margin_ratio(self) -> float:
+        self._gate()
+        return self.margin
+
+    def disconnected_at(self) -> Optional[float]:
+        return self.down_since
+
+    def in_liquidation(self) -> bool:
+        return self.liquidating

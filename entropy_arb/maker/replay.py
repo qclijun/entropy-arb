@@ -21,6 +21,7 @@ from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 from entropy_arb.maker.config import load_maker_config
 from entropy_arb.maker.core import Core, record_run
 from entropy_arb.maker.ledger import Ledger
+from entropy_arb.maker.risk import L0, NAMES
 from entropy_arb.maker.sim import SimVenue
 from entropy_arb.maker.venue import Fill, MarketMeta
 
@@ -108,6 +109,11 @@ async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trad
     return trace
 
 
+def core_level(ledger: Ledger) -> str:
+    events = ledger.events("risk_level")
+    return events[-1]["gate_level"] if events else NAMES[L0]
+
+
 def _ts(iso: str) -> float:
     return dt.datetime.fromisoformat(iso).timestamp()
 
@@ -173,6 +179,9 @@ def main() -> None:
           f"post-only rejects {sum(e['result'] == 'rejected_post_only' for e in ledger.events('place_result'))}, "
           f"side backoffs {len(ledger.events('side_backoff'))}, "
           f"reconcile adjusts {len(ledger.events('reconcile_adjust'))}")
+    risk = [e for e in ledger.events("risk_level") if e["active"]]
+    by = {t: sum(e["trigger"] == t for e in risk) for t in sorted({e["trigger"] for e in risk})}
+    print(f"risk entries {by or 'none'}, final level {core_level(ledger)}")
     sys.exit(1 if mismatch > 1e-9 or doubles or bad else 0)
 
 

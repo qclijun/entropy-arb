@@ -101,3 +101,12 @@ class RateLimitedVenue:
 
     async def position(self, market: str) -> float:
         return await self._call(QUERY, "position", lambda: self.inner.position(market))
+
+    async def margin_ratio(self) -> float:
+        return await self._call(QUERY, "margin_ratio", self.inner.margin_ratio)
+
+    def disconnected_at(self) -> Optional[float]:
+        return self.inner.disconnected_at()
+
+    def in_liquidation(self) -> bool:
+        return self.inner.in_liquidation()

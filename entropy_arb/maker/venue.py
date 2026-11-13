@@ -24,6 +24,10 @@ TERMINAL = (FILLED, CANCELED, REJECTED)
 LOST = "lost"
 
 
+class VenueError(Exception):
+    """A request failed in transport; for a place, the order may or may not exist."""
+
+
 class RateLimited(Exception):
     """The venue refused a request for rate (HTTP 429); safe to retry later."""
 
@@ -75,8 +79,8 @@ class OrderStatus:
 
 
 class Venue(Protocol):
-    # shortcut: margin, dead-man heartbeat and book pushes join the contract with
-    # the tickets that first use them (06/12)
+    # shortcut: dead-man heartbeat and book pushes join the contract with the
+    # real adapters (ticket 12)
     name: str
 
     def meta(self, market: str) -> MarketMeta: ...
@@ -97,3 +101,15 @@ class Venue(Protocol):
     async def fetch_fills(self, market: str, cursor: Optional[str]) -> Tuple[List[Fill], Optional[str]]: ...
 
     async def position(self, market: str) -> float: ...
+
+    async def margin_ratio(self) -> float:
+        """Account margin used / margin balance."""
+        ...
+
+    def disconnected_at(self) -> Optional[float]:
+        """When the private (or hedge book/account) stream dropped; None while connected."""
+        ...
+
+    def in_liquidation(self) -> bool:
+        """A liquidation event or an account_in_liquidation reject was seen."""
+        ...

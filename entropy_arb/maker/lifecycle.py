@@ -24,7 +24,7 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.strategy import Desired, Quote
 from entropy_arb.maker.venue import (ACCEPTED, FILLED, LOST, OPEN, RATE_LIMITED, REJECTED,
-                                     TERMINAL, UNKNOWN, Fill, OrderRequest, Venue)
+                                     TERMINAL, UNKNOWN, Fill, OrderRequest, Venue, VenueError)
 
 LIVE, PARTIAL, CANCEL_PENDING = "live", "partial", "cancel_pending"
 
@@ -55,6 +55,7 @@ class Lifecycle:
         self._rejects: Dict[str, int] = {}             # side -> post-only rejects in a row
         self._reject_book: Dict[str, float] = {}       # side -> book ts of the last reject
         self._backoff_until: Dict[str, float] = {}
+        self.errors = 0  # consecutive place/cancel transport failures (risk: N_err)
 
     def resting(self) -> Desired:
         """Our non-terminal orders as (price, remaining), for the strategy snapshot."""
@@ -108,10 +109,8 @@ class Lifecycle:
             if o and o.state == UNKNOWN:
                 await self._probe(o)
                 o = self.live.get(side)
-            if o and o.state in (LIVE, PARTIAL) and self._must_cancel(o, want):
-                self._log("intent", o.coid, action="cancel")
-                ack = await self.venue.cancel(o.coid)
-                self._log("cancel_ack", o.coid, ack=ack)
+            if o and o.state in (LIVE, PARTIAL) and self._must_cancel(o, want) \
+                    and await self._cancel(o):
                 o.state = CANCEL_PENDING
             if o and o.state == CANCEL_PENDING:
                 st = await self.venue.query_order(o.coid)
@@ -124,7 +123,13 @@ class Lifecycle:
         self._seq += 1
         coid = f"{self.instance}-{self.market}-{side}-{self._seq}"
         self._log("intent", coid, action="place", side=side, px=want.px, qty=want.qty)
-        result = await self.venue.place(OrderRequest(coid, self.market, side, want.px, want.qty))
+        try:
+            result = await self.venue.place(OrderRequest(coid, self.market, side, want.px, want.qty))
+            self.errors = 0
+        except VenueError as e:  # it may have reached the venue: treat as unknown
+            self.errors += 1
+            self._log("venue_error", coid, call="place", error=str(e))
+            result = UNKNOWN
         self._log("place_result", coid, result=result)
         o = _Order(coid, side, want.px, want.qty, LIVE if result == ACCEPTED else UNKNOWN,
                    self.clock())
@@ -146,14 +151,26 @@ class Lifecycle:
                 self._backoff_until[side] = self.clock() + self.cfg["t_backoff_sec"]
                 self._log("side_backoff", coid, side=side, until=self._backoff_until[side])
 
+    async def _cancel(self, o: _Order) -> bool:
+        """Send a cancel; False if it failed in transport (the order stays as it was)."""
+        self._log("intent", o.coid, action="cancel")
+        try:
+            ack = await self.venue.cancel(o.coid)
+        except VenueError as e:
+            self.errors += 1
+            self._log("venue_error", o.coid, call="cancel", error=str(e))
+            return False
+        self.errors = 0
+        self._log("cancel_ack", o.coid, ack=ack)
+        return True
+
     async def _probe(self, o: _Order) -> None:
         """Ask the venue about an UNKNOWN order by its clientOrderId."""
         st = await self.venue.query_order(o.coid)
         if st is None:
             if self.clock() >= o.deadline:
                 # best effort: should it surface late, it must not rest beside a replacement
-                self._log("intent", o.coid, action="cancel")
-                self._log("cancel_ack", o.coid, ack=await self.venue.cancel(o.coid))
+                await self._cancel(o)
                 self._final(o, LOST)
         elif st.state == OPEN:
             o.state = PARTIAL if o.filled > 0 else LIVE

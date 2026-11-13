@@ -22,6 +22,10 @@ CFG = {
                   "t_backoff_sec": 60.0, "qty_tol": 0.0, "unknown_window_sec": 10.0},
     "core": {"reconcile_sec": 30.0, "reconcile_tol": 0.001},
     "hedge": {"market": H, "slip_bps": 5.0, "push_confirm_sec": 10.0},
+    "risk": {"t_cool_sec": 60.0, "ondo_push_gap_sec": 10.0, "hedge_push_gap_sec": 5.0, "n_err": 3,
+             "unhedged_alarm_usd": 1000.0, "t_hedge_timeout_sec": 10.0, "vol_1m_bps": 50.0,
+             "vol_cool_sec": 300.0, "basis_dev_bps": 40.0, "basis_window_sec": 3600.0,
+             "basis_cool_sec": 300.0, "margin_l2": 0.6},
 }
 BINS = ("0_1", "1_2", "2_3", "3_4", "4_5", "5_10", "10_25")
 DEPTH = {"market": "SNDK", "mid": "1000", "spread_bps": "2"} | {
@@ -29,7 +33,9 @@ DEPTH = {"market": "SNDK", "mid": "1000", "spread_bps": "2"} | {
 
 
 class World:
-    def __init__(self):
+    def __init__(self, cfg=CFG):
+        self.cfg = cfg
+        self.alerts = []
         self.ondo = SimVenue({M: MarketMeta(0.001, 10.0, 0.01)}, name="ondo")
         self.lighter = SimVenue({H: MarketMeta(0.0001, 10.0, 0.01, 0.0035)}, name="lighter")
         self.ondo.set_depth(M, DEPTH, ts=0.0)
@@ -39,11 +45,23 @@ class World:
         asyncio.run(self.core.start())
 
     def new_core(self):
-        return Core(self.ondo, self.lighter, self.ledger, CFG, clock=lambda: self.ondo.now)
+        async def alert(text):
+            self.alerts.append(text)
+        return Core(self.ondo, self.lighter, self.ledger, self.cfg, clock=lambda: self.ondo.now,
+                    alert=alert)
 
-    def step(self, ts):
+    def step(self, ts, depth=True):
         self.ondo.now = self.lighter.now = ts
+        if depth:  # fresh books on both venues
+            self.ondo.set_depth(M, DEPTH, ts=ts)
+            self.lighter.set_top(H, bid=999.9, ask=1000.1, notional=1e6, ts=ts)
         asyncio.run(self.core.step())
+
+    def risk(self):
+        return [(e["trigger"], e["level"], e["active"]) for e in self.ledger.events("risk_level")]
+
+    def fill_our_bid(self, ts):
+        self.ondo.on_trade(M, ts=ts, px=999.0, notional=1e6, aggressor="sell")
 
     def booked(self, venue, market):
         return round(self.ledger.inventory(market, venue), 6)
@@ -112,6 +130,7 @@ def test_restart_is_refused_when_ledger_and_venue_disagree():
     assert w.ledger.events("startup_refused")
     with pytest.raises(StartupError):              # no quoting after a refused start
         w.step(1.0)
+    assert w.risk() == [("startup_reconcile", "HALT", True)] and "HALT" in w.alerts[-1]
 
 
 def test_restart_resumes_the_fill_cursor_from_the_ledger():
@@ -132,3 +151,106 @@ def test_restart_resumes_the_fill_cursor_from_the_ledger():
     w.ondo.fetch_fills = spy
     asyncio.run(w.core.start())
     assert pulled == [] and len(w.ledger.events("fill")) == fills_before
+
+
+STALE5 = {**CFG, "quote": {**CFG["quote"], "t_stale_book_sec": 5.0}}
+
+
+def test_l1_stale_book_pauses_quotes_keeps_hedging_and_cools_down():
+    w = World(STALE5)
+    w.step(0.0)
+    w.fill_our_bid(8.0)
+    w.lighter.set_top(H, bid=999.9, ask=1000.1, notional=1e6, ts=8.0)
+    w.step(10.0, depth=False)                     # Ondo book 10 s old
+    assert w.risk() == [("stale_book", "L1", True)]
+    (ev,) = w.ledger.events("risk_level")
+    assert ev["value"] == 10.0 and ev["threshold"] == 5.0
+    assert w.ondo.open_orders(M) == [] and w.booked("lighter", H) == -0.1   # still hedged
+    assert w.alerts == []                         # L1 is not pushed
+    w.step(11.0)
+    w.step(70.0)
+    assert w.ondo.open_orders(M) == []            # 59 s clean < T_cool
+    w.step(72.0)
+    assert w.risk()[-1] == ("stale_book", "L1", False) and len(w.ondo.open_orders(M)) == 2
+
+
+def test_l2_cancels_the_account_alerts_keeps_hedging_and_latches():
+    w = World()
+    w.step(0.0)
+    w.fill_our_bid(1.0)
+    w.ondo.margin = 0.7
+    w.step(30.0)                                  # margin is polled with the reconcile
+    assert ("margin", "L2", True) in w.risk() and w.ondo.open_orders(M) == []
+    assert w.ledger.events("cancel_all")[-1]["ts"] == 30.0
+    assert w.booked("lighter", H) == -0.1 and "L2" in w.alerts[-1] and "margin" in w.alerts[-1]
+    w.ondo.margin = 0.1
+    w.step(500.0)
+    assert w.ondo.open_orders(M) == []            # no automatic recovery
+
+
+def test_halt_sends_nothing_not_even_hedges():
+    w = World()
+    w.step(0.0)
+    w.lighter.liquidating = True
+    w.step(1.0)
+    assert ("liquidation", "HALT", True) in w.risk() and w.ondo.open_orders(M) == []
+    w.lighter.liquidating = False
+    w.fill_our_bid(2.0)
+    w.step(3.0)                                   # the bid was cancelled: nothing fills
+    w.ondo.inject_position(M, 0.2)                # even a real exposure is not hedged
+    w.step(40.0)
+    w.step(80.0)
+    assert w.booked("lighter", H) == 0.0 and w.ondo.open_orders(M) == []
+    assert "HALT" in w.alerts[-1]
+
+
+def test_place_failure_is_an_unknown_order_and_counts_toward_n_err():
+    w = World()
+    w.ondo.inject_error(2)                        # both quotes fail in transport
+    w.step(0.0)
+    assert w.core.lifecycle.errors == 2 and len(w.ledger.events("venue_error")) == 2
+    assert [e["result"] for e in w.ledger.events("place_result")] == ["unknown", "unknown"]
+    w.ondo.inject_error(4)
+    w.step(11.0)                                  # lost: cancels by id and re-places fail too
+    w.step(12.0)
+    assert ("api_errors", "L2", True) in w.risk()
+
+
+def test_push_outage_is_l1_until_reconnected_and_reconciled():
+    w = World()
+    w.step(0.0)
+    w.ondo.down_since = 1.0
+    w.step(12.0)
+    assert ("push_down", "L1", True) in w.risk() and w.ondo.open_orders(M) == []
+    w.ondo.down_since = None
+    w.step(13.0)                                  # reconnected: a fresh reconcile clears it
+    w.step(14.0)
+    assert w.risk()[-1] == ("push_down", "L1", False) and len(w.ondo.open_orders(M)) == 2
+
+
+def test_l2_from_a_previous_run_refuses_restart_until_acknowledged():
+    w = World()
+    w.step(0.0)
+    w.ondo.margin = 0.7
+    w.step(30.0)
+    w.ondo.margin = 0.0
+    w.core = w.new_core()
+    with pytest.raises(StartupError, match="L2 margin"):
+        asyncio.run(w.core.start())
+    asyncio.run(w.core.start(ack_risk=True))
+    assert w.ledger.events("risk_ack")[-1]["cleared"] == ["margin"]
+    w.step(31.0)
+    assert len(w.ondo.open_orders(M)) == 2
+    w.core = w.new_core()
+    asyncio.run(w.core.start())                   # acknowledged once is enough
+
+
+def test_failed_account_cancel_is_retried_next_step():
+    w = World()
+    w.step(0.0)
+    w.ondo.margin = 0.7
+    w.ondo.inject_error(1)
+    w.step(30.0)
+    assert [e["call"] for e in w.ledger.events("venue_error")] == ["cancel_all"]
+    w.step(31.0)
+    assert [e.get("level") for e in w.ledger.events("cancel_all")][-1] == "L2"

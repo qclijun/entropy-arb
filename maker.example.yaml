@@ -23,6 +23,19 @@ lifecycle:                 # debounce; placeholders until the replay gate (ticke
 core:
   reconcile_sec: 30        # ledger vs venue position check interval
   reconcile_tol: 0.001     # base units; beyond it on two checks in a row -> adjust + alert
+risk:                      # spec 6.3 initial values
+  t_cool_sec: 60           # L1 stale book: clean this long before quoting again
+  ondo_push_gap_sec: 10    # private stream down longer -> L1 until reconnected + reconciled
+  hedge_push_gap_sec: 5
+  n_err: 3                 # consecutive place/cancel transport failures -> L2
+  unhedged_alarm_usd: 1000
+  t_hedge_timeout_sec: 10  # unhedged above the alarm this long -> L2
+  vol_1m_bps: 50           # either venue's 1-minute mid range -> L1
+  vol_cool_sec: 300
+  basis_dev_bps: 40        # Ondo-Lighter basis off its rolling median -> L1
+  basis_window_sec: 3600
+  basis_cool_sec: 300
+  margin_l2: 0.6           # margin used / balance on either venue -> L2
 rate_limit:                # live adapters only; the replay calls the simulator directly
   ondo_per_sec: 30         # spec: 30/s, tune on real 429s
   lighter_per_sec: 10      # placeholder until the Lighter adapter (ticket 13)

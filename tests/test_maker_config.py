@@ -18,6 +18,9 @@ quote: {size_usd: 2000, pos_cap_usd: 6000, d_target_bps: 3, d_cap_bps: 4.5, d_mi
 lifecycle: {t_min_rest_sec: 5, min_reprice_bps: 0.5, n_reject: 3, t_backoff_sec: 60,
             qty_tol: 0, unknown_window_sec: 30}
 core: {reconcile_sec: 30, reconcile_tol: 0.001}
+risk: {t_cool_sec: 60, ondo_push_gap_sec: 10, hedge_push_gap_sec: 5, n_err: 3,
+       unhedged_alarm_usd: 1000, t_hedge_timeout_sec: 10, vol_1m_bps: 50, vol_cool_sec: 300,
+       basis_dev_bps: 40, basis_window_sec: 3600, basis_cool_sec: 300, margin_l2: 0.6}
 rate_limit: {ondo_per_sec: 30, lighter_per_sec: 10, pause_sec: 5}
 sim: {qty_step: 0.001, min_notional_usd: 10, price_tick: 0.01}
 hedge: {market: SNDK, slip_bps: 5, push_confirm_sec: 10}

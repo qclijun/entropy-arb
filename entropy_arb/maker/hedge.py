@@ -13,7 +13,8 @@ from typing import Any, Callable, NamedTuple, Optional
 
 from entropy_arb.book import floor_step
 from entropy_arb.maker.ledger import Ledger
-from entropy_arb.maker.venue import LOST, RATE_LIMITED, TERMINAL, UNKNOWN, OrderRequest, Venue
+from entropy_arb.maker.venue import (LOST, RATE_LIMITED, TERMINAL, UNKNOWN, OrderRequest, Venue,
+                                     VenueError)
 
 
 class _Sent(NamedTuple):
@@ -33,6 +34,7 @@ class Hedger:
         self._cursor = ledger.last_cursor(venue.name, market)
         self._pending: Optional[_Sent] = None  # IOC sent, outcome not booked yet
         self._wait_book_after: Optional[float] = None  # book ts of the last short IOC
+        self.errors = 0  # consecutive place transport failures (risk: N_err)
 
     def _log(self, kind: str, coid: str, **data: Any) -> None:
         self.ledger.append(kind, ts=self.clock(), market=self.market, venue=self.venue.name,
@@ -90,7 +92,13 @@ class Hedger:
         self._seq += 1
         coid = f"{self.instance}-{self.market}-hedge-{self._seq}"
         self._log("intent", coid, action="place", side=side, px=px, qty=qty, ioc=True, **note)
-        result = await self.venue.place(OrderRequest(coid, self.market, side, px, qty, post_only=False))
+        try:
+            result = await self.venue.place(OrderRequest(coid, self.market, side, px, qty, post_only=False))
+            self.errors = 0
+        except VenueError as e:  # it may have reached the venue: treat as unknown
+            self.errors += 1
+            self._log("venue_error", coid, call="place", error=str(e))
+            result = UNKNOWN
         self._log("place_result", coid, result=result)
         if result == RATE_LIMITED:  # never sent: re-price on the next hedge-venue book
             self._log("order_final", coid, state=RATE_LIMITED, filled=0.0)
