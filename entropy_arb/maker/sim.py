@@ -42,6 +42,8 @@ class SimVenue:
         self._unknown: Optional[bool] = None  # next place() times out; order executed?
         self._limited = 0  # this many next contract calls answer 429
         self._errors = 0   # this many next place/cancel calls fail in transport
+        self._rejects = 0  # this many next post-only placements are rejected
+        self._reject_side: Optional[str] = None
         self.margin = 0.0                       # injectable account state
         self.down_since: Optional[float] = None
         self.liquidating = False
@@ -133,6 +135,16 @@ class SimVenue:
         """Move the venue position without any fill the REST pull will report."""
         self._pos[market] += delta
 
+    def inject_fill(self, market: str, side: str, px: float, qty: float,
+                    coid: str = "injected") -> None:
+        """Book a fill as if a resting order filled; `coid` need not own a live order."""
+        self._pos[market] += qty if side == "buy" else -qty
+        f = Fill(f"{self.name}-injected-{len(self._fills) + 1}", coid, market, side, px, qty,
+                 self.now)
+        self._fills.append((self.now, f))
+        for cb in self._subs:
+            cb(f)
+
     def inject_rate_limit(self, calls: int) -> None:
         """The next `calls` async contract calls raise RateLimited."""
         self._limited = calls
@@ -140,6 +152,10 @@ class SimVenue:
     def inject_error(self, calls: int) -> None:
         """The next `calls` place/cancel/cancel_all calls raise VenueError before reaching the book."""
         self._errors = calls
+
+    def inject_post_only_reject(self, calls: int, side: Optional[str] = None) -> None:
+        """Reject the next `calls` post-only placements (all sides unless `side` is set)."""
+        self._rejects, self._reject_side = calls, side
 
     def _fail(self) -> None:
         if self._errors:
@@ -175,6 +191,12 @@ class SimVenue:
         unknown, self._unknown = self._unknown, None
         if unknown is False:
             return UNKNOWN
+        if req.post_only and self._rejects and (
+                self._reject_side is None or req.side == self._reject_side):
+            self._rejects -= 1
+            if not self._rejects:
+                self._reject_side = None
+            return REJECTED_POST_ONLY
         o = _Order(req)
         self._orders[req.coid] = o
         book = self._books[req.market]  # others only: we never trade with ourselves here

@@ -161,3 +161,22 @@ def test_resting_reduce_only_order_fills_only_down_to_flat():
     assert run(sim.place(sell)) == ACCEPTED
     sim.on_trade("SNDK", ts=1.0, px=1000.1, notional=5000.0, aggressor="buy")
     assert run(sim.query_order("r1")).filled_qty == 0.3 and run(sim.position("SNDK")) == 0.0
+
+
+def test_injected_post_only_rejects_are_consumed_before_the_book():
+    sim = make_sim()
+    sim.inject_post_only_reject(2)
+    assert run(sim.place(req("r1", "buy", 999.8))) == REJECTED_POST_ONLY
+    assert run(sim.place(req("r2", "sell", 1000.2))) == REJECTED_POST_ONLY
+    assert run(sim.place(req("r3", "buy", 999.8))) == ACCEPTED
+    assert run(sim.query_order("r1")) is None and run(sim.query_order("r2")) is None
+
+
+def test_injected_fill_books_position_and_pushes():
+    sim = make_sim()
+    pushed = []
+    sim.subscribe_fills(pushed.append)
+    sim.inject_fill("SNDK", "buy", 999.8, 0.25, coid="o1")
+    (f,), _ = run(sim.fetch_fills("SNDK", None))
+    assert (f.coid, f.side, f.qty, f.fill_id) == ("o1", "buy", 0.25, pushed[0].fill_id)
+    assert run(sim.position("SNDK")) == 0.25

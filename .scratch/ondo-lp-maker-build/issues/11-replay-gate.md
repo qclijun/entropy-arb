@@ -8,9 +8,20 @@
 
 **Blocked by:** 03, 04, 05, 06, 07, 08, 09, 10
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] 一条命令跑完整周末回放 + 全部故障场景，输出通过/失败摘要
-- [ ] 账本推导库存全程与模拟场所一致
-- [ ] 无同侧双单、周日 20:00 无裸露敞口
-- [ ] 待定参数建议值与依据写成报告，用户已审定
+- [x] 一条命令跑完整周末回放 + 全部故障场景，输出通过/失败摘要
+- [x] 账本推导库存全程与模拟场所一致
+- [x] 无同侧双单、周日 20:00 无裸露敞口
+- [ ] 待定参数建议值与依据写成报告，用户已审定（报告已出，待签字；完整周末深度数据仍缺）
+
+## 实现备注（2026-11-13）
+
+- 新增 `entropy_arb/maker/gate.py`：一条命令跑基线 + 6 个故障场景并输出 PASS/FAIL。命令：
+  `.venv/bin/python -m entropy_arb.maker.gate --config maker.example.yaml --allow-partial --json /tmp/gate.json`。
+  基线检查账本/场所一致、同侧无双单、第 5 节位置规则、收窗后无挂单、周日 20:00 后无裸露；故障场景逐项断言 6.3 的动作与恢复。
+- `replay.py` 增加按时间注入的 `faults` 钩子、`alert` 收集和 `Step.mid`/`quote_bps` 指标；`SimVenue` 增加 `inject_post_only_reject` / `inject_fill`（故障注入用）。
+- 报告：`docs/strategies/ondo-lp-maker-replay-gate-report.md`。核心结论：7/7 场景 PASS；建议 `d_max_bps` 4.0 → 4.5（基线挂单 max 4.48 bps），`t_end_buffer_sec` 1800 → 10800（17:00 ET 收窗；17:00–20:00 占 9.7% 挂单但 21.9% Ondo 成交，改后该时段挂单/成交为 0），其余保持。
+- **数据缺口**：深度从周日 05:51 ET 开始，缺周五 20:00–周六；`coverage()` 现在要求深度覆盖到周日 20:00 切换、窗口内最大深度间隔 ≤ 5 分钟，工具默认拒绝“完整周末”声明，本次用 `--allow-partial` 跑通。待采样服务积累完整周末深度后去掉该参数重跑，再请用户审定参数。
+- 场景细节：`post-only-reject` 只拒买侧，断言另一侧继续挂单；`hedge-fail` 先建立一笔已对冲腿，再让第二笔 Ondo 成交的对冲失败，验证 L3 目标量匹配非零 Lighter 腿；`sunday-check` 跑到 20:00，并要求 19:45 后每一步两腿都在死区内；`coverage()` 拒绝有长间隔的假完整周末。
+- 测试：`tests/test_maker_gate.py`（不变量/覆盖）、`test_maker_sim.py`（注入拒单/成交）、`test_maker_replay.py`（故障钩子）。全量 185 passed + 19 subtests。

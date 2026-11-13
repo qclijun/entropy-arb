@@ -22,7 +22,8 @@ import csv
 import datetime as dt
 import json
 import sys
-from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
+from typing import (Any, Awaitable, Callable, Dict, Iterable, List, Mapping,
+                    NamedTuple, Optional, Tuple)
 
 from entropy_arb.maker.config import load_maker_config
 from entropy_arb.maker.core import Core, record_run
@@ -35,6 +36,7 @@ from entropy_arb.maker.window import ET, Weekend, eligibility, weekend_for
 DepthRow = Tuple[float, Dict[str, str]]
 Trade = Tuple[float, float, float, str]  # ts, px, notional, aggressor side
 HedgeTop = Tuple[float, float, float]    # ts, bid, ask
+Fault = Callable[["SimVenue", "SimVenue", "Core", float], None]
 
 
 class Step(NamedTuple):
@@ -48,6 +50,8 @@ class Step(NamedTuple):
     bad_quotes: int      # resting weekend quotes breaking the section-5 position rules
     unwind_orders: int   # resting reduce-only (Monday unwind) orders
     bad_unwind: int      # of those, on the side that adds to the position
+    mid: Optional[float]  # others' Ondo mid at this step (our orders excluded)
+    quote_bps: Tuple[float, ...]  # our resting weekend quotes' distance from mid
 
 
 def _bad_quotes(sim: SimVenue, market: str, q: Dict[str, Any]) -> int:
@@ -78,10 +82,13 @@ async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trad
                  ledger: Ledger, hedge_book: List[HedgeTop],
                  trade_faults: Optional[Dict[int, Dict[str, Any]]] = None,
                  phantoms: Iterable[Tuple[float, Fill]] = (), weekend: Optional[Weekend] = None,
-                 refused: Optional[str] = None) -> List[Step]:
+                 refused: Optional[str] = None,
+                 faults: Optional[Mapping[float, Fault]] = None,
+                 alert: Optional[Callable[[str], Awaitable[None]]] = None) -> List[Step]:
     """`trade_faults` maps a trade's index to SimVenue.on_trade fault kwargs
     (push=False, rest_delay=s); `phantoms` are pushed fills that never happened;
-    `refused` is why the weekend stays closed (eligibility), if it does."""
+    `refused` is why the weekend stays closed (eligibility), if it does.
+    `faults` runs a hook once at the named timestamp, before that instant's events."""
     market, s = cfg["maker"]["market"], cfg["sim"]
     hmarket, h = cfg["hedge"]["market"], cfg["sim_hedge"]
     ondo = SimVenue({market: MarketMeta(s["qty_step"], s["min_notional_usd"], s["price_tick"])},
@@ -96,14 +103,18 @@ async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trad
     if not events:
         return []
     now = events[0][0]
-    core = Core(ondo, lighter, ledger, cfg, clock=lambda: now, weekend=weekend)
+    core = Core(ondo, lighter, ledger, cfg, clock=lambda: now, weekend=weekend, alert=alert)
     record_run(ledger, now, cfg, cfg_hash)
     await core.start()
     if refused:
         await core.refuse_window(refused)
     trace: List[Step] = []
+    fired = set()
     for ts, kind, i in events:
         now = ondo.now = lighter.now = ts
+        if faults and ts in faults and ts not in fired:
+            fired.add(ts)
+            faults[ts](ondo, lighter, core, ts)
         if kind == DEPTH:
             ondo.set_depth(market, depth[i][1], ts)
         elif kind == HEDGE_BOOK:
@@ -120,11 +131,18 @@ async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trad
         sides = [r.side for r in orders]
         booked = ledger.inventory(market, ondo.name)
         unwind = [r for r in orders if r.reduce_only]
+        mid = ondo.others_book(market).mid()
+        quote_bps = tuple(abs(r.px / mid - 1) * 1e4 for r, _ in ondo.open_orders(market)
+                          if not r.reduce_only) if mid else ()
         trace.append(Step(ts, booked, await ondo.position(market),
                           ledger.inventory(hmarket, lighter.name), await lighter.position(hmarket),
                           sides.count("buy"), sides.count("sell"),
                           _bad_quotes(ondo, market, cfg["quote"]), len(unwind),
-                          sum(booked != 0 and (r.side == "buy") == (booked > 0) for r in unwind)))
+                          sum(booked != 0 and (r.side == "buy") == (booked > 0) for r in unwind),
+                          mid, quote_bps))
+    missed = set(faults or ()) - fired
+    if missed:
+        raise RuntimeError(f"fault hooks never ran: {sorted(missed)}")
     return trace
 
 

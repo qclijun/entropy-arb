@@ -174,3 +174,16 @@ def test_window_close_in_the_replay_leaves_nothing_resting():
     assert any(s.open_bids and s.open_asks for s in trace if 5.0 <= s.ts < 100.0)
     assert led.events("window_close")[0]["ts"] == 120.0   # first step at or after the close
     assert led.events("window_closed_ok")[0]["ts"] == 130.0  # REST-confirmed on the next step
+
+
+def test_fault_hook_runs_once_at_its_timestamp():
+    seen = []
+
+    def down(ondo, lighter, core, ts):
+        seen.append(ts)
+        ondo.down_since = ts
+
+    led, trace = run(faults={10.0: down})
+    assert seen == [10.0]
+    assert any(e["trigger"] == "push_down" and e["active"]
+               for e in led.events("risk_level"))
