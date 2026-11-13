@@ -1,10 +1,12 @@
-"""Risk gate, spec 6.3: map observed conditions to L1 / L2 / HALT.
+"""Risk gate, spec 6.3: map observed conditions to L1 / L2 / L3 / HALT.
 
 L1 (pause the market: cancel its quotes, place none) clears on its own once the
 condition has been absent for its cool-down; a push outage clears once both
 streams are back and a clean reconcile ran after the outage. L2 (cancel every
 quote on the account) and HALT (send nothing at all) latch until a human
-restarts through the startup sequence. The gate never blocks hedging below
+restarts through the startup sequence. L3 (L2 plus a forced unwind) follows
+when exposure is still unhedged above the alarm `t_force_sec` after L2 was
+entered, and latches the same way. The gate never blocks hedging below
 HALT; acting on the level is the core's job.
 
 "1-minute move" is the max-min range of each venue's mid over the trailing
@@ -18,7 +20,6 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Any, Deque, Dict, List, Mapping, Optional, Tuple
 
-# shortcut: L3 (forced unwind) is named but unused until ticket 07 adds the close target
 L0, L1, L2, L3, HALT = 0, 1, 2, 3, 4
 VOL_WINDOW_SEC = 60.0
 BASIS_SAMPLE_SEC = 1.0
@@ -61,16 +62,16 @@ class _Trigger:
 class RiskGate:
     def __init__(self, cfg: Mapping[str, Any], t_stale_book_sec: float) -> None:
         self.cfg, self.t_stale_book_sec = cfg, t_stale_book_sec
-        c = cfg
         self._streams_up = True
         self._t = {
-            "stale_book": _Trigger(L1, c["t_cool_sec"]),
+            "stale_book": _Trigger(L1, cfg["t_cool_sec"]),
             "push_down": _Trigger(L1, 0.0),
-            "vol": _Trigger(L1, c["vol_cool_sec"]),
-            "basis": _Trigger(L1, c["basis_cool_sec"]),
+            "vol": _Trigger(L1, cfg["vol_cool_sec"]),
+            "basis": _Trigger(L1, cfg["basis_cool_sec"]),
             "api_errors": _Trigger(L2, float("inf")),
             "unhedged": _Trigger(L2, float("inf")),
             "margin": _Trigger(L2, float("inf")),
+            "hedge_failed": _Trigger(L3, float("inf")),
             "liquidation": _Trigger(HALT, float("inf")),
             "startup_reconcile": _Trigger(HALT, float("inf")),
         }
@@ -78,6 +79,7 @@ class RiskGate:
         self._basis: Deque[Tuple[float, float]] = deque()
         self._last_down: Optional[float] = None
         self._unhedged_since: Optional[float] = None
+        self._l2_since: Optional[float] = None
 
     @property
     def level(self) -> int:
@@ -171,5 +173,10 @@ class RiskGate:
         self._set("unhedged", late, o.unhedged_usd, c["unhedged_alarm_usd"], now, out)
         margin = max(o.margin.values(), default=0.0)
         self._set("margin", margin > c["margin_l2"], margin, c["margin_l2"], now, out)
+        if self._l2_since is None and self.level >= L2:
+            self._l2_since = now
+        stuck = self._l2_since is not None and now - self._l2_since >= c["t_force_sec"] \
+            and o.unhedged_usd > c["unhedged_alarm_usd"]
+        self._set("hedge_failed", stuck, o.unhedged_usd, c["unhedged_alarm_usd"], now, out)
         self._set("liquidation", o.liquidating, float(o.liquidating), 0.0, now, out)
         return out

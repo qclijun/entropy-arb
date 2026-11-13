@@ -20,8 +20,11 @@ refuses to start until a human acknowledges it (`start(ack_risk=True)`).
 Risk (spec 6.3): each step the gate sees books, streams, errors, unhedged
 exposure, margin (polled with the reconcile) and liquidation flags. L1 quotes
 nothing on this market; L2 cancels the account once and quotes nothing; both
-keep hedging. HALT cancels once and then sends nothing, hedges included. Level
-changes go to the ledger with their trigger value; L2 and above are alerted.
+keep hedging. L3 adds a close target for the passive venue, worked by a
+reduce-only IOC executor before the hedge, which then follows it: 0 when the
+hedge venue is tradable, else -(hedge venue booked position) so the hedged part
+never turns into a naked reverse position. HALT cancels once and then sends
+nothing, hedges included. Level changes go to the ledger with their trigger value; L2 and above are alerted.
 """
 from __future__ import annotations
 
@@ -32,7 +35,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from entropy_arb.maker.hedge import Hedger
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.lifecycle import Lifecycle
-from entropy_arb.maker.risk import HALT, L1, L2, NAMES, Change, Observation, RiskGate
+from entropy_arb.maker.risk import HALT, L1, L2, L3, NAMES, Change, Observation, RiskGate
 from entropy_arb.maker.strategy import Desired, Snapshot, decide
 from entropy_arb.maker.venue import Fill, Venue, VenueError
 
@@ -71,6 +74,10 @@ class Core:
         self.lifecycle = Lifecycle(venue, ledger, self.market, instance, clock, cfg["lifecycle"])
         self.hedger = Hedger(hedge_venue, ledger, cfg["hedge"]["market"], instance, clock,
                              cfg["hedge"]["slip_bps"], cfg["lifecycle"]["unknown_window_sec"])
+        self.unwinder = Hedger(venue, ledger, self.market, instance, clock,
+                               cfg["hedge"]["unwind_slip_bps"], cfg["lifecycle"]["unknown_window_sec"],
+                               reduce_only=True, tag="unwind", pull_fills=self._pull_fills)
+        self._close_target: Optional[float] = None
         self._cursor = ledger.last_cursor(venue.name, self.market)
         self._last_check: Optional[float] = None
         self._pending_deviation: Dict[str, float] = {}  # venue name -> deviation at the last check
@@ -119,7 +126,8 @@ class Core:
     async def _reconcile(self, strict: bool) -> bool:
         """Compare venue positions with the ledger; True if an adjustment was booked."""
         tol, now, adjusted, clean = self.cfg["core"]["reconcile_tol"], self.clock(), False, True
-        legs = ((self.venue, self.market, self.lifecycle.has_unknown or bool(self._unconfirmed)),
+        legs = ((self.venue, self.market, self.lifecycle.has_unknown or self.unwinder.has_unknown
+                 or bool(self._unconfirmed)),
                 (self.hedge_venue, self.hedger.market, self.hedger.has_unknown))
         for venue, market, busy in legs:
             booked = self.ledger.inventory(market, venue.name)
@@ -151,18 +159,18 @@ class Core:
         return adjusted
 
     def _latched(self) -> List[Dict[str, Any]]:
-        """L2 / HALT entries after the last human acknowledgement."""
+        """L2 / L3 / HALT entries after the last human acknowledgement."""
         out: List[Dict[str, Any]] = []
         for e in self.ledger.events():
             if e["kind"] == "risk_ack":
                 out = []
-            elif e["kind"] == "risk_level" and e["active"] and e["level"] in (NAMES[L2], NAMES[HALT]):
+            elif e["kind"] == "risk_level" and e["active"] and e["level"] in (NAMES[L2], NAMES[L3], NAMES[HALT]):
                 out.append(e)
         return out
 
     async def start(self, ack_risk: bool = False) -> None:
         """Startup sequence; raises StartupError if the ledger disagrees with a venue,
-        or if an earlier L2 / HALT has not been acknowledged by a human."""
+        or if an earlier L2 / L3 / HALT has not been acknowledged by a human."""
         latched = self._latched()
         if latched and not ack_risk:
             raise StartupError("unacknowledged " + ", ".join(
@@ -198,8 +206,7 @@ class Core:
                 or now - self._last_check >= self.cfg["core"]["reconcile_sec"]:
             self._last_check = now
             adjusted = await self._reconcile(strict=False)
-        exposure = self.ledger.inventory(self.market, self.venue.name) + sum(
-            f.signed_qty for f, _ in self._unconfirmed.values())
+        exposure = self._exposure()
         await self._report(self.gate.evaluate(self._observe(exposure)))
         level = self.gate.level
         if level >= L2 and self._cancelled_at_level < level:
@@ -213,6 +220,9 @@ class Core:
                                    call="cancel_all", error=str(e))
         if level >= HALT:
             return
+        if level >= L3:
+            await self._unwind()
+            exposure = self._exposure()
         note = {"unconfirmed_fills": sorted(self._unconfirmed)} if self._unconfirmed else {}
         await self.hedger.step(-exposure, **note)
         snap = Snapshot(book=self.venue.book(self.market), meta=self.venue.meta(self.market),
@@ -220,6 +230,26 @@ class Core:
                         resting=self.lifecycle.resting())
         quiet = adjusted or level >= L1
         await self.lifecycle.apply(Desired() if quiet else decide(snap, self.cfg["quote"]))
+
+    def _exposure(self) -> float:
+        """Passive-venue position the hedge must offset: booked plus unconfirmed pushes."""
+        return self.ledger.inventory(self.market, self.venue.name) + sum(
+            f.signed_qty for f, _ in self._unconfirmed.values())
+
+    async def _unwind(self) -> None:
+        """Work the passive venue toward its close target; never past flat."""
+        if self._unconfirmed or "stale_book" in dict(self.gate.active()):
+            return  # booked position or mid is not to be trusted yet: wait a step
+        tradable = self.hedger.tradable
+        target = 0.0 if tradable else -self.ledger.inventory(self.hedger.market, self.hedge_venue.name)
+        pos = self.ledger.inventory(self.market, self.venue.name)
+        target = min(max(target, min(0.0, pos)), max(0.0, pos))  # only ever reduce
+        if target != self._close_target:
+            self._close_target = target
+            self.ledger.append("close_target", ts=self.clock(), market=self.market,
+                               venue=self.venue.name, target=target, position=pos,
+                               hedge_tradable=tradable)
+        await self.unwinder.step(target, close_target=target)
 
     def _observe(self, exposure: float) -> Observation:
         ondo_book, hedge_book = self.venue.book(self.market), self.hedge_venue.book(self.hedger.market)
@@ -231,7 +261,8 @@ class Core:
             ondo_down_since=self.venue.disconnected_at(),
             hedge_down_since=self.hedge_venue.disconnected_at(),
             reconciled_at=self._reconciled_at,
-            errors={self.venue.name: self.lifecycle.errors, self.hedge_venue.name: self.hedger.errors},
+            errors={self.venue.name: max(self.lifecycle.errors, self.unwinder.errors),
+                    self.hedge_venue.name: self.hedger.errors},
             unhedged_usd=unhedged * px, margin=dict(self._margin),
             liquidating=self.venue.in_liquidation() or self.hedge_venue.in_liquidation())
 

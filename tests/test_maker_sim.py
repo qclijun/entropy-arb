@@ -140,3 +140,15 @@ def test_injected_unknown_place_result():
     sim.inject_unknown(executed=False)
     assert run(sim.place(ioc("h2", "buy", 1000.6, 0.5))) == UNKNOWN
     assert run(sim.query_order("h2")) is None
+
+
+def test_reduce_only_ioc_never_opens_a_reverse_position():
+    sim = hedge_sim(top_notional=1e6)
+    run(sim.place(ioc("o1", "buy", 1000.6, 0.5)))
+    sell = OrderRequest("r1", "SNDK", "sell", 999.0, 1.2, post_only=False, reduce_only=True)
+    assert run(sim.place(sell)) == ACCEPTED
+    assert run(sim.query_order("r1")) == OrderStatus("r1", "canceled", 0.5)
+    assert run(sim.position("SNDK")) == 0.0
+    again = OrderRequest("r2", "SNDK", "sell", 999.0, 0.1, post_only=False, reduce_only=True)
+    run(sim.place(again))
+    assert run(sim.query_order("r2")).filled_qty == 0.0 and run(sim.position("SNDK")) == 0.0

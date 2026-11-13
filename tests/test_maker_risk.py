@@ -4,12 +4,12 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from entropy_arb.maker.risk import HALT, L0, L1, L2, Observation, RiskGate  # noqa: E402
+from entropy_arb.maker.risk import HALT, L0, L1, L2, L3, Observation, RiskGate  # noqa: E402
 
 CFG = {"t_cool_sec": 60.0, "ondo_push_gap_sec": 10.0, "hedge_push_gap_sec": 5.0, "n_err": 3,
        "unhedged_alarm_usd": 1000.0, "t_hedge_timeout_sec": 10.0, "vol_1m_bps": 50.0,
        "vol_cool_sec": 300.0, "basis_dev_bps": 40.0, "basis_window_sec": 3600.0,
-       "basis_cool_sec": 300.0, "margin_l2": 0.6}
+       "basis_cool_sec": 300.0, "margin_l2": 0.6, "t_force_sec": 300.0}
 
 
 def obs(now, **kw):
@@ -146,3 +146,21 @@ def test_push_recovery_reconcile_is_requested_only_once_streams_are_back():
     assert not g.wants_reconcile
     g.evaluate(obs(12.0, reconciled_at=None))
     assert g.wants_reconcile
+
+
+def test_still_unhedged_t_force_after_l2_is_l3_and_latches():
+    g = gate()
+    g.evaluate(obs(0.0, unhedged_usd=1500.0))
+    (c,) = g.evaluate(obs(10.0, unhedged_usd=1500.0))
+    assert c.level == L2
+    assert g.evaluate(obs(309.0, unhedged_usd=1500.0)) == []
+    (c,) = g.evaluate(obs(310.0, unhedged_usd=1500.0))
+    assert (c.trigger, c.level, c.value, c.threshold) == ("hedge_failed", L3, 1500.0, 1000.0)
+    g.evaluate(obs(1000.0))
+    assert g.level == L3                                      # manual recovery only
+
+
+def test_l2_without_lasting_exposure_is_not_l3():
+    g = gate()
+    g.evaluate(obs(0.0, margin={"ondo": 0.7}))
+    assert g.evaluate(obs(400.0, unhedged_usd=500.0)) == [] and g.level == L2

@@ -36,6 +36,7 @@ risk:                      # spec 6.3 initial values
   basis_window_sec: 3600
   basis_cool_sec: 300
   margin_l2: 0.6           # margin used / balance on either venue -> L2
+  t_force_sec: 300         # still unhedged above the alarm this long after L2 -> L3
 rate_limit:                # live adapters only; the replay calls the simulator directly
   ondo_per_sec: 30         # spec: 30/s, tune on real 429s
   lighter_per_sec: 10      # placeholder until the Lighter adapter (ticket 13)
@@ -48,6 +49,7 @@ hedge:                     # Lighter Core leg (spec 6.1)
   market: SNDK
   slip_bps: 5              # IOC limit = Lighter mid +/- this
   push_confirm_sec: 10     # a pushed fill REST has not confirmed by then is dropped
+  unwind_slip_bps: 10      # L3: Ondo reduce-only IOC limit = Ondo mid +/- this
 sim_hedge:                 # simulated Lighter market metadata
   qty_step: 0.0001
   min_qty: 0.0035

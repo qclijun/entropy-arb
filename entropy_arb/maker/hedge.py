@@ -6,10 +6,13 @@ at the hedge venue mid +/- slip, quantities in base units. A short or empty
 IOC is not chased: the next attempt waits for a fresh hedge-venue book. A
 timed-out IOC is queried, never blindly resent; if the venue still does not
 know it after `unknown_window_sec`, it is declared lost and the diff resent.
+
+The same executor runs the L3 unwind on the passive venue with
+`reduce_only=True`, booking fills through the core's own pull.
 """
 from __future__ import annotations
 
-from typing import Any, Callable, NamedTuple, Optional
+from typing import Any, Awaitable, Callable, NamedTuple, Optional
 
 from entropy_arb.book import floor_step
 from entropy_arb.maker.ledger import Ledger
@@ -26,10 +29,14 @@ class _Sent(NamedTuple):
 
 class Hedger:
     def __init__(self, venue: Venue, ledger: Ledger, market: str, instance: str,
-                 clock: Callable[[], float], slip_bps: float, unknown_window_sec: float) -> None:
+                 clock: Callable[[], float], slip_bps: float, unknown_window_sec: float,
+                 reduce_only: bool = False, tag: str = "hedge",
+                 pull_fills: Optional[Callable[[], Awaitable[None]]] = None) -> None:
         self.venue, self.ledger, self.market = venue, ledger, market
         self.instance, self.clock, self.slip_bps = instance, clock, slip_bps
         self.unknown_window_sec = unknown_window_sec
+        self.reduce_only, self.tag = reduce_only, tag
+        self._pull = pull_fills or self.sync_fills  # the passive venue's fills go through the core
         self._seq = len(ledger.events("intent"))
         self._cursor = ledger.last_cursor(venue.name, market)
         self._pending: Optional[_Sent] = None  # IOC sent, outcome not booked yet
@@ -45,6 +52,14 @@ class Hedger:
         """An IOC is out whose outcome is not booked yet."""
         return self._pending is not None
 
+    @property
+    def tradable(self) -> bool:
+        """Last order went through, the stream is up and the book has a mid."""
+        # shortcut: one failure flips it until the next success and book age is ignored;
+        # revisit with the live Lighter adapter (ticket 13)
+        return self.errors == 0 and self.venue.book(self.market).mid() is not None \
+            and self.venue.disconnected_at() is None
+
     async def sync_fills(self) -> None:
         fills, cursor = await self.venue.fetch_fills(self.market, self._cursor)
         for f in fills:
@@ -58,7 +73,7 @@ class Hedger:
         assert self._pending
         coid, qty, book_ts, deadline = self._pending
         st = await self.venue.query_order(coid)
-        await self.sync_fills()
+        await self._pull()
         if st is None and self.clock() >= deadline:
             self._log("order_final", coid, state=LOST, filled=0.0)
             self._pending = None
@@ -72,8 +87,8 @@ class Hedger:
         return True
 
     async def step(self, target: float, **note: Any) -> None:
-        """Move the booked hedge position toward `target`; `note` is logged on the intent."""
-        await self.sync_fills()
+        """Move this venue's booked position toward `target`; `note` is logged on the intent."""
+        await self._pull()
         if self._pending and not await self._settle():
             return
         book, meta = self.venue.book(self.market), self.venue.meta(self.market)
@@ -90,10 +105,12 @@ class Hedger:
         px = meta.round_px(mid * (1 + (1 if side == "buy" else -1) * self.slip_bps / 1e4),
                            up=side != "buy")
         self._seq += 1
-        coid = f"{self.instance}-{self.market}-hedge-{self._seq}"
-        self._log("intent", coid, action="place", side=side, px=px, qty=qty, ioc=True, **note)
+        coid = f"{self.instance}-{self.market}-{self.tag}-{self._seq}"
+        self._log("intent", coid, action="place", side=side, px=px, qty=qty, ioc=True,
+                  reduce_only=self.reduce_only, **note)
         try:
-            result = await self.venue.place(OrderRequest(coid, self.market, side, px, qty, post_only=False))
+            result = await self.venue.place(OrderRequest(coid, self.market, side, px, qty,
+                                                         post_only=False, reduce_only=self.reduce_only))
             self.errors = 0
         except VenueError as e:  # it may have reached the venue: treat as unknown
             self.errors += 1

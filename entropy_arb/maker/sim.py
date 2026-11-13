@@ -175,6 +175,7 @@ class SimVenue:
         book = self._books[req.market]  # others only: we never trade with ourselves here
         buy = req.side == "buy"
         if req.post_only:
+            assert not req.reduce_only, "sim: reduce-only is modelled for IOC only"
             best = book.best_ask() if buy else book.best_bid()
             if best is not None and (req.px >= best if buy else req.px <= best):
                 o.state = REJECTED
@@ -182,10 +183,12 @@ class SimVenue:
         else:  # IOC: take opposite levels within the limit, cancel the rest
             levels = book.asks if buy else book.bids
             step = self._metas[req.market].qty_step
+            pos = self._pos[req.market]
+            limit = min(req.qty, max(0.0, -pos if buy else pos)) if req.reduce_only else req.qty
             for px in sorted(levels, reverse=not buy):
                 if (px > req.px) if buy else (px < req.px):
                     break
-                q = floor_step(min(req.qty - o.filled, levels[px]), step)
+                q = floor_step(min(limit - o.filled, levels[px]), step)
                 if q <= 0:
                     break
                 levels[px] -= q

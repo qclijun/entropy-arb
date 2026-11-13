@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from entropy_arb.maker.core import Core, StartupError  # noqa: E402
 from entropy_arb.maker.ledger import Ledger  # noqa: E402
 from entropy_arb.maker.sim import SimVenue  # noqa: E402
-from entropy_arb.maker.venue import MarketMeta  # noqa: E402
+from entropy_arb.maker.venue import Fill, MarketMeta  # noqa: E402
 
 M, H = "SNDK-USD.P", "SNDK"
 CFG = {
@@ -21,11 +21,12 @@ CFG = {
     "lifecycle": {"t_min_rest_sec": 5.0, "min_reprice_bps": 0.5, "n_reject": 3,
                   "t_backoff_sec": 60.0, "qty_tol": 0.0, "unknown_window_sec": 10.0},
     "core": {"reconcile_sec": 30.0, "reconcile_tol": 0.001},
-    "hedge": {"market": H, "slip_bps": 5.0, "push_confirm_sec": 10.0},
+    "hedge": {"market": H, "slip_bps": 5.0, "push_confirm_sec": 10.0,
+              "unwind_slip_bps": 10.0},
     "risk": {"t_cool_sec": 60.0, "ondo_push_gap_sec": 10.0, "hedge_push_gap_sec": 5.0, "n_err": 3,
              "unhedged_alarm_usd": 1000.0, "t_hedge_timeout_sec": 10.0, "vol_1m_bps": 50.0,
              "vol_cool_sec": 300.0, "basis_dev_bps": 40.0, "basis_window_sec": 3600.0,
-             "basis_cool_sec": 300.0, "margin_l2": 0.6},
+             "basis_cool_sec": 300.0, "margin_l2": 0.6, "t_force_sec": 300.0},
 }
 BINS = ("0_1", "1_2", "2_3", "3_4", "4_5", "5_10", "10_25")
 DEPTH = {"market": "SNDK", "mid": "1000", "spread_bps": "2"} | {
@@ -50,11 +51,11 @@ class World:
         return Core(self.ondo, self.lighter, self.ledger, self.cfg, clock=lambda: self.ondo.now,
                     alert=alert)
 
-    def step(self, ts, depth=True):
+    def step(self, ts, depth=True, hedge_notional=1e6):
         self.ondo.now = self.lighter.now = ts
         if depth:  # fresh books on both venues
             self.ondo.set_depth(M, DEPTH, ts=ts)
-            self.lighter.set_top(H, bid=999.9, ask=1000.1, notional=1e6, ts=ts)
+            self.lighter.set_top(H, bid=999.9, ask=1000.1, notional=hedge_notional, ts=ts)
         asyncio.run(self.core.step())
 
     def risk(self):
@@ -254,3 +255,62 @@ def test_failed_account_cancel_is_retried_next_step():
     assert [e["call"] for e in w.ledger.events("venue_error")] == ["cancel_all"]
     w.step(31.0)
     assert [e.get("level") for e in w.ledger.events("cancel_all")][-1] == "L2"
+
+
+BIG = {**CFG, "quote": {**CFG["quote"], "size_usd": 1500.0, "pos_cap_usd": 5000.0}}
+
+
+def unwinds(w):
+    return [e for e in w.ledger.events("intent") if e.get("reduce_only")]
+
+
+def lighter_fails_into_l3(w):
+    """Ondo +3.0 vs Lighter -1.5 with every Lighter order failing; L2 at 12."""
+    w.step(0.0)
+    w.fill_our_bid(1.0)
+    w.step(1.0)                                   # hedged: lighter -1.5
+    w.lighter.inject_error(10**6)                 # from here every Lighter order fails
+    w.fill_our_bid(2.0)
+    for t in (2.0, 12.0, 100.0, 200.0, 311.0):
+        w.step(t)
+    assert ("hedge_failed", "L3", True) not in w.risk()
+
+
+def test_l3_with_lighter_failing_reduces_ondo_only_to_match_the_lighter_leg():
+    w = World(BIG)
+    lighter_fails_into_l3(w)
+    w.step(313.0)                                 # L2 at 12 + T_force
+    assert ("hedge_failed", "L3", True) in w.risk() and "L3" in w.alerts[-1]
+    (ct,) = w.ledger.events("close_target")
+    assert (ct["target"], ct["hedge_tradable"]) == (1.5, False)
+    assert w.booked("ondo", M) == w.held(w.ondo, M) == 1.5 and w.held(w.lighter, H) == -1.5
+    assert all(e["ioc"] for e in unwinds(w)) and w.ondo.open_orders(M) == []
+    w.step(400.0)
+    assert w.held(w.ondo, M) == 1.5               # matched: nothing more to do without Lighter
+    w.core = w.new_core()
+    with pytest.raises(StartupError, match="L3 hedge_failed"):
+        asyncio.run(w.core.start())
+
+
+def test_l3_with_both_venues_tradable_closes_both_legs():
+    w = World(BIG)
+    w.step(0.0)
+    w.fill_our_bid(1.0)
+    for t in range(1, 312, 10):                   # Lighter so thin each IOC fills ~$1
+        w.step(float(t), hedge_notional=1.0)
+    assert ("hedge_failed", "L3", True) in w.risk()
+    (ct,) = w.ledger.events("close_target")
+    assert (ct["target"], ct["hedge_tradable"]) == (0.0, True)
+    assert w.held(w.ondo, M) == 0.0 and unwinds(w)
+    w.step(312.0)                                 # Lighter follows the unwind back to flat
+    assert w.held(w.lighter, H) == 0.0 and w.booked("lighter", H) == 0.0
+
+
+def test_l3_unwind_waits_while_a_pushed_fill_is_unconfirmed():
+    w = World(BIG)
+    lighter_fails_into_l3(w)
+    w.ondo.push_phantom(Fill("p1", "x", M, "sell", 999.0, 0.2, 312.0))
+    w.step(313.0)                                 # true position unclear: no unwind yet
+    assert ("hedge_failed", "L3", True) in w.risk() and unwinds(w) == []
+    w.step(324.0)                                 # push dropped after push_confirm_sec
+    assert w.held(w.ondo, M) == 1.5
