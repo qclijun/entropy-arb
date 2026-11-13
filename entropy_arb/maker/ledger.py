@@ -50,16 +50,30 @@ class Ledger:
         self._db.commit()
         return cur.rowcount == 1
 
-    def events(self, kind: Optional[str] = None) -> List[Dict[str, Any]]:
+    def events(self, kind: Optional[str] = None, since_seq: int = 0) -> List[Dict[str, Any]]:
         sql = f"SELECT {', '.join(_COLS)}, data FROM events"
-        rows = self._db.execute(sql + " WHERE kind = ? ORDER BY seq", (kind,)) if kind \
-            else self._db.execute(sql + " ORDER BY seq")
+        where, args = [], []
+        if kind is not None:
+            where.append("kind = ?")
+            args.append(kind)
+        if since_seq:
+            where.append("seq > ?")
+            args.append(since_seq)
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        rows = self._db.execute(sql + " ORDER BY seq", args)
         return [dict(zip(_COLS, r[:-1])) | json.loads(r[-1]) for r in rows]
 
     def book_fill(self, venue: str, f: "Fill") -> bool:
         """Book a venue fill; False when it was already booked."""
         return self.append("fill", ts=f.ts, market=f.market, venue=venue, coid=f.coid,
-                           fill_id=f.fill_id, side=f.side, px=f.px, qty=f.qty)
+                           fill_id=f.fill_id, side=f.side, px=f.px, qty=f.qty, fee=f.fee)
+
+    def book_funding(self, venue: str, settlement_id: str, *, ts: float, market: str,
+                     amount: float, rate: Optional[float] = None) -> bool:
+        """Book one funding settlement (positive = paid); False when already booked."""
+        return self.append("funding", ts=ts, market=market, venue=venue,
+                           fill_id=f"funding:{settlement_id}", amount=amount, rate=rate)
 
     def filled(self, venue: str, coid: str) -> float:
         """Booked fill quantity of one order."""

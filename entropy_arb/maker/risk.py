@@ -40,6 +40,8 @@ class Observation:
     unhedged_usd: float
     margin: Mapping[str, float]         # venue -> used / balance
     liquidating: bool
+    weekly_loss: float = 0.0            # spec 6.3 loss period: Fri window open -> Thu
+    total_loss: float = 0.0             # since the ledger started
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,8 @@ class RiskGate:
             "liquidation": _Trigger(HALT, float("inf")),
             "startup_reconcile": _Trigger(HALT, float("inf")),
             "weekend_close": _Trigger(L3, float("inf")),
+            "weekly_loss": _Trigger(L2, float("inf")),
+            "total_loss": _Trigger(L2, float("inf")),
         }
         self._mids: Dict[str, Deque[Tuple[float, float]]] = {"ondo": deque(), "hedge": deque()}
         self._basis: Deque[Tuple[float, float]] = deque()
@@ -85,6 +89,11 @@ class RiskGate:
     @property
     def level(self) -> int:
         return max((t.level for t in self._t.values() if t.active), default=L0)
+
+    @property
+    def disabled(self) -> bool:
+        """The cumulative loss limit was hit: disable the strategy, not the hedge."""
+        return self._t["total_loss"].active
 
     @property
     def wants_reconcile(self) -> bool:
@@ -182,4 +191,8 @@ class RiskGate:
             and o.unhedged_usd > c["unhedged_alarm_usd"]
         self._set("hedge_failed", stuck, o.unhedged_usd, c["unhedged_alarm_usd"], now, out)
         self._set("liquidation", o.liquidating, float(o.liquidating), 0.0, now, out)
+        self._set("weekly_loss", o.weekly_loss > c["weekly_loss_usd"], o.weekly_loss,
+                  c["weekly_loss_usd"], now, out)
+        self._set("total_loss", o.total_loss > c["total_loss_usd"], o.total_loss,
+                  c["total_loss_usd"], now, out)
         return out

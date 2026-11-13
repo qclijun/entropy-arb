@@ -37,6 +37,11 @@ risk:                      # spec 6.3 initial values
   basis_cool_sec: 300
   margin_l2: 0.6           # margin used / balance on either venue -> L2
   t_force_sec: 300         # still unhedged above the alarm this long after L2 -> L3
+  weekly_loss_usd: 40      # mechanism-validation phase; spec 6.3 scales this with size
+  total_loss_usd: 300
+loss:                      # spec 6.3: exit-marked P&L; rewards are never netted
+  ondo_exit_bps: 15        # taker 5 bps + unwind_slip_bps 10 to flatten the Ondo leg
+  hedge_exit_bps: 5        # Lighter taker 0 + hedge slip 5 to flatten the hedge leg
 rate_limit:                # live adapters only; the replay calls the simulator directly
   ondo_per_sec: 30         # spec: 30/s, tune on real 429s
   lighter_per_sec: 10      # placeholder until the Lighter adapter (ticket 13)

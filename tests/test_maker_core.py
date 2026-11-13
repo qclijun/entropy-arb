@@ -28,7 +28,10 @@ CFG = {
     "risk": {"t_cool_sec": 60.0, "ondo_push_gap_sec": 10.0, "hedge_push_gap_sec": 5.0, "n_err": 3,
              "unhedged_alarm_usd": 1000.0, "t_hedge_timeout_sec": 10.0, "vol_1m_bps": 50.0,
              "vol_cool_sec": 300.0, "basis_dev_bps": 40.0, "basis_window_sec": 3600.0,
-             "basis_cool_sec": 300.0, "margin_l2": 0.6, "t_force_sec": 300.0},
+             "basis_cool_sec": 300.0, "margin_l2": 0.6, "t_force_sec": 300.0,
+             "weekly_loss_usd": 1e9, "total_loss_usd": 1e9},
+    "loss": {"ondo_exit_bps": 0.0, "hedge_exit_bps": 0.0},
+    "window": {"start_offset_sec": 300.0},
 }
 BINS = ("0_1", "1_2", "2_3", "3_4", "4_5", "5_10", "10_25")
 DEPTH = {"market": "SNDK", "mid": "1000", "spread_bps": "2"} | {
@@ -489,3 +492,37 @@ def test_monday_quote_waits_while_lighter_cannot_follow():
     w.lighter.down_since = 1001.0
     w.step(1002.0)
     assert w.ondo.open_orders(M) == []
+
+
+LOSSY = {**CFG, "risk": {**CFG["risk"], "weekly_loss_usd": 40.0},
+         "loss": {"ondo_exit_bps": 5000.0, "hedge_exit_bps": 0.0}}
+
+
+def test_weekly_loss_limit_is_l2_stops_quotes_and_does_not_recover_this_week():
+    w = World(LOSSY)
+    w.step(0.0)
+    w.fill_our_bid(1.0)                            # 0.1 SNDK at 999: exit cost ~50 > 40
+    w.step(2.0)
+    assert ("weekly_loss", "L2", True) in w.risk() and not w.core.disabled
+    assert w.ondo.open_orders(M) == []
+    assert w.booked("lighter", H) == -0.1          # hedging still runs under L2
+    w.step(100.0)
+    assert w.ondo.open_orders(M) == []             # no automatic recovery
+
+
+DISABLED = {**CFG, "risk": {**CFG["risk"], "total_loss_usd": 40.0},
+            "loss": {"ondo_exit_bps": 5000.0, "hedge_exit_bps": 0.0}}
+
+
+def test_total_loss_limit_disables_the_strategy_and_restart_needs_ack():
+    w = World(DISABLED)
+    w.step(0.0)
+    w.fill_our_bid(1.0)
+    w.step(2.0)
+    assert ("total_loss", "L2", True) in w.risk() and w.core.disabled
+    (event,) = w.ledger.events("strategy_disabled")
+    assert event["limit"] == 40.0 and event["total_loss"] > 40.0
+    assert w.ondo.open_orders(M) == []
+    w.core = w.new_core()
+    with pytest.raises(StartupError, match="unacknowledged"):
+        asyncio.run(w.core.start())

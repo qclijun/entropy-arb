@@ -48,9 +48,11 @@ import os
 import subprocess
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
+from entropy_arb.book import OrderBook
 from entropy_arb.maker.hedge import Hedger
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.lifecycle import Lifecycle
+from entropy_arb.maker.loss import Leg, Loss, LossTracker
 from entropy_arb.maker.risk import HALT, L1, L2, L3, NAMES, Change, Observation, RiskGate
 from entropy_arb.maker.strategy import Desired, Snapshot, book_stale, decide, decide_unwind
 from entropy_arb.maker.venue import Fill, Venue, VenueError
@@ -109,6 +111,11 @@ class Core:
         self._pending_deviation: Dict[str, float] = {}  # venue name -> deviation at the last check
         self._started = False
         self.gate = RiskGate(cfg["risk"], cfg["quote"]["t_stale_book_sec"])
+        self.loss = LossTracker(ledger, (
+            Leg(venue.name, self.market, cfg["loss"]["ondo_exit_bps"]),
+            Leg(hedge_venue.name, self.hedger.market, cfg["loss"]["hedge_exit_bps"]),
+        ), cfg["window"]["start_offset_sec"])
+        self._disabled_logged = bool(ledger.events("strategy_disabled"))
         self._alert = alert
         self._reconciled_at: Optional[float] = None
         self._margin: Dict[str, float] = {}
@@ -236,7 +243,16 @@ class Core:
             self._last_check = now
             adjusted = await self._reconcile(strict=False)
         exposure = self._exposure()
-        await self._report(self.gate.evaluate(self._observe(exposure)))
+        ondo_book, hedge_book = self.venue.book(self.market), self.hedge_venue.book(self.hedger.market)
+        loss = self.loss.snapshot(self.clock(), {
+            (self.venue.name, self.market): ondo_book.mid(),
+            (self.hedge_venue.name, self.hedger.market): hedge_book.mid()})
+        await self._report(self.gate.evaluate(self._observe(exposure, loss, ondo_book, hedge_book)))
+        if self.gate.disabled and not self._disabled_logged:
+            self._disabled_logged = True
+            self.ledger.append("strategy_disabled", ts=now, market=self.market,
+                               total_loss=loss.total_loss,
+                               limit=self.cfg["risk"]["total_loss_usd"])
         level = self.gate.level
         if level >= L2 and self._cancelled_at_level < level \
                 and await self._cancel_all(now, level=NAMES[level]):
@@ -266,7 +282,7 @@ class Core:
 
     def _desired(self, snap: Snapshot, level: int, now: float) -> Desired:
         wk = self.weekend
-        if level >= L1:
+        if level >= L1 or self.disabled:
             return Desired()
         if self._in_window(now):
             return decide(snap, self.cfg["quote"])
@@ -386,8 +402,13 @@ class Core:
                                hedge_tradable=tradable, keep_hedged=keep_hedged)
         await self.unwinder.step(target, close_target=target)
 
-    def _observe(self, exposure: float) -> Observation:
-        ondo_book, hedge_book = self.venue.book(self.market), self.hedge_venue.book(self.hedger.market)
+    @property
+    def disabled(self) -> bool:
+        """Cumulative loss limit hit: no new quotes; hedging and the unwind still run."""
+        return self.gate.disabled
+
+    def _observe(self, exposure: float, loss: Loss, ondo_book: OrderBook,
+                 hedge_book: OrderBook) -> Observation:
         ondo_mid, hedge_mid = ondo_book.mid(), hedge_book.mid()
         px = hedge_mid or ondo_mid or 0.0
         unhedged = abs(exposure + self._hedge_pos())
@@ -399,7 +420,8 @@ class Core:
             errors={self.venue.name: max(self.lifecycle.errors, self.unwinder.errors),
                     self.hedge_venue.name: self.hedger.errors},
             unhedged_usd=unhedged * px, margin=dict(self._margin),
-            liquidating=self.venue.in_liquidation() or self.hedge_venue.in_liquidation())
+            liquidating=self.venue.in_liquidation() or self.hedge_venue.in_liquidation(),
+            weekly_loss=loss.weekly_loss, total_loss=loss.total_loss)
 
     async def _report(self, changes: List[Change]) -> None:
         for c in changes:

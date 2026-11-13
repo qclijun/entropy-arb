@@ -65,6 +65,7 @@ class Fill:
     px: float
     qty: float
     ts: float
+    fee: float = 0.0  # quote currency paid to the venue, positive = a cost
 
     @property
     def signed_qty(self) -> float:

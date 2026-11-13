@@ -9,7 +9,8 @@ from entropy_arb.maker.risk import HALT, L0, L1, L2, L3, Observation, RiskGate  
 CFG = {"t_cool_sec": 60.0, "ondo_push_gap_sec": 10.0, "hedge_push_gap_sec": 5.0, "n_err": 3,
        "unhedged_alarm_usd": 1000.0, "t_hedge_timeout_sec": 10.0, "vol_1m_bps": 50.0,
        "vol_cool_sec": 300.0, "basis_dev_bps": 40.0, "basis_window_sec": 3600.0,
-       "basis_cool_sec": 300.0, "margin_l2": 0.6, "t_force_sec": 300.0}
+       "basis_cool_sec": 300.0, "margin_l2": 0.6, "t_force_sec": 300.0,
+       "weekly_loss_usd": 100.0, "total_loss_usd": 300.0}
 
 
 def obs(now, **kw):
@@ -164,3 +165,19 @@ def test_l2_without_lasting_exposure_is_not_l3():
     g = gate()
     g.evaluate(obs(0.0, margin={"ondo": 0.7}))
     assert g.evaluate(obs(400.0, unhedged_usd=500.0)) == [] and g.level == L2
+
+
+def test_weekly_loss_is_l2_and_latches_without_auto_recovery():
+    g = gate()
+    (c,) = g.evaluate(obs(1.0, weekly_loss=101.0))
+    assert (c.trigger, c.level, c.active, c.value, c.threshold) == (
+        "weekly_loss", L2, True, 101.0, 100.0)
+    assert g.evaluate(obs(1000.0, weekly_loss=0.0)) == [] and g.level == L2
+
+
+def test_total_loss_is_l2_and_disables_the_strategy():
+    g = gate()
+    (c,) = g.evaluate(obs(1.0, total_loss=301.0))
+    assert (c.trigger, c.level, c.value, c.threshold) == ("total_loss", L2, 301.0, 300.0)
+    assert g.disabled
+    assert g.evaluate(obs(2000.0)) == [] and g.level == L2 and g.disabled

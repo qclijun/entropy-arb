@@ -52,6 +52,18 @@ def _at(day: dt.date, t: dt.time) -> float:
     return dt.datetime.combine(day, t, ET).timestamp()
 
 
+def friday_of(ts: float) -> dt.date:
+    """The Friday whose weekend contains (or starts after) `ts` in ET."""
+    local = dt.datetime.fromtimestamp(ts, ET)
+    return local.date() - dt.timedelta(days=(local.weekday() - 4) % 7)
+
+
+def friday_open(ts: float, weeks_back: int = 0) -> float:
+    """Friday 20:00 ET of `ts`'s weekend: the fixed venue open, no start offset."""
+    day = friday_of(ts) - dt.timedelta(days=7 * weeks_back)
+    return _at(day, OPEN)
+
+
 def next_trading_day(after: dt.date, holidays: Iterable[str]) -> dt.date:
     day, closed = after + dt.timedelta(days=1), {dt.date.fromisoformat(h) for h in holidays}
     while day.weekday() >= 5 or day in closed:
@@ -61,8 +73,7 @@ def next_trading_day(after: dt.date, holidays: Iterable[str]) -> dt.date:
 
 def weekend_for(ts: float, cfg: Mapping[str, Any]) -> Weekend:
     """The weekend in progress at `ts` (until its trading day's close), else the next one."""
-    local = dt.datetime.fromtimestamp(ts, ET)
-    friday = local.date() - dt.timedelta(days=(local.weekday() - 4) % 7)
+    friday = friday_of(ts)
     while True:
         sunday = friday + dt.timedelta(days=2)
         day = next_trading_day(sunday, cfg["holidays"])

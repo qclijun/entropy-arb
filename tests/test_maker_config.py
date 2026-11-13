@@ -21,7 +21,8 @@ core: {reconcile_sec: 30, reconcile_tol: 0.001}
 risk: {t_cool_sec: 60, ondo_push_gap_sec: 10, hedge_push_gap_sec: 5, n_err: 3,
        unhedged_alarm_usd: 1000, t_hedge_timeout_sec: 10, vol_1m_bps: 50, vol_cool_sec: 300,
        basis_dev_bps: 40, basis_window_sec: 3600, basis_cool_sec: 300, margin_l2: 0.6,
-       t_force_sec: 300}
+       t_force_sec: 300, weekly_loss_usd: 40, total_loss_usd: 300}
+loss: {ondo_exit_bps: 15, hedge_exit_bps: 5}
 rate_limit: {ondo_per_sec: 30, lighter_per_sec: 10, pause_sec: 5}
 sim: {qty_step: 0.001, min_notional_usd: 10, price_tick: 0.01}
 hedge: {market: SNDK, slip_bps: 5, push_confirm_sec: 10, unwind_slip_bps: 10}
