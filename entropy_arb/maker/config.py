@@ -9,6 +9,7 @@ from typing import Any, Dict, Tuple
 import yaml
 
 from entropy_arb.config import ConfigError, _resolve_data_path, _validate
+from entropy_arb.maker.window import CHECK_BEFORE_SWITCH_SEC
 
 SCHEMA: Dict[str, Any] = {
     "maker": {"instance": str, "market": str, "ledger": str},
@@ -29,8 +30,11 @@ SCHEMA: Dict[str, Any] = {
               "unwind_slip_bps": float},
     "sim_hedge": {"qty_step": float, "min_qty": float, "min_notional_usd": float,
                   "price_tick": float, "top_notional_usd": float},
-    "replay": {"depth_csv": str, "trades_csv": str, "hedge_book_csv": str},
+    "window": {"start_offset_sec": float, "t_end_buffer_sec": float, "min_weekly_budget_usd": float,
+               "eligible_markets": list, "eligible_count": int, "holidays": list},
+    "replay": {"depth_csv": str, "trades_csv": str, "hedge_book_csv": str, "schedule_json": str},
 }
+
 
 
 def _require(node: Dict[str, Any], schema: Dict[str, Any], path: str = "") -> None:
@@ -51,10 +55,17 @@ def load_maker_config(path: str) -> Tuple[Dict[str, Any], str]:
         raw = yaml.safe_load(f) or {}
     _validate(raw, SCHEMA)
     _require(raw, SCHEMA)
+    w = raw["window"]
+    for key in ("eligible_markets", "holidays"):  # dates must be quoted strings, not YAML dates
+        if not isinstance(w[key], list) or not all(isinstance(v, str) for v in w[key]):
+            raise ConfigError(f"'window.{key}' must be a list of strings, got {w[key]!r}")
+    if w["t_end_buffer_sec"] <= CHECK_BEFORE_SWITCH_SEC:
+        raise ConfigError("window.t_end_buffer_sec must close before the Sunday check "
+                          f"(> {CHECK_BEFORE_SWITCH_SEC})")
     digest = hashlib.sha256(json.dumps(raw, sort_keys=True).encode()).hexdigest()
     cfg_dir = os.path.dirname(os.path.abspath(path))
     for section, key in (("maker", "ledger"), ("replay", "depth_csv"), ("replay", "trades_csv"),
-                         ("replay", "hedge_book_csv")):
+                         ("replay", "hedge_book_csv"), ("replay", "schedule_json")):
         if raw[section][key] != ":memory:":
             raw[section][key] = _resolve_data_path(raw[section][key], cfg_dir)
     return raw, digest

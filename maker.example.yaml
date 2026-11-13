@@ -56,7 +56,17 @@ sim_hedge:                 # simulated Lighter market metadata
   min_notional_usd: 10
   price_tick: 0.01
   top_notional_usd: 500000 # resting at each side of the recorded touch
+window:                    # spec 4: Fri 20:00 ET -> Sun 20:00 ET
+  # shortcut: offset, buffer and budget floor are placeholders; ticket 11 sets them from replays
+  start_offset_sec: 300    # quote from Fri 20:05 ET, after the internal oracle took over
+  t_end_buffer_sec: 1800   # cancel everything at Sun 19:30 ET, before the 19:45 check
+  min_weekly_budget_usd: 2500  # this market's maker pool share (pool / eligible_count)
+  eligible_markets: [SNDK] # from the weekly announcement (see the shortcut in window.eligibility)
+  eligible_count: 20
+  # shortcut: NYSE full closures by hand, extend each December; Ondo publishes no calendar
+  holidays: ["2026-11-26", "2026-12-25", "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26"]
 replay:
   depth_csv: logs/ondo-depth.csv
   trades_csv: logs/ondo-trades-SNDK.csv
   hedge_book_csv: logs/minutes-lighter-SNDK.csv
+  schedule_json: tests/fixtures/ondo-rewards-schedule-2026-11-13.json  # recorded /v1/rewards/v2/schedule

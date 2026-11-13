@@ -74,6 +74,7 @@ class RiskGate:
             "hedge_failed": _Trigger(L3, float("inf")),
             "liquidation": _Trigger(HALT, float("inf")),
             "startup_reconcile": _Trigger(HALT, float("inf")),
+            "weekend_close": _Trigger(L3, float("inf")),
         }
         self._mids: Dict[str, Deque[Tuple[float, float]]] = {"ondo": deque(), "hedge": deque()}
         self._basis: Deque[Tuple[float, float]] = deque()
@@ -93,10 +94,12 @@ class RiskGate:
     def active(self) -> List[Tuple[str, int]]:
         return [(name, t.level) for name, t in self._t.items() if t.active]
 
-    def halt(self, trigger: str, value: float, threshold: float, now: float) -> Change:
-        """Raise a HALT the core detected itself (e.g. a failed startup reconcile)."""
-        self._t[trigger].active = True
-        return Change(trigger, HALT, True, value, threshold, now)
+    def trip(self, trigger: str, value: float, threshold: float, now: float) -> Change:
+        """Latch a condition the core detected itself (failed startup reconcile,
+        the Sunday 19:45 check)."""
+        t = self._t[trigger]
+        t.active = True
+        return Change(trigger, t.level, True, value, threshold, now)
 
     def _set(self, name: str, hit: bool, value: float, threshold: float, now: float,
              out: List[Change]) -> None:

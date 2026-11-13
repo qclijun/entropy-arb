@@ -1,5 +1,6 @@
 """Core: runtime reconciliation against venue positions, and the startup sequence."""
 import asyncio
+import datetime
 import os
 import sys
 
@@ -11,6 +12,7 @@ from entropy_arb.maker.core import Core, StartupError  # noqa: E402
 from entropy_arb.maker.ledger import Ledger  # noqa: E402
 from entropy_arb.maker.sim import SimVenue  # noqa: E402
 from entropy_arb.maker.venue import Fill, MarketMeta  # noqa: E402
+from entropy_arb.maker.window import Weekend  # noqa: E402
 
 M, H = "SNDK-USD.P", "SNDK"
 CFG = {
@@ -34,8 +36,8 @@ DEPTH = {"market": "SNDK", "mid": "1000", "spread_bps": "2"} | {
 
 
 class World:
-    def __init__(self, cfg=CFG):
-        self.cfg = cfg
+    def __init__(self, cfg=CFG, weekend=None):
+        self.cfg, self.weekend = cfg, weekend
         self.alerts = []
         self.ondo = SimVenue({M: MarketMeta(0.001, 10.0, 0.01)}, name="ondo")
         self.lighter = SimVenue({H: MarketMeta(0.0001, 10.0, 0.01, 0.0035)}, name="lighter")
@@ -49,7 +51,7 @@ class World:
         async def alert(text):
             self.alerts.append(text)
         return Core(self.ondo, self.lighter, self.ledger, self.cfg, clock=lambda: self.ondo.now,
-                    alert=alert)
+                    alert=alert, weekend=self.weekend)
 
     def step(self, ts, depth=True, hedge_notional=1e6):
         self.ondo.now = self.lighter.now = ts
@@ -314,3 +316,85 @@ def test_l3_unwind_waits_while_a_pushed_fill_is_unconfirmed():
     assert ("hedge_failed", "L3", True) in w.risk() and unwinds(w) == []
     w.step(324.0)                                 # push dropped after push_confirm_sec
     assert w.held(w.ondo, M) == 1.5
+
+
+DAY = datetime.date(2026, 11, 16)
+WK = Weekend(open_ts=100.0, close_ts=1000.0, check_ts=1900.0, sunday_ts=900.0,
+             trading_open_ts=5000.0, trading_day=DAY)
+
+
+def test_quotes_only_inside_the_window_and_closes_flat_and_terminal():
+    w = World(weekend=WK)
+    w.step(50.0)
+    assert w.ondo.open_orders(M) == []            # before the open
+    w.step(100.0)
+    assert len(w.ondo.open_orders(M)) == 2
+    w.fill_our_bid(500.0)
+    w.step(500.0)
+    w.step(1000.0)                                # the close: cancel everything
+    assert w.ondo.open_orders(M) == [] and w.ledger.events("window_close")
+    assert w.ledger.events("window_closed_ok") == []   # not yet REST-confirmed after the close
+    w.step(1001.0)
+    (ok,) = w.ledger.events("window_closed_ok")
+    assert abs(ok["net_qty"]) < 0.01 and w.booked("lighter", H) == -0.1
+    w.step(1900.0)
+    (chk,) = w.ledger.events("window_check")
+    assert chk["ok"] and not any(t == "weekend_close" for t, _, _ in w.risk())
+    w.step(2000.0)
+    assert w.ondo.open_orders(M) == [] and w.held(w.ondo, M) == 0.1   # hedged legs carried over
+
+
+def test_unhedged_at_the_1945_check_is_l3_matching_lighter_even_if_lighter_trades():
+    wk = Weekend(open_ts=0.0, close_ts=200.0, check_ts=250.0, sunday_ts=250.0,
+                 trading_open_ts=5000.0, trading_day=DAY)
+    w = World(BIG, weekend=wk)
+    w.step(0.0)
+    w.fill_our_bid(1.0)
+    for t in range(1, 242, 10):                   # Lighter so thin each IOC fills ~$1
+        w.step(float(t), hedge_notional=1.0)
+    assert w.ondo.open_orders(M) == [] and w.ledger.events("window_closed_ok") == []
+    lighter = w.booked("lighter", H)
+    w.step(251.0, hedge_notional=1.0)
+    assert ("weekend_close", "L3", True) in w.risk() and "L3" in w.alerts[-1]
+    w.step(252.0, hedge_notional=1.0)             # L3 acts from the next step
+    lighter = w.booked("lighter", H)
+    ct = w.ledger.events("close_target")[0]
+    assert ct["hedge_tradable"] and round(ct["target"], 6) == round(-lighter, 6) > 0   # no Sunday close to 0
+    assert w.held(w.ondo, M) == round(-lighter, 6)
+
+
+def test_ineligible_weekend_never_opens_and_alerts():
+    w = World(weekend=WK)
+    asyncio.run(w.core.refuse_window("SNDK not in eligible_markets"))
+    (ev,) = w.ledger.events("window_refused")
+    assert ev["reason"] == "SNDK not in eligible_markets" and "eligible" in w.alerts[-1]
+    w.step(100.0)
+    w.step(500.0)
+    assert w.ondo.open_orders(M) == []
+
+
+def test_hedge_ioc_still_unknown_at_the_check_is_l3():
+    wk = Weekend(open_ts=0.0, close_ts=1000.0, check_ts=1005.0, sunday_ts=0.0,
+                 trading_open_ts=5000.0, trading_day=DAY)
+    w = World(weekend=wk)
+    w.step(0.0)
+    w.fill_our_bid(999.0)
+    w.lighter.inject_unknown(executed=False)      # the hedge IOC times out, venue never saw it
+    w.step(999.0)
+    w.step(1000.0)
+    w.step(1005.0)                                # still unconfirmed: $100 net but not terminal
+    (chk,) = w.ledger.events("window_check")
+    assert not chk["ok"] and chk["live_orders"] and ("weekend_close", "L3", True) in w.risk()
+
+
+def test_l3_on_sunday_keeps_the_hedged_part_even_before_the_check():
+    wk = Weekend(open_ts=0.0, close_ts=900.0, check_ts=950.0, sunday_ts=0.0,
+                 trading_open_ts=5000.0, trading_day=DAY)
+    w = World(BIG, weekend=wk)
+    w.step(0.0)
+    w.fill_our_bid(1.0)
+    for t in range(1, 322, 10):                   # thin Lighter: hedge_failed L3 at ~311
+        w.step(float(t), hedge_notional=1.0)
+    assert ("hedge_failed", "L3", True) in w.risk()
+    ct = w.ledger.events("close_target")[0]
+    assert ct["hedge_tradable"] and ct["keep_hedged"] and ct["target"] > 0

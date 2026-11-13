@@ -124,7 +124,7 @@ def test_liquidation_and_failed_startup_are_halt():
     (c,) = g.evaluate(obs(0.0, liquidating=True))
     assert (c.trigger, c.level) == ("liquidation", HALT) and g.level == HALT
     g = gate()
-    c = g.halt("startup_reconcile", 0.3, 0.001, now=0.0)
+    c = g.trip("startup_reconcile", 0.3, 0.001, now=0.0)
     assert c.level == HALT and g.level == HALT
 
 

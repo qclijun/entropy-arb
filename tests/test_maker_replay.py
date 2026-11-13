@@ -157,3 +157,16 @@ def test_run_metadata_is_recorded():
     led, _ = run()
     (meta,) = led.events("run")
     assert meta["config_hash"] == "cfghash" and meta["commit"] and meta["instance"] == "t1"
+
+
+def test_window_close_in_the_replay_leaves_nothing_resting():
+    import datetime
+    from entropy_arb.maker.window import Weekend
+    wk = Weekend(open_ts=5.0, close_ts=100.0, check_ts=131.0, sunday_ts=0.0,
+                 trading_open_ts=1000.0, trading_day=datetime.date(2026, 11, 9))
+    led = Ledger(":memory:")
+    trace = asyncio.run(replay(CFG, "cfghash", DEPTH, TRADES, led, HEDGE_BOOK, weekend=wk))
+    assert all(s.open_bids + s.open_asks == 0 for s in trace if s.ts < 5.0 or s.ts >= 100.0)
+    assert any(s.open_bids and s.open_asks for s in trace if 5.0 <= s.ts < 100.0)
+    assert led.events("window_close")[0]["ts"] == 120.0   # first step at or after the close
+    assert led.events("window_closed_ok")[0]["ts"] == 130.0  # REST-confirmed on the next step

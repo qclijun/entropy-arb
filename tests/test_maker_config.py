@@ -27,7 +27,10 @@ sim: {qty_step: 0.001, min_notional_usd: 10, price_tick: 0.01}
 hedge: {market: SNDK, slip_bps: 5, push_confirm_sec: 10, unwind_slip_bps: 10}
 sim_hedge: {qty_step: 0.0001, min_qty: 0.0035, min_notional_usd: 10, price_tick: 0.01,
             top_notional_usd: 500000}
-replay: {depth_csv: logs/ondo-depth.csv, trades_csv: logs/t.csv, hedge_book_csv: logs/h.csv}
+window: {start_offset_sec: 300, t_end_buffer_sec: 1800, min_weekly_budget_usd: 2500,
+         eligible_markets: [SNDK], eligible_count: 20, holidays: ["2026-11-26"]}
+replay: {depth_csv: logs/ondo-depth.csv, trades_csv: logs/t.csv, hedge_book_csv: logs/h.csv,
+         schedule_json: logs/s.json}
 """
 
 
@@ -52,3 +55,10 @@ def test_config_loads_and_hash_is_stable_across_formatting():
 def test_config_rejects_unknown_and_missing_keys(text, msg):
     with pytest.raises(ConfigError, match=msg):
         load_maker_config(write(text))
+
+
+def test_window_rejects_unquoted_dates_and_a_close_after_the_check():
+    with pytest.raises(ConfigError, match="window.holidays"):
+        load_maker_config(write(GOOD.replace('holidays: ["2026-11-26"]', "holidays: [2026-11-26]")))
+    with pytest.raises(ConfigError, match="before the Sunday check"):
+        load_maker_config(write(GOOD.replace("t_end_buffer_sec: 1800", "t_end_buffer_sec: 600")))

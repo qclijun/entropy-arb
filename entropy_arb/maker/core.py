@@ -25,6 +25,15 @@ reduce-only IOC executor before the hedge, which then follows it: 0 when the
 hedge venue is tradable, else -(hedge venue booked position) so the hedged part
 never turns into a naked reverse position. HALT cancels once and then sends
 nothing, hedges included. Level changes go to the ledger with their trigger value; L2 and above are alerted.
+
+Weekend window (spec 4), when given: quote only between its open and close.
+At the close cancel everything, then confirm all orders terminal, a clean
+reconcile after the close and net exposure inside the hedge dead zone. At
+the Sunday 19:45 check, net exposure above the alarm, an unknown price, or
+any non-terminal order (quote, hedge or unwind IOC) is L3. From Sunday 00:00
+ET to the next trading day's open the close target always matches the hedge
+leg: no Ondo taker close of hedged inventory on a thin Sunday book. An
+ineligible weekend never opens.
 """
 from __future__ import annotations
 
@@ -38,6 +47,7 @@ from entropy_arb.maker.lifecycle import Lifecycle
 from entropy_arb.maker.risk import HALT, L1, L2, L3, NAMES, Change, Observation, RiskGate
 from entropy_arb.maker.strategy import Desired, Snapshot, decide
 from entropy_arb.maker.venue import Fill, Venue, VenueError
+from entropy_arb.maker.window import Weekend
 
 
 def git_commit() -> str:
@@ -66,7 +76,8 @@ def record_run(ledger: Ledger, ts: float, cfg: Dict[str, Any], cfg_hash: str) ->
 class Core:
     def __init__(self, venue: Venue, hedge_venue: Venue, ledger: Ledger, cfg: Dict[str, Any],
                  clock: Callable[[], float],
-                 alert: Optional[Callable[[str], Awaitable[None]]] = None) -> None:
+                 alert: Optional[Callable[[str], Awaitable[None]]] = None,
+                 weekend: Optional[Weekend] = None) -> None:
         self.venue, self.hedge_venue = venue, hedge_venue
         self.ledger, self.cfg, self.clock = ledger, cfg, clock
         self.market = cfg["maker"]["market"]
@@ -78,6 +89,11 @@ class Core:
                                cfg["hedge"]["unwind_slip_bps"], cfg["lifecycle"]["unknown_window_sec"],
                                reduce_only=True, tag="unwind", pull_fills=self._pull_fills)
         self._close_target: Optional[float] = None
+        self.weekend = weekend
+        self._window_refused = False
+        self._closed_at: Optional[float] = None  # window close cancel went out
+        self._close_ok = False
+        self._check_done = False
         self._cursor = ledger.last_cursor(venue.name, self.market)
         self._last_check: Optional[float] = None
         self._pending_deviation: Dict[str, float] = {}  # venue name -> deviation at the last check
@@ -187,7 +203,7 @@ class Core:
         try:
             await self._reconcile(strict=True)
         except StartupError as e:
-            await self._report([self.gate.halt("startup_reconcile", abs(e.deviation),
+            await self._report([self.gate.trip("startup_reconcile", abs(e.deviation),
                                                self.cfg["core"]["reconcile_tol"], self.clock())])
             raise
         self.ledger.append("startup_ok", ts=self.clock(), market=self.market, venue=self.venue.name)
@@ -201,23 +217,22 @@ class Core:
             return
         await self._expire_pushes()
         adjusted = False
-        now = self.clock()
-        if self._last_check is None or self.gate.wants_reconcile \
+        now, wk = self.clock(), self.weekend
+        closing = wk is not None and now >= wk.close_ts
+        confirming = closing and not self._close_ok and wk is not None and now < wk.check_ts
+        if self._last_check is None or self.gate.wants_reconcile or confirming \
                 or now - self._last_check >= self.cfg["core"]["reconcile_sec"]:
             self._last_check = now
             adjusted = await self._reconcile(strict=False)
         exposure = self._exposure()
         await self._report(self.gate.evaluate(self._observe(exposure)))
         level = self.gate.level
-        if level >= L2 and self._cancelled_at_level < level:
-            try:
-                await self.venue.cancel_all(self.market)
-                self._cancelled_at_level = level
-                self.ledger.append("cancel_all", ts=now, market=self.market, venue=self.venue.name,
-                                   level=NAMES[level])
-            except VenueError as e:  # retried next step; per-order cancels still run below
-                self.ledger.append("venue_error", ts=now, market=self.market, venue=self.venue.name,
-                                   call="cancel_all", error=str(e))
+        if level >= L2 and self._cancelled_at_level < level \
+                and await self._cancel_all(now, level=NAMES[level]):
+            self._cancelled_at_level = level
+        if closing and self._closed_at is None and await self._cancel_all(now, reason="window_close"):
+            self._closed_at = now
+            self.ledger.append("window_close", ts=now, market=self.market)
         if level >= HALT:
             return
         if level >= L3:
@@ -228,8 +243,68 @@ class Core:
         snap = Snapshot(book=self.venue.book(self.market), meta=self.venue.meta(self.market),
                         now=self.clock(), position=self.ledger.inventory(self.market, self.venue.name),
                         resting=self.lifecycle.resting())
-        quiet = adjusted or level >= L1
+        quiet = adjusted or level >= L1 or not self._in_window(now)
         await self.lifecycle.apply(Desired() if quiet else decide(snap, self.cfg["quote"]))
+        if self._closed_at is not None and not self._close_ok:
+            self._confirm_close(now)
+        if wk is not None and now >= wk.check_ts and not self._check_done:
+            await self._window_check(now)  # after this step's cancels; L3 acts from the next step
+
+    async def _cancel_all(self, now: float, **data: Any) -> bool:
+        """Account-wide cancel; False (retried next step) if it did not go out."""
+        try:
+            await self.venue.cancel_all(self.market)
+        except VenueError as e:  # per-order cancels still run in apply()
+            self.ledger.append("venue_error", ts=now, market=self.market, venue=self.venue.name,
+                               call="cancel_all", error=str(e))
+            return False
+        self.ledger.append("cancel_all", ts=now, market=self.market, venue=self.venue.name, **data)
+        return True
+
+    def _in_window(self, now: float) -> bool:
+        wk = self.weekend
+        return not self._window_refused and (wk is None or wk.open_ts <= now < wk.close_ts)
+
+    async def refuse_window(self, reason: str) -> None:
+        """This weekend stays closed (eligibility failed): log, alert, never quote."""
+        self._window_refused = True
+        now = self.clock()
+        self.ledger.append("window_refused", ts=now, market=self.market, reason=reason)
+        await self._send(f"[window] {self.cfg['maker']['instance']} {self.market}: "
+                         f"weekend not opened: {reason}", now)
+
+    def _net_qty(self) -> float:
+        return self._exposure() + self.ledger.inventory(self.hedger.market, self.hedge_venue.name)
+
+    def _hedge_mid(self) -> Optional[float]:
+        return self.hedge_venue.book(self.hedger.market).mid()
+
+    def _live_orders(self) -> bool:
+        """Any order not yet terminal: a quote, or a hedge / unwind IOC still unknown."""
+        return bool(self.lifecycle.live) or self.hedger.has_unknown or self.unwinder.has_unknown
+
+    def _confirm_close(self, now: float) -> None:
+        """Window closed cleanly: nothing live, REST-confirmed after the close, flat."""
+        net, meta, mid = self._net_qty(), self.hedge_venue.meta(self.hedger.market), self._hedge_mid()
+        flat = mid is not None and (abs(net) < meta.min_qty or abs(net) * mid < meta.min_notional)
+        confirmed = self._reconciled_at is not None and self._closed_at is not None \
+            and self._reconciled_at > self._closed_at
+        if flat and not self._live_orders() and confirmed:
+            self._close_ok = True
+            self.ledger.append("window_closed_ok", ts=now, market=self.market, net_qty=net)
+
+    async def _window_check(self, now: float) -> None:
+        """Sunday 19:45 ET: net exposure above the alarm or a live order -> L3."""
+        self._check_done = True
+        px = self._hedge_mid() or self.venue.book(self.market).mid()
+        net_usd = abs(self._net_qty()) * px if px else float("inf")  # no price: cannot pass
+        live = self._live_orders()
+        limit = self.cfg["risk"]["unhedged_alarm_usd"]
+        ok = self._close_ok or not (net_usd > limit or live)
+        self.ledger.append("window_check", ts=now, market=self.market, ok=ok, net_usd=net_usd,
+                           live_orders=live, closed_ok=self._close_ok)
+        if not ok:
+            await self._report([self.gate.trip("weekend_close", net_usd, limit, now)])
 
     def _exposure(self) -> float:
         """Passive-venue position the hedge must offset: booked plus unconfirmed pushes."""
@@ -241,14 +316,16 @@ class Core:
         if self._unconfirmed or "stale_book" in dict(self.gate.active()):
             return  # booked position or mid is not to be trusted yet: wait a step
         tradable = self.hedger.tradable
-        target = 0.0 if tradable else -self.ledger.inventory(self.hedger.market, self.hedge_venue.name)
+        sunday = self.weekend is not None and self.weekend.no_sunday_taker(self.clock())
+        keep_hedged = sunday or not tradable  # only shed the unhedged excess
+        target = -self.ledger.inventory(self.hedger.market, self.hedge_venue.name) if keep_hedged else 0.0
         pos = self.ledger.inventory(self.market, self.venue.name)
         target = min(max(target, min(0.0, pos)), max(0.0, pos))  # only ever reduce
         if target != self._close_target:
             self._close_target = target
             self.ledger.append("close_target", ts=self.clock(), market=self.market,
                                venue=self.venue.name, target=target, position=pos,
-                               hedge_tradable=tradable)
+                               hedge_tradable=tradable, keep_hedged=keep_hedged)
         await self.unwinder.step(target, close_target=target)
 
     def _observe(self, exposure: float) -> Observation:
@@ -271,10 +348,14 @@ class Core:
             self.ledger.append("risk_level", ts=c.ts, market=self.market, trigger=c.trigger,
                                level=NAMES[c.level], active=c.active, value=c.value,
                                threshold=c.threshold, gate_level=NAMES[self.gate.level])
-            if c.active and c.level >= L2 and self._alert:
-                text = (f"[{NAMES[c.level]}] {self.cfg['maker']['instance']} {self.market}: "
-                        f"{c.trigger} = {c.value:g} (limit {c.threshold:g})")
-                try:
-                    await self._alert(text)
-                except Exception as e:  # an alert outage must never stop trading
-                    self.ledger.append("alert_failed", ts=c.ts, market=self.market, error=str(e))
+            if c.active and c.level >= L2:
+                await self._send(f"[{NAMES[c.level]}] {self.cfg['maker']['instance']} {self.market}: "
+                                 f"{c.trigger} = {c.value:g} (limit {c.threshold:g})", c.ts)
+
+    async def _send(self, text: str, ts: float) -> None:
+        if not self._alert:
+            return
+        try:
+            await self._alert(text)
+        except Exception as e:  # an alert outage must never stop trading
+            self.ledger.append("alert_failed", ts=ts, market=self.market, error=str(e))

@@ -5,9 +5,13 @@ the maker core on two simulated venues.
     python3 -m entropy_arb.maker.replay --config maker.example.yaml \
         --start 2026-11-08T11:00:00+00:00 --end 2026-11-08T12:00:00+00:00
 
+The weekend window is the one containing --start (config `window`), with
+eligibility from the recorded schedule (`replay.schedule_json`).
+
 Exits non-zero if either ledger inventory ever differs from its venue position,
-a side ever has two resting orders, or a resting order is ever at the touch,
-beyond d_cap, or has less than ahead_depth_min of others' notional in front.
+a side ever has two resting orders, a resting order is ever at the touch,
+beyond d_cap, or has less than ahead_depth_min of others' notional in front,
+or any order is still resting after the window close.
 """
 from __future__ import annotations
 
@@ -15,6 +19,7 @@ import argparse
 import asyncio
 import csv
 import datetime as dt
+import json
 import sys
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
@@ -24,6 +29,7 @@ from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.risk import L0, NAMES
 from entropy_arb.maker.sim import SimVenue
 from entropy_arb.maker.venue import Fill, MarketMeta
+from entropy_arb.maker.window import ET, Weekend, eligibility, weekend_for
 
 DepthRow = Tuple[float, Dict[str, str]]
 Trade = Tuple[float, float, float, str]  # ts, px, notional, aggressor side
@@ -66,9 +72,11 @@ DEPTH, HEDGE_BOOK, TRADE, PHANTOM = range(4)
 async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trades: List[Trade],
                  ledger: Ledger, hedge_book: List[HedgeTop],
                  trade_faults: Optional[Dict[int, Dict[str, Any]]] = None,
-                 phantoms: Iterable[Tuple[float, Fill]] = ()) -> List[Step]:
+                 phantoms: Iterable[Tuple[float, Fill]] = (), weekend: Optional[Weekend] = None,
+                 refused: Optional[str] = None) -> List[Step]:
     """`trade_faults` maps a trade's index to SimVenue.on_trade fault kwargs
-    (push=False, rest_delay=s); `phantoms` are pushed fills that never happened."""
+    (push=False, rest_delay=s); `phantoms` are pushed fills that never happened;
+    `refused` is why the weekend stays closed (eligibility), if it does."""
     market, s = cfg["maker"]["market"], cfg["sim"]
     hmarket, h = cfg["hedge"]["market"], cfg["sim_hedge"]
     ondo = SimVenue({market: MarketMeta(s["qty_step"], s["min_notional_usd"], s["price_tick"])},
@@ -83,9 +91,11 @@ async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trad
     if not events:
         return []
     now = events[0][0]
-    core = Core(ondo, lighter, ledger, cfg, clock=lambda: now)
+    core = Core(ondo, lighter, ledger, cfg, clock=lambda: now, weekend=weekend)
     record_run(ledger, now, cfg, cfg_hash)
     await core.start()
+    if refused:
+        await core.refuse_window(refused)
     trace: List[Step] = []
     for ts, kind, i in events:
         now = ondo.now = lighter.now = ts
@@ -107,6 +117,23 @@ async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trad
                           sides.count("buy"), sides.count("sell"),
                           _bad_quotes(ondo, market, cfg["quote"])))
     return trace
+
+
+def _et(ts: float) -> str:
+    return dt.datetime.fromtimestamp(ts, ET).strftime("%a %m-%d %H:%M ET")
+
+
+def window_summary(ledger: Ledger, weekend: Weekend, budget: float, refused: Optional[str]) -> str:
+    def first(kind: str) -> Optional[Dict[str, Any]]:
+        events = ledger.events(kind)
+        return events[0] if events else None
+    closed, confirmed, check = first("window_close"), first("window_closed_ok"), first("window_check")
+    status = f"REFUSED: {refused}" if refused else f"maker budget {budget:g}"
+    check_result = "-" if check is None else "ok" if check["ok"] else "L3"
+    return (f"window {_et(weekend.open_ts)} -> close {_et(weekend.close_ts)} ({status}); "
+            f"closed {_et(closed['ts']) if closed else '-'}, "
+            f"confirmed {_et(confirmed['ts']) if confirmed else '-'}, 19:45 check {check_result}, "
+            f"next trading day {weekend.trading_day}")
 
 
 def core_level(ledger: Ledger) -> str:
@@ -146,11 +173,16 @@ def main() -> None:
     cfg, cfg_hash = load_maker_config(a.config)
     start, end = _ts(a.start), _ts(a.end)
     r = cfg["replay"]
-    depth = load_depth(r["depth_csv"], cfg["maker"]["market"].removesuffix("-USD.P"), start, end)
+    symbol = cfg["maker"]["market"].removesuffix("-USD.P")
+    depth = load_depth(r["depth_csv"], symbol, start, end)
     trades = load_trades(r["trades_csv"], start, end)
     hedge_book = load_hedge_book(r["hedge_book_csv"], start - 120, end)  # book ready at start
     ledger = Ledger(cfg["maker"]["ledger"])
-    trace = asyncio.run(replay(cfg, cfg_hash, depth, trades, ledger, hedge_book))
+    weekend = weekend_for(start, cfg["window"])
+    with open(r["schedule_json"]) as f:
+        refused, budget = eligibility(json.load(f), symbol, weekend, cfg["window"])
+    trace = asyncio.run(replay(cfg, cfg_hash, depth, trades, ledger, hedge_book,
+                               weekend=weekend, refused=refused))
     if not trace:
         sys.exit("no replay input in the window")
     h = cfg["sim_hedge"]
@@ -182,7 +214,10 @@ def main() -> None:
     risk = [e for e in ledger.events("risk_level") if e["active"]]
     by = {t: sum(e["trigger"] == t for e in risk) for t in sorted({e["trigger"] for e in risk})}
     print(f"risk entries {by or 'none'}, final level {core_level(ledger)}")
-    sys.exit(1 if mismatch > 1e-9 or doubles or bad else 0)
+    after_close = sum(st.open_bids + st.open_asks > 0 for st in trace if st.ts >= weekend.close_ts)
+    print(window_summary(ledger, weekend, budget, refused)
+          + f", steps with resting orders after the close {after_close}")
+    sys.exit(1 if mismatch > 1e-9 or doubles or bad or after_close else 0)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,78 @@
+"""Weekend window (spec section 4): when to quote, close and check, in ET.
+
+Fixed by the venue: Ondo's internal oracle runs Fri 20:00 ET to Sun 20:00 ET;
+the risk check is Sun 19:45 ET. Configurable: the start offset after the open,
+`t_end_buffer` before the switch, and the eligibility inputs. The next regular
+trading day (ticket 09) skips weekends and the configured exchange holidays.
+A weekend lasts until that day's 09:30 ET open, so a restart on Sunday night
+still sees the weekend it is in.
+"""
+from __future__ import annotations
+
+import datetime as dt
+from dataclasses import dataclass
+from typing import Any, Iterable, Mapping, Optional, Tuple
+from zoneinfo import ZoneInfo
+
+ET = ZoneInfo("America/New_York")
+OPEN, CHECK, SWITCH = dt.time(20, 0), dt.time(19, 45), dt.time(20, 0)  # Fri / Sun / Sun, ET
+CASH_OPEN = dt.time(9, 30)
+CHECK_BEFORE_SWITCH_SEC = (SWITCH.hour * 60 + SWITCH.minute - CHECK.hour * 60 - CHECK.minute) * 60
+
+
+@dataclass(frozen=True)
+class Weekend:
+    open_ts: float     # Fri 20:00 ET + start offset: quoting may begin
+    close_ts: float    # Sun 20:00 ET - t_end_buffer: cancel everything
+    check_ts: float    # Sun 19:45 ET: still exposed or not terminal -> L3
+    sunday_ts: float   # Sun 00:00 ET: from here no Ondo taker close of hedged inventory
+    trading_open_ts: float  # next regular trading day 09:30 ET: the weekend ends
+    trading_day: dt.date  # that day, for the Monday unwind (ticket 09)
+
+    def no_sunday_taker(self, ts: float) -> bool:
+        return self.sunday_ts <= ts < self.trading_open_ts
+
+
+def _at(day: dt.date, t: dt.time) -> float:
+    return dt.datetime.combine(day, t, ET).timestamp()
+
+
+def next_trading_day(after: dt.date, holidays: Iterable[str]) -> dt.date:
+    day, closed = after + dt.timedelta(days=1), {dt.date.fromisoformat(h) for h in holidays}
+    while day.weekday() >= 5 or day in closed:
+        day += dt.timedelta(days=1)
+    return day
+
+
+def weekend_for(ts: float, cfg: Mapping[str, Any]) -> Weekend:
+    """The weekend in progress at `ts` (until the next trading day's open), else the next one."""
+    local = dt.datetime.fromtimestamp(ts, ET)
+    friday = local.date() - dt.timedelta(days=(local.weekday() - 4) % 7)
+    while True:
+        sunday = friday + dt.timedelta(days=2)
+        day = next_trading_day(sunday, cfg["holidays"])
+        if ts < _at(day, CASH_OPEN):
+            break
+        friday += dt.timedelta(days=7)
+    return Weekend(open_ts=_at(friday, OPEN) + cfg["start_offset_sec"],
+                   close_ts=_at(sunday, SWITCH) - cfg["t_end_buffer_sec"],
+                   check_ts=_at(sunday, CHECK), sunday_ts=_at(sunday, dt.time(0, 0)),
+                   trading_open_ts=_at(day, CASH_OPEN), trading_day=day)
+
+
+def eligibility(schedule: Mapping[str, Any], symbol: str, weekend: Weekend,
+                cfg: Mapping[str, Any]) -> Tuple[Optional[str], float]:
+    """(reason to stay closed or None, this market's maker budget in USDC) from the
+    public rewards schedule (`/v1/rewards/v2/schedule`)."""
+    # shortcut: the API lists pools, not markets, so the market list is kept by hand and the
+    # pool is assumed split evenly; switch if the schedule ever lists markets or weights
+    if symbol not in cfg["eligible_markets"]:
+        return f"{symbol} not in eligible_markets", 0.0
+    week = next((w for w in schedule["result"]["weeks"]
+                 if w["weekStartUnix"] <= weekend.open_ts < w["weekEndUnix"]), None)
+    if week is None:
+        return "no reward week in the schedule covers this weekend", 0.0
+    budget = float(week["makerPoolUSDC"]) / cfg["eligible_count"]
+    if budget < cfg["min_weekly_budget_usd"]:
+        return f"maker budget {budget:g} below min_weekly_budget {cfg['min_weekly_budget_usd']:g}", budget
+    return None, budget
