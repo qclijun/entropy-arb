@@ -50,8 +50,9 @@ class LighterHedgeVenue:
     def init_signer(self) -> None:
         self.base.init_signer()
 
-    def start_tasks(self, stop: Any, notify: Callable[[], None]) -> list:
-        return self.base.start_tasks(stop, notify, live=True)
+    def start_tasks(self, stop: Any, notify: Optional[Callable[[], None]] = None) -> list:
+        """Book and account streams; `notify` is only a wake-up hint for the live loop."""
+        return self.base.start_tasks(stop, notify or (lambda: None), live=True)
 
     # ---- venue contract ----
     def meta(self, market: str) -> MarketMeta:
