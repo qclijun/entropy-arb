@@ -56,6 +56,15 @@ def test_rest_signature_matches_the_documented_payload():
         "fbe5c275ea654a187bc5474662c22e9803a9495e1edd1926bb11617fe29fe8c2"
 
 
+def test_credentials_prefer_sandbox_specific_keys():
+    c = OndoCredentials.from_env({"ONDO_SANDBOX_API_KEY_ID": "sandbox-key",
+                                  "ONDO_SANDBOX_API_SECRET": "sandbox-secret",
+                                  "ONDO_API_KEY_ID": "production-key",
+                                  "ONDO_API_SECRET": "production-secret"})
+    assert (c.key_id, c.secret, c.base_url) == (
+        "sandbox-key", "sandbox-secret", "https://api.ondoperps-sandbox.xyz")
+
+
 def test_post_only_crossing_is_a_result_not_an_exception():
     v, _ = venue((400, {"success": False, "error": "would match",
                         "error_code": "post_only_has_match"}))
@@ -142,38 +151,55 @@ def test_ws_book_and_fill_payloads_map_to_the_contract():
         ("f1", "o1", "sell", 0.5, 0.1)]
 
 
-@pytest.mark.skipif(not (os.getenv("ONDO_API_KEY_ID") and os.getenv("ONDO_API_SECRET")),
-                    reason="ONDO_API_KEY_ID / ONDO_API_SECRET not set")
+def _has_sandbox_creds():
+    if os.getenv("ONDO_SANDBOX_API_KEY_ID") and os.getenv("ONDO_SANDBOX_API_SECRET"):
+        return True
+    return "sandbox" in os.getenv("ONDO_BASE_URL", "") and bool(os.getenv("ONDO_API_KEY_ID"))
+
+
+@pytest.mark.skipif(not _has_sandbox_creds(), reason="sandbox-specific Ondo credentials not set")
 def test_sandbox_contract_round_trip():
     import aiohttp
+
+    async def fetch_book(v, session):
+        for _ in range(30):
+            async with session.get(v.rest.creds.base_url + "/v1/perps/depth",
+                                   params={"market": MARKET, "depth": 20}) as r:
+                v.apply_book([(await r.json())["result"]])
+            book = v.book(MARKET)
+            if book.best_bid() is not None and book.best_ask() is not None:
+                return book
+            await asyncio.sleep(1)
+        pytest.skip("sandbox book stayed one-sided")
 
     async def run():
         creds = OndoCredentials.from_env()
         async with aiohttp.ClientSession() as session:
             v = OndoVenue(OndoRest(creds, session=session), MARKET)
             await v.load()
-            async with session.get(creds.base_url + "/v1/perps/depth",
-                                   params={"market": MARKET, "depth": 5}) as r:
-                v.apply_book([(await r.json())["result"]])
-            book = v.book(MARKET)
-            bid = book.best_bid() * 0.95
-            ask = book.best_ask() * 1.05
-            assert await v.place(order_req("sb-buy", side="buy", px=bid)) == ACCEPTED
-            assert await v.place(order_req("sb-sell", side="sell", px=ask)) == ACCEPTED
-            assert await v.query_order("sb-buy") is not None
-            assert await v.cancel("sb-buy")
-            for _ in range(20):
-                st = await v.query_order("sb-buy")
-                if st is None or st.state == CANCELED:
-                    break
-                await asyncio.sleep(0.2)
-            assert st is None or st.state == CANCELED
-            await v.cancel_all(MARKET)
-            crossing = book.best_ask() * 1.01
-            assert await v.place(order_req("sb-cross", side="buy", px=crossing)) == \
-                REJECTED_POST_ONLY
-            fills, _ = await v.fetch_fills(MARKET, None)
-            assert isinstance(fills, list)
+            book = await fetch_book(v, session)
+            meta = v.meta(MARKET)
+            bid = meta.round_px(book.best_bid() * 0.999, up=False)
+            ask = meta.round_px(book.best_ask() * 1.001, up=True)
+            try:
+                assert await v.place(order_req("sb-buy", side="buy", px=bid, qty=0.02)) == ACCEPTED
+                assert await v.place(order_req("sb-sell", side="sell", px=ask, qty=0.02)) == ACCEPTED
+                assert await v.query_order("sb-buy") is not None
+                assert await v.cancel("sb-buy")
+                for _ in range(20):
+                    st = await v.query_order("sb-buy")
+                    if st is None or st.state == CANCELED:
+                        break
+                    await asyncio.sleep(0.2)
+                assert st is None or st.state == CANCELED
+                await v.cancel_all(MARKET)
+                crossing = meta.round_px(book.best_ask() * 1.001, up=True)
+                assert await v.place(order_req("sb-cross", side="buy", px=crossing,
+                                               qty=0.02)) == REJECTED_POST_ONLY
+                fills, _ = await v.fetch_fills(MARKET, None)
+                assert isinstance(fills, list)
+            finally:
+                await v.cancel_all(MARKET)
 
     asyncio.run(run())
 

@@ -25,7 +25,9 @@
 - 成交游标：新账本第一次拉取直接种子为 `ts:当前毫秒-1000`，不导入账户历史成交（否则会被严格启动对账拒绝）；之后用 `startTime` + API `nextCursor` 逐页拉完再推进到 `ts:最大成交毫秒-1000`，重叠靠账本 fill id 去重。响应/字段形状取自官方 `rest-spec.json`（`success`/`result`/`pageInfo`、`filledSize`、`netQuantity`、`underLiquidation`），错误判断放宽为 `success is False` 或存在 `error_code`。
 - 元数据从 `/v1/markets` 的 `baseIncrement` / `quoteIncrement` / `impactPriceQuoteSize` 读取；`MarketMeta` 最小名义额 $10。签名与官方 payload 一致（单测固定向量）。
 - 测试：`tests/test_maker_ondo.py` 覆盖签名、post-only 拒单、超时不明、429、查单映射、撤单已终态、成交映射/游标、仓位/保证金、市场元数据、WS 盘口/成交消息；`tests/test_book.py` 增加 `apply_ondo` 快照替换。
-- **未完成（无凭据）**：沙盒五项（挂/撤/全撤、交叉 post-only、游标成交、01 最小路径）未实际运行。`test_maker_ondo.py::test_sandbox_contract_round_trip` 已写好，设置 `ONDO_API_KEY_ID` / `ONDO_API_SECRET` 后运行：
+- **沙盒验收状态**：尝试用现有 `ONDO_API_KEY_ID` / `ONDO_API_SECRET` 跑沙盒，沙盒返回 `api_key_not_found`；同一组 key 对生产 `/v1/perps/balance` 只读请求成功，说明这是**生产 key**，不能用于沙盒（也不应用生产 key 下沙盒单）。因此五项沙盒验收仍未完成。
+- 适配器现在优先读取 `ONDO_SANDBOX_API_KEY_ID` / `ONDO_SANDBOX_API_SECRET`（再退回 `ONDO_API_*`），并在 `.env.example` 中把沙盒/生产 key 分开，避免把生产 key 误发到沙盒。设置沙盒专用 key 后运行：
   `pytest tests/test_maker_ondo.py -k sandbox -q`
+  （若把沙盒 key 放在 `ONDO_API_*`，需同时把 `ONDO_BASE_URL` 设为沙盒地址，测试才会运行。）
 - 订单状态：`open`/`pending`/`untriggered` → OPEN，`fullyfilled` → FILLED，`canceled` → CANCELED，`rejected`/`expired`/未知终态 → REJECTED（避免该侧永久停在“挂着”）；空 200 视为查不到（None）。WS 订单推送现在经 `apply_orders` 消费（实时性触发，不替代成交），断线后 backoff 期间 `disconnected_at` 保持断开。
 - 未做：实盘入口接线（与 13 一起）未做；`start_tasks` 未加入 `Venue` Protocol（仅适配器提供给实盘入口）；`delayed` 下单路径、`must_use_delayed_path` 映射未实现；生产 URL 需显式覆盖 `ONDO_BASE_URL` / `ONDO_WS_URL`；`ahead_depth_usd` 已暴露，但 `maker.example.yaml` 的 `ahead_depth_min_usd` 尚未自动接入。

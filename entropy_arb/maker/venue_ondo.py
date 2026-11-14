@@ -71,11 +71,13 @@ class OndoCredentials:
     @classmethod
     def from_env(cls, env: Optional[Mapping[str, str]] = None) -> "OndoCredentials":
         e = os.environ if env is None else env
-        key, secret = e.get("ONDO_API_KEY_ID", ""), e.get("ONDO_API_SECRET", "")
+        key = e.get("ONDO_SANDBOX_API_KEY_ID") or e.get("ONDO_API_KEY_ID", "")
+        secret = e.get("ONDO_SANDBOX_API_SECRET") or e.get("ONDO_API_SECRET", "")
         if not (key and secret):
-            raise RuntimeError("missing ONDO_API_KEY_ID / ONDO_API_SECRET")
-        return cls(key, secret, e.get("ONDO_BASE_URL", SANDBOX_BASE),
-                   e.get("ONDO_WS_URL", SANDBOX_WS))
+            raise RuntimeError("missing Ondo API credentials")
+        base = e.get("ONDO_SANDBOX_BASE_URL") or e.get("ONDO_BASE_URL", SANDBOX_BASE)
+        ws = e.get("ONDO_SANDBOX_WS_URL") or e.get("ONDO_WS_URL", SANDBOX_WS)
+        return cls(key, secret, base, ws)
 
 
 def sign_rest(secret: str, timestamp_ms: int, method: str, path: str, body: str) -> str:
