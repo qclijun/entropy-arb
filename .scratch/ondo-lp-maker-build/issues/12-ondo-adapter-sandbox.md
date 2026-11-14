@@ -11,10 +11,21 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 - [ ] 沙盒：挂一张 post-only、撤单、全撤，回执与查询一致
 - [ ] 沙盒：故意交叉的 post-only 返回被拒结果而非异常
 - [ ] 沙盒：成交按游标拉取、按 fill id 去重入账
-- [ ] `apply_ondo` 有单测；签名有单测
+- [x] `apply_ondo` 有单测；签名有单测
 - [ ] 沙盒跑通 01 的最小路径
+
+## 实现备注（2026-11-13）
+
+- `entropy_arb/maker/venue_ondo.py`：`OndoRest`（HMAC REST，含 `POST /v1/perps/orders`、按 `client:` 撤单、按市场全撤、按 `clientOrderId` 查单、按游标/时间拉成交、仓位、保证金余额）；`OndoVenue` 实现场所契约（post-only GTC / IOC、`post_only_has_match` → `REJECTED_POST_ONLY`、超时 → `UNKNOWN`、429 → `RATE_LIMITED`、`account_in_liquidation` → 标记强平）；`OndoWS` 负责 login / 订阅 `depthBooksPerps`、`fillsPerps`、`ordersPerps`、死人开关、5 s 心跳与断线重连。
+- 成交游标：新账本第一次拉取直接种子为 `ts:当前毫秒-1000`，不导入账户历史成交（否则会被严格启动对账拒绝）；之后用 `startTime` + API `nextCursor` 逐页拉完再推进到 `ts:最大成交毫秒-1000`，重叠靠账本 fill id 去重。响应/字段形状取自官方 `rest-spec.json`（`success`/`result`/`pageInfo`、`filledSize`、`netQuantity`、`underLiquidation`），错误判断放宽为 `success is False` 或存在 `error_code`。
+- 元数据从 `/v1/markets` 的 `baseIncrement` / `quoteIncrement` / `impactPriceQuoteSize` 读取；`MarketMeta` 最小名义额 $10。签名与官方 payload 一致（单测固定向量）。
+- 测试：`tests/test_maker_ondo.py` 覆盖签名、post-only 拒单、超时不明、429、查单映射、撤单已终态、成交映射/游标、仓位/保证金、市场元数据、WS 盘口/成交消息；`tests/test_book.py` 增加 `apply_ondo` 快照替换。
+- **未完成（无凭据）**：沙盒五项（挂/撤/全撤、交叉 post-only、游标成交、01 最小路径）未实际运行。`test_maker_ondo.py::test_sandbox_contract_round_trip` 已写好，设置 `ONDO_API_KEY_ID` / `ONDO_API_SECRET` 后运行：
+  `pytest tests/test_maker_ondo.py -k sandbox -q`
+- 订单状态：`open`/`pending`/`untriggered` → OPEN，`fullyfilled` → FILLED，`canceled` → CANCELED，`rejected`/`expired`/未知终态 → REJECTED（避免该侧永久停在“挂着”）；空 200 视为查不到（None）。WS 订单推送现在经 `apply_orders` 消费（实时性触发，不替代成交），断线后 backoff 期间 `disconnected_at` 保持断开。
+- 未做：实盘入口接线（与 13 一起）未做；`start_tasks` 未加入 `Venue` Protocol（仅适配器提供给实盘入口）；`delayed` 下单路径、`must_use_delayed_path` 映射未实现；生产 URL 需显式覆盖 `ONDO_BASE_URL` / `ONDO_WS_URL`；`ahead_depth_usd` 已暴露，但 `maker.example.yaml` 的 `ahead_depth_min_usd` 尚未自动接入。

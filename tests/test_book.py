@@ -91,8 +91,28 @@ def test_lighter_diff_maintenance():
     assert b.best_bid() == 98.9 and b.best_ask() == 100.2
 
 
+def test_ondo_snapshot_replaces_both_sides():
+    b = OrderBook()
+    b.apply_ondo({"bids": [["99.9", "2"], ["99.8", "3"]],
+                  "asks": [["100.1", "4"], ["100.2", "0"]]})
+    assert b.ready and b.best_bid() == 99.9 and b.best_ask() == 100.1
+    assert b.bids[99.8] == 3 and 100.2 not in b.asks
+    b.apply_ondo({"bids": [["99.7", "1"]], "asks": [["100.3", "1"]]})
+    assert b.bids == {99.7: 1.0} and b.asks == {100.3: 1.0}
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
             fn()
             print(f"{name:40s} OK")
+
+
+def test_ondo_snapshot_replaces_both_sides():
+    b = OrderBook()
+    b.apply_ondo({"bids": [["99.9", "2"], ["99.8", "3"]],
+                  "asks": [["100.1", "4"], ["100.2", "0"]]})
+    assert b.ready and b.best_bid() == 99.9 and b.best_ask() == 100.1
+    assert b.bids[99.8] == 3 and 100.2 not in b.asks
+    b.apply_ondo({"bids": [["99.7", "1"]], "asks": [["100.3", "1"]]})
+    assert b.bids == {99.7: 1.0} and b.asks == {100.3: 1.0}

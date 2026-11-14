@@ -53,6 +53,15 @@ class OrderBook:
         self.last_update_ts = time.time()
         self.touch()
 
+    # ---- Ondo perps depth snapshot ----
+    def apply_ondo(self, book: dict) -> None:
+        """Full snapshot: `{"bids": [[price, size], ...], "asks": [...]}`."""
+        self.bids = {float(px): float(sz) for px, sz in book.get("bids") or [] if float(sz) > 0}
+        self.asks = {float(px): float(sz) for px, sz in book.get("asks") or [] if float(sz) > 0}
+        self.ready = True
+        self.last_update_ts = time.time()
+        self.touch()
+
     # ---- Hyperliquid full snapshot ----
     def apply_hl(self, levels: list) -> None:
         self.bids = {float(l["px"]): float(l["sz"])
