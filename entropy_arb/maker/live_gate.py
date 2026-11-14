@@ -28,11 +28,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import dataclasses
 import datetime as dt
 import json
 import math
-import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,7 +44,8 @@ from entropy_arb.maker.hedge import Hedger
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.sim import SimVenue
 from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, OPEN, REJECTED_POST_ONLY,
-                                     MarketMeta, OrderRequest, Venue, VenueError)
+                                     MarketMeta, OrderRequest, Venue, VenueError,
+                                     start_venue_tasks)
 from entropy_arb.maker.venue_ondo import (SANDBOX_BASE, OndoCredentials, OndoRest, OndoVenue)
 
 GATE_ONDO = "ondo-sandbox"
@@ -78,12 +77,6 @@ def _gate_qty(meta: MarketMeta, ref_px: float, notional: float = GATE_NOTIONAL_U
     """Smallest order that clears the venue minimums at the worst price we will trade."""
     need = max(notional, meta.min_notional, meta.min_qty * ref_px)
     return round(math.ceil(need / ref_px / meta.qty_step - 1e-9) * meta.qty_step, 12)
-
-
-def _ws_tasks(venue: Venue, stop: asyncio.Event) -> List[asyncio.Task]:
-    """Both real adapters start their streams here; the simulator has none."""
-    start = getattr(venue, "start_tasks", None)
-    return list(start(stop)) if start is not None else []
 
 
 async def _place(venue: Venue, req: OrderRequest) -> Tuple[Optional[str], str]:
@@ -125,7 +118,7 @@ async def ondo_sandbox(venue: Venue, hedge: Venue, ledger: Ledger, cfg: Dict[str
     live = getattr(venue, "start_tasks", None) is not None
     checks: List[Check] = []
     stop = asyncio.Event()
-    tasks = _ws_tasks(venue, stop)
+    tasks = start_venue_tasks(venue, stop)
     try:
         if live:
             checks.append(await _wait_book(venue, market, book_timeout, sleep))
@@ -278,7 +271,7 @@ async def lighter_round_trip(venue: Venue, ledger: Ledger, cfg: Dict[str, Any], 
     tol = cfg["core"]["reconcile_tol"]
     tag = f"gate{int(time.time())}"
     stop = asyncio.Event()
-    tasks = _ws_tasks(venue, stop)
+    tasks = start_venue_tasks(venue, stop)
     checks: List[Check] = []
     try:
         if tasks:
@@ -391,27 +384,14 @@ async def _live(gate: str, cfg: Dict[str, Any], ledger: Ledger) -> List[Check]:
             hedge = _sim_venue(cfg["hedge"]["market"], cfg["sim_hedge"], "lighter", 1000.0)
             return await ondo_sandbox(ondo, hedge, ledger, cfg)
 
-    # the Lighter SDK/config imports stay here so a dry run never touches them
-    from entropy_arb.config import LIGHTER_PROFILES, LighterCreds, VenueConf
+    # the adapter import stays here so a dry run never loads the Lighter config
     from entropy_arb.maker.venue_lighter import LighterHedgeVenue
-    from entropy_arb.venue_lighter import LighterVenue
 
-    env = os.environ
-    if not (env.get("LIGHTER_ACCOUNT_INDEX") and env.get("LIGHTER_API_KEY_INDEX")
-            and env.get("LIGHTER_API_PRIVATE_KEY")):
-        raise SystemExit("missing LIGHTER_ACCOUNT_INDEX / LIGHTER_API_KEY_INDEX / "
-                         "LIGHTER_API_PRIVATE_KEY")
-    profile = LIGHTER_PROFILES["lighter"]
-    # the recorded profile appends ?readonly=true; the authenticated account feed needs /stream
-    profile = dataclasses.replace(profile, ws_url=profile.ws_url.split("?")[0])
-    conf = VenueConf(key="hedge", kind="lighter", label="LIGHTER", symbol=cfg["hedge"]["market"],
-                     fee_bps=0.0, cap_usd=0.0, orders_per_min=60, lighter_profile=profile,
-                     lighter_creds=LighterCreds(int(env["LIGHTER_ACCOUNT_INDEX"]),
-                                                int(env["LIGHTER_API_KEY_INDEX"]),
-                                                env["LIGHTER_API_PRIVATE_KEY"]))
     async with aiohttp.ClientSession() as session:
-        venue = LighterHedgeVenue(LighterVenue(conf, session, settle_timeout_sec=10.0),
-                                  cfg["hedge"]["market"])
+        try:
+            venue = LighterHedgeVenue.from_env(session, cfg["hedge"]["market"])
+        except RuntimeError as exc:
+            raise SystemExit(str(exc)) from exc
         await venue.load()
         venue.init_signer()
         return await lighter_round_trip(venue, ledger, cfg)

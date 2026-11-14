@@ -32,3 +32,4 @@
   （若把沙盒 key 放在 `ONDO_API_*`，需同时把 `ONDO_BASE_URL` 设为沙盒地址，测试才会运行。）
 - 订单状态：`open`/`pending`/`untriggered` → OPEN，`fullyfilled` → FILLED，`canceled` → CANCELED，`rejected`/`expired`/未知终态 → REJECTED（避免该侧永久停在“挂着”）；空 200 视为查不到（None）。WS 订单推送现在经 `apply_orders` 消费（实时性触发，不替代成交），断线后 backoff 期间 `disconnected_at` 保持断开。
 - 未做：实盘入口接线（与 13 一起）未做；`start_tasks` 未加入 `Venue` Protocol（仅适配器提供给实盘入口）；`delayed` 下单路径、`must_use_delayed_path` 映射未实现；生产 URL 需显式覆盖 `ONDO_BASE_URL` / `ONDO_WS_URL`；`ahead_depth_usd` 已暴露，但 `maker.example.yaml` 的 `ahead_depth_min_usd` 尚未自动接入。
+- 实盘入口：已由 `entropy_arb/maker/runner.py` 接线（2026-11-14，见工单 17）。

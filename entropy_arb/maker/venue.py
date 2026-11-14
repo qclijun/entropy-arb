@@ -5,6 +5,7 @@ state derivation belong to the core. Sides are 'buy' / 'sell'.
 """
 from __future__ import annotations
 
+import asyncio
 import math
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Protocol, Tuple
@@ -77,6 +78,13 @@ class OrderStatus:
     coid: str
     state: str
     filled_qty: float
+
+
+def start_venue_tasks(venue: "Venue", stop: asyncio.Event,
+                      notify: Optional[Callable[[], None]] = None) -> List[asyncio.Task]:
+    """Start a real adapter's streams; the simulator has none, so this is a no-op there."""
+    start = getattr(venue, "start_tasks", None)
+    return list(start(stop, notify)) if start is not None else []
 
 
 class Venue(Protocol):

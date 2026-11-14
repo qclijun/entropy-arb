@@ -31,7 +31,7 @@
 - **Lighter $10 往返**：`Hedger.sync_fills()` 先种子游标（实盘核心同样先种子再交易，否则新账本会漏掉刚下的成交），$10 级 IOC 开仓 → 等终态 → 经 `Hedger` 的同一拉取路径入账 → 反向 reduce-only IOC 平仓 → 断言残余 ≤ `qty_step`、账本 = 场所持仓。
 - **干跑覆盖**：`--dry-run` 用 `SimVenue` 跑同一套检查，只有两条「场所才有」的行为标 SKIP（post-only 规则、死人开关）。测试 `tests/test_maker_live_gate.py` 10 个：干跑全 PASS、账本与场所不一致时 startup FAIL、无盘口时 close-target FAIL、Lighter 薄盘口只成交一半会报 `fill booked` FAIL、CLI JSON/退出码、`--confirm-live` 强制、生产 base URL 被拒。
 - **未验证**：真实沙盒与真实 Lighter 两条路径**没有运行过**（缺沙盒 key、缺资金、需本人在场）。干跑只证明检查逻辑与账本记录；真实运行要盯的未知项：沙盒 WS 是否推送盘口（没有盘口则 `book` FAIL）、死人开关计时是否随连接关闭生效、Lighter book feed 首次快照延迟。
-- **与 17 的关系**：本工单只是验证工具，**实盘运行入口仍未接线**（`Core` + 真实适配层的常驻循环、WS 拉起的 `Core` 唤醒、systemd 单元）。17 开工前需要补这个入口；本工具不承担。
+- **与 17 的关系**：本工单只是验证工具；实盘常驻入口已在 2026-11-14 补上（`entropy_arb/maker/runner.py`，见工单 17 的「实盘入口」一节），本工具不承担运行。
 
 ## 评审修正（2026-11-14）
 

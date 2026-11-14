@@ -4,11 +4,14 @@ import os
 import sys
 import time
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from entropy_arb.maker.ratelimit import RateLimitedVenue  # noqa: E402
 from entropy_arb.maker.sim import SimVenue  # noqa: E402
-from entropy_arb.maker.venue import RATE_LIMITED, MarketMeta, OrderRequest  # noqa: E402
+from entropy_arb.maker.venue import (RATE_LIMITED, MarketMeta, OrderRequest,  # noqa: E402
+                                     RateLimited)
 
 META = MarketMeta(qty_step=0.001, min_notional=10.0, price_tick=0.01)
 
@@ -125,3 +128,15 @@ def test_sync_parts_of_the_contract_pass_through():
     sim = make_sim()
     v = RateLimitedVenue(sim, per_sec=1.0, pause_sec=0.1, log=NOLOG)
     assert v.name == "ondo" and v.meta("SNDK") is META and v.book("SNDK").best_bid() == 999.9
+
+
+def test_bounded_retries_let_the_live_loop_see_a_persistent_429():
+    sim = make_sim()
+
+    async def main():
+        v = RateLimitedVenue(sim, per_sec=20.0, pause_sec=0.01, log=NOLOG, max_retries=2)
+        sim.inject_rate_limit(99)
+        with pytest.raises(RateLimited):
+            await v.position("SNDK")
+
+    asyncio.run(main())

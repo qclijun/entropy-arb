@@ -23,11 +23,12 @@ CANCEL, HEDGE, QUERY, QUOTE = range(4)  # lower leaves first
 
 class RateLimitedVenue:
     def __init__(self, inner: Venue, per_sec: float, pause_sec: float,
-                 log: Callable[..., None]) -> None:
+                 log: Callable[..., None], *, max_retries: Optional[int] = None) -> None:
         if per_sec <= 0:
             raise ValueError(f"{inner.name}: per_sec must be positive, got {per_sec}")
         self.inner, self.name = inner, inner.name
         self.per_sec, self.pause_sec, self._log = per_sec, pause_sec, log
+        self.max_retries = max_retries  # None: retry forever; the live loop bounds it
         self._burst = max(1.0, per_sec)
         self._tokens, self._last = self._burst, time.monotonic()
         self._paused_until = 0.0
@@ -58,6 +59,7 @@ class RateLimitedVenue:
                     retry: bool = True) -> Any:
         self._seq += 1
         seq = self._seq  # a retry keeps its place among equal priorities
+        attempts = 0
         while True:
             fut = asyncio.get_running_loop().create_future()
             heapq.heappush(self._queue, (prio, seq, fut))
@@ -66,12 +68,15 @@ class RateLimitedVenue:
             try:
                 return await fn()
             except RateLimited:
-                # shortcut: retries are unbounded; repeated failures escalate via risk (ticket 06)
+                # shortcut: ticket 06 escalates repeated failures; the live loop bounds retries
                 self._paused_until = self._last = time.monotonic() + self.pause_sec
                 self._tokens = 0.0  # nothing accrues during the pause
                 self._log("rate_limited", venue=self.name, call=name, pause_sec=self.pause_sec)
                 if not retry:
                     return RATE_LIMITED
+                attempts += 1
+                if self.max_retries is not None and attempts > self.max_retries:
+                    raise  # let the caller (the live loop) see the venue is not answering
 
     # ---- venue contract ----
     def meta(self, market: str) -> MarketMeta:

@@ -12,6 +12,8 @@ No order is sent by tests; `base.send_taker` is injected/recorded there.
 """
 from __future__ import annotations
 
+import dataclasses
+import os
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -33,6 +35,33 @@ def _status(raw: str, filled: float, qty: float, step: float) -> str:
 
 class LighterHedgeVenue:
     kind = "lighter"
+
+    @classmethod
+    def from_env(cls, session: Any, market: str = "SNDK", *, profile: str = "lighter",
+                 name: str = "lighter", settle_timeout_sec: float = 10.0
+                 ) -> "LighterHedgeVenue":
+        """Build the adapter from `.env` (spec: live entry and the ticket-16 gate).
+
+        The recorded profile's WS URL carries `?readonly=true` for data
+        collection; the authenticated account-orders stream needs plain `/stream`.
+        """
+        env = os.environ
+        keys = ("LIGHTER_ACCOUNT_INDEX", "LIGHTER_API_KEY_INDEX", "LIGHTER_API_PRIVATE_KEY")
+        missing = [key for key in keys if not env.get(key)]
+        if missing:
+            raise RuntimeError("missing " + " / ".join(missing))
+        from entropy_arb.config import LIGHTER_PROFILES, LighterCreds, VenueConf
+        from entropy_arb.venue_lighter import LighterVenue
+
+        recorded = LIGHTER_PROFILES[profile]
+        # data collection appends ?readonly=true; the authenticated stream needs /stream
+        live_profile = dataclasses.replace(recorded, ws_url=recorded.ws_url.split("?")[0])
+        account_index, key_index, secret = (env[k] for k in keys)
+        conf = VenueConf(key="hedge", kind="lighter", label="LIGHTER", symbol=market,
+                         fee_bps=0.0, cap_usd=0.0, orders_per_min=60,
+                         lighter_profile=live_profile,
+                         lighter_creds=LighterCreds(int(account_index), int(key_index), secret))
+        return cls(LighterVenue(conf, session, settle_timeout_sec), market, name=name)
 
     def __init__(self, base: LighterVenue, market: str = "SNDK", *, name: str = "lighter",
                  clock: Callable[[], float] = time.time) -> None:

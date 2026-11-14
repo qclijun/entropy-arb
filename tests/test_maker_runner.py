@@ -1,0 +1,204 @@
+"""Live entry (spec 3/4): loop, weekend window, eligibility and shutdown.
+
+The process is driven with `SimVenue`s and an injected clock, so the wiring
+(rate-limited venues, one weekend per process, eligibility gate, startup
+refusal, shutdown cancel) is tested without a network or an account.
+"""
+import asyncio
+import datetime as dt
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from entropy_arb.maker import runner  # noqa: E402
+from entropy_arb.maker.config import load_maker_config  # noqa: E402
+from entropy_arb.maker.ledger import Ledger  # noqa: E402
+from entropy_arb.maker.ratelimit import RateLimitedVenue  # noqa: E402
+from entropy_arb.maker.sim import SimVenue  # noqa: E402
+from entropy_arb.maker.venue import Fill, MarketMeta  # noqa: E402
+from entropy_arb.maker.window import ET, weekend_for  # noqa: E402
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+MARKET, HEDGE = "SNDK-USD.P", "SNDK"
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+@pytest.fixture(scope="module")
+def cfg():
+    loaded, _ = load_maker_config(os.path.join(ROOT, "maker.example.yaml"))
+    return loaded
+
+
+def at(hour, minute=0, day=13):
+    """2026-11-13 is a Friday; times are ET like the window config."""
+    return dt.datetime(2026, 11, day, hour, minute, tzinfo=ET).timestamp()
+
+
+def sims(cfg, now):
+    ondo = SimVenue({MARKET: MarketMeta(cfg["sim"]["qty_step"], cfg["sim"]["min_notional_usd"],
+                                        cfg["sim"]["price_tick"])}, name="ondo")
+    ondo.set_top(MARKET, bid=1000.0, ask=1000.2, notional=1e6, ts=now)
+    hedge = SimVenue({HEDGE: MarketMeta(cfg["sim_hedge"]["qty_step"],
+                                        cfg["sim_hedge"]["min_notional_usd"],
+                                        cfg["sim_hedge"]["price_tick"],
+                                        cfg["sim_hedge"]["min_qty"])}, name="lighter")
+    hedge.set_top(HEDGE, bid=1000.0, ask=1000.2, notional=1e6, ts=now)
+    return ondo, hedge
+
+
+def schedule(open_ts, pool=112_500.0):
+    week = {"weekStartUnix": open_ts - 5 * 86400, "weekEndUnix": open_ts + 9 * 86400,
+            "makerPoolUSDC": str(pool)}
+    return {"result": {"weeks": [week]}}
+
+
+def capture(sink):
+    async def send(text):
+        sink.append(text)
+    return send
+
+
+def test_build_core_wraps_both_venues_in_their_rate_budget(cfg):
+    now = at(20, 5)
+    ondo, hedge = sims(cfg, now)
+    weekend = weekend_for(now, cfg["window"])
+    core = runner.build_core(cfg, ondo, hedge, Ledger(":memory:"), weekend=weekend,
+                             clock=lambda: now)
+    assert isinstance(core.venue, RateLimitedVenue)
+    assert isinstance(core.hedge_venue, RateLimitedVenue)
+    assert core.weekend == weekend
+    assert core.venue.inner is ondo and core.hedge_venue.inner is hedge
+
+
+def test_a_weekend_run_quotes_inside_the_window_and_cancels_on_exit(cfg):
+    now = at(20, 5)  # Friday 20:05 ET: quoting window open
+    ondo, hedge = sims(cfg, now)
+    ledger = Ledger(":memory:")
+    weekend = weekend_for(now, cfg["window"])
+    code = run(runner.run_process(cfg, "hash", ondo, hedge, weekend=weekend,
+                                  schedule=schedule(weekend.open_ts), clock=lambda: now,
+                                  tick_sec=0.01, max_steps=2, ledger=ledger))
+    assert code == 0
+    places = [e for e in ledger.events("intent")
+              if e.get("action") == "place" and e.get("venue") == "ondo"]
+    assert len(places) == 2  # both sides, from the strategy
+    assert ledger.events("cancel_all")  # startup and shutdown
+    assert ondo.open_orders(MARKET) == []  # the stopped process left no quote behind
+    assert not ledger.events("window_refused")
+
+
+def test_an_ineligible_weekend_stays_shut_and_alerts(cfg):
+    now = at(20, 4)  # before the window opens: the eligibility gate applies
+    ondo, hedge = sims(cfg, now)
+    ledger = Ledger(":memory:")
+    weekend = weekend_for(now, cfg["window"])
+    alerts = []
+    code = run(runner.run_process(cfg, "hash", ondo, hedge, weekend=weekend,
+                                  schedule=schedule(weekend.open_ts, pool=20_000.0),
+                                  alert=capture(alerts), clock=lambda: now,
+                                  tick_sec=0.01, max_steps=1, ledger=ledger))
+    assert code == 0
+    assert ledger.events("window_refused")
+    assert not [e for e in ledger.events("intent") if e.get("venue") == "ondo"]
+    assert any("weekend not opened" in text for text in alerts)
+
+
+def test_a_missing_schedule_keeps_the_window_shut(cfg):
+    now = at(20, 4)
+    ondo, hedge = sims(cfg, now)
+    ledger = Ledger(":memory:")
+    weekend = weekend_for(now, cfg["window"])
+    code = run(runner.run_process(cfg, "hash", ondo, hedge, weekend=weekend, schedule=None,
+                                  clock=lambda: now, tick_sec=0.01, max_steps=1, ledger=ledger))
+    assert code == 0
+    reason = ledger.events("window_refused")[0]["reason"]
+    assert "schedule unavailable" in reason
+
+
+def test_a_mid_weekend_restart_is_not_refused_and_keeps_quoting(cfg):
+    # spec 4 gates the open only: a restart after it must still reach the close and unwind
+    now = at(21, 0)
+    ondo, hedge = sims(cfg, now)
+    ledger = Ledger(":memory:")
+    weekend = weekend_for(now, cfg["window"])
+    alerts = []
+    code = run(runner.run_process(cfg, "hash", ondo, hedge, weekend=weekend,
+                                  schedule=schedule(weekend.open_ts, pool=20_000.0),
+                                  alert=capture(alerts), clock=lambda: now, tick_sec=0.01,
+                                  max_steps=1, ledger=ledger))
+    assert code == 0 and not ledger.events("window_refused")
+    assert any("mid-weekend restart" in text for text in alerts)
+    assert [e for e in ledger.events("intent") if e.get("venue") == "ondo"]
+
+
+def test_startup_refusal_exits_with_2_and_alerts(cfg):
+    now = at(20, 5)
+    ondo, hedge = sims(cfg, now)
+    ledger = Ledger(":memory:")
+    ledger.book_fill("ondo", Fill("f1", "c1", MARKET, "buy", 999.0, 1.0, now))
+    weekend = weekend_for(now, cfg["window"])
+    alerts = []
+    code = run(runner.run_process(cfg, "hash", ondo, hedge, weekend=weekend,
+                                  schedule=schedule(weekend.open_ts),
+                                  alert=capture(alerts), clock=lambda: now,
+                                  tick_sec=0.01, max_steps=1, ledger=ledger))
+    assert code == 2
+    assert ledger.events("startup_refused")
+    assert any("[startup]" in text for text in alerts)
+
+
+def test_run_weekend_returns_after_one_step_past_the_close(cfg):
+    weekend = weekend_for(at(20, 5), cfg["window"])
+    now = weekend.cash_close_ts + 5.0
+    ondo, hedge = sims(cfg, now)
+    ledger = Ledger(":memory:")
+    core = runner.build_core(cfg, ondo, hedge, ledger, weekend=weekend, clock=lambda: now)
+    run(core.start())
+    steps = run(runner.run_weekend(core, stop=asyncio.Event(), wake=asyncio.Event(),
+                                   clock=lambda: now, tick_sec=0.01))
+    assert steps == 1
+    assert not [e for e in ledger.events("intent") if e.get("venue") == "ondo"]
+
+
+def test_a_process_started_days_early_waits_without_stepping(cfg):
+    now = at(20, 5)
+    ondo, hedge = sims(cfg, now)
+    ledger = Ledger(":memory:")
+    weekend = weekend_for(now, cfg["window"])
+    much_earlier = weekend.open_ts - 3 * 3600
+    core = runner.build_core(cfg, ondo, hedge, ledger, weekend=weekend, clock=lambda: much_earlier)
+    stop = asyncio.Event()
+    stop.set()  # the pre-open wait honours the stop event at once
+    steps = run(runner.run_weekend(core, stop=stop, wake=asyncio.Event(),
+                                   clock=lambda: much_earlier, tick_sec=0.01))
+    assert steps == 0
+    assert not [e for e in ledger.events("intent") if e.get("venue") == "ondo"]
+
+
+def test_a_failing_step_is_reported_and_the_loop_continues():
+    class Flaky:
+        weekend = None
+
+        def __init__(self):
+            self.calls = 0
+
+        async def step(self):
+            self.calls += 1
+            raise RuntimeError("venue blip")
+
+    core = Flaky()
+    seen = []
+
+    async def on_error(count, exc):
+        seen.append((count, str(exc)))
+
+    steps = run(runner.run_weekend(core, stop=asyncio.Event(), wake=asyncio.Event(),
+                                   tick_sec=0.01, max_steps=3, on_step_error=on_error))
+    assert steps == 3 and core.calls == 3
+    assert seen == [(1, "venue blip"), (2, "venue blip"), (3, "venue blip")]

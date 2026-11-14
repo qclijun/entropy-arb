@@ -242,3 +242,40 @@ def test_fill_pages_walk_until_the_cursor_is_exhausted():
 def test_successful_envelope_without_the_success_flag_is_accepted():
     v, _ = venue((200, {"result": {"orderId": "o1"}}))
     assert asyncio.run(v.place(order_req())) == ACCEPTED
+
+
+def test_book_push_wakes_the_live_loop(monkeypatch):
+    from entropy_arb.maker import venue_ondo
+
+    seen = {}
+
+    class FakeWS:
+        def __init__(self, creds, market, on_book, on_fills, on_orders, on_state):
+            seen["on_book"] = on_book
+
+        async def run(self, stop):
+            await stop.wait()
+
+    monkeypatch.setattr(venue_ondo, "OndoWS", FakeWS)
+    v, _ = venue()
+
+    async def go():
+        applied, wakes, stop = [], [], asyncio.Event()
+        v.apply_book = applied.append
+        tasks = v.start_tasks(stop, lambda: wakes.append(1))
+        seen["on_book"](["row"])
+        stop.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        return applied, wakes
+
+    applied, wakes = asyncio.run(go())
+    assert applied == [["row"]] and wakes == [1]  # book applied once, loop woken once
+
+
+def test_rewards_schedule_is_public():
+    v, fake = venue((200, {"success": True, "result": {"weeks": []}}))
+    payload = asyncio.run(v.rest.schedule())
+    method, path, headers, _ = fake.calls[0]
+    assert (method, path) == ("GET", "/v1/rewards/v2/schedule")
+    assert "ONDO-KEY-ID" not in headers  # public endpoint: no signature
+    assert payload == {"success": True, "result": {"weeks": []}}

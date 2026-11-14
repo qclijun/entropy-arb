@@ -1,0 +1,277 @@
+"""Live entry (spec 3, 4): one asyncio process, one strategy instance, one account.
+
+Wires the real adapters (Ondo passive, Lighter Core hedge) behind the per-venue
+rate limiter and drives `Core.step()` on WS pushes plus a one-second tick. A
+process covers exactly one weekend: start it before Friday 20:00 ET (it quotes
+only inside the window) and it exits after the Monday cash close, so a weekday
+never runs on weekend state.
+
+Before the open it reads the public rewards schedule and refuses the weekend
+when the market is ineligible or the budget is below `min_weekly_budget`:
+startup still runs (cancel stale orders, backfill fills, strict reconcile), then
+the window stays shut and the process exits.
+
+    python -m entropy_arb.maker.runner --config live/config-maker.yaml [--ack-risk]
+
+Use a live config (`live/` is gitignored) whose `maker.ledger` is its own file:
+`maker.example.yaml` points at the replay ledger, which the runner refuses.
+
+`--ack-risk` clears a latched L2 / L3 / HALT after a human has looked at it;
+without it the core refuses to start and the exit code is 2.
+
+systemd user unit (a Friday timer starts it; it exits after the Monday close):
+
+    [Unit]
+    Description=Ondo LP maker SNDK (one weekend per run)
+    After=network-online.target
+
+    [Service]
+    Type=simple
+    WorkingDirectory=<repo>
+    EnvironmentFile=<repo>/.env
+    ExecStart=<repo>/.venv/bin/python -m entropy_arb.maker.runner --config live/config-maker.yaml
+    Restart=on-failure
+    RestartSec=10
+    KillSignal=SIGTERM
+    TimeoutStopSec=30
+
+    [Install]
+    WantedBy=default.target
+
+Exit codes: 0 ran (or the weekend was refused before quoting), 2 startup refused
+(ledger vs venue, or an unacknowledged L2/L3/HALT).
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import logging
+import signal
+import time
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional
+
+import aiohttp
+
+from entropy_arb.maker.alert import telegram_from_env
+from entropy_arb.maker.config import load_maker_config
+from entropy_arb.maker.core import Core, StartupError, record_run
+from entropy_arb.maker.ledger import Ledger
+from entropy_arb.maker.ratelimit import RateLimitedVenue
+from entropy_arb.maker.venue import Venue, start_venue_tasks
+from entropy_arb.maker.venue_ondo import OndoVenue
+from entropy_arb.maker.venue_lighter import LighterHedgeVenue
+from entropy_arb.maker.window import Weekend, eligibility, weekend_for
+
+log = logging.getLogger("maker.runner")
+TICK_SEC = 1.0
+PRE_OPEN_WAIT_SEC = 30.0    # idle until just before the window; no per-second polling
+LIMIT_RETRIES = 5           # a persistent 429 becomes a step error the loop can recover from
+STEP_ERRORS_BEFORE_CANCEL = 3
+Alert = Optional[Callable[[str], Awaitable[None]]]
+
+
+def _log_rate_limit(event: str, **data: Any) -> None:
+    log.warning("rate limiter: %s %s", event, data)
+
+
+def build_core(cfg: Dict[str, Any], ondo: Venue, lighter: Venue, ledger: Ledger, *,
+               weekend: Optional[Weekend], clock: Callable[[], float] = time.time,
+               alert: Alert = None) -> Core:
+    """Wrap each adapter in its own rate budget, then hand the core the wrappers."""
+    limit = cfg["rate_limit"]
+    passive = RateLimitedVenue(ondo, limit["ondo_per_sec"], limit["pause_sec"], _log_rate_limit,
+                               max_retries=LIMIT_RETRIES)
+    hedge = RateLimitedVenue(lighter, limit["lighter_per_sec"], limit["pause_sec"],
+                             _log_rate_limit, max_retries=LIMIT_RETRIES)
+    return Core(passive, hedge, ledger, cfg, clock=clock, alert=alert, weekend=weekend)
+
+
+async def run_weekend(core: Core, *, stop: asyncio.Event, wake: asyncio.Event,
+                      clock: Callable[[], float] = time.time, tick_sec: float = TICK_SEC,
+                      max_steps: Optional[int] = None,
+                      on_step_error: Optional[Callable[[int, Exception], Awaitable[None]]] = None
+                      ) -> int:
+    """Step on every push and once per tick; return after the weekend's cash close.
+
+    A process started early idles until just before the window instead of
+    polling the venues for days. One failing step (a venue blip) is reported and
+    retried on the next tick: dying would drop the Sunday close and the Monday
+    unwind, and `on_step_error` lets the caller alert and pull quotes if the
+    failure persists.
+    """
+    steps = 0
+    weekend = core.weekend
+    while not stop.is_set() and weekend is not None \
+            and clock() < weekend.open_ts - PRE_OPEN_WAIT_SEC:
+        try:
+            await asyncio.wait_for(wake.wait(), timeout=60.0)
+        except asyncio.TimeoutError:
+            pass
+        wake.clear()
+    errors = 0
+    while not stop.is_set():
+        wake.clear()  # a push during this step must make the next wait return at once
+        steps += 1
+        try:
+            await core.step()
+            errors = 0
+        except Exception as exc:  # noqa: BLE001 - the weekend must outlive a venue blip
+            errors += 1
+            log.exception("step failed (%d in a row)", errors)
+            if on_step_error is not None:
+                await on_step_error(errors, exc)
+        if max_steps is not None and steps >= max_steps:
+            return steps
+        if weekend is not None and clock() >= weekend.cash_close_ts + tick_sec:
+            return steps  # the weekend is over; the next process covers the next Friday
+        try:
+            await asyncio.wait_for(wake.wait(), timeout=tick_sec)
+        except asyncio.TimeoutError:
+            pass
+    return steps
+
+
+async def fetch_schedule(rest: Any) -> Optional[Dict[str, Any]]:
+    """Public rewards schedule; None means eligibility cannot be confirmed (stay shut)."""
+    try:
+        return await rest.schedule()
+    except Exception as exc:  # noqa: BLE001 - no schedule must not open the window
+        log.warning("rewards schedule unavailable: %s", exc)
+        return None
+
+
+async def _alert_or_log(send: Alert, text: str) -> None:
+    if send is None:
+        return
+    try:
+        await send(text)
+    except Exception as exc:  # noqa: BLE001 - an alert outage never stops the process
+        log.warning("alert failed: %s", exc)
+
+
+async def run_process(cfg: Dict[str, Any], cfg_hash: str, ondo: Venue, lighter: Venue, *,
+                      stop: Optional[asyncio.Event] = None,
+                      wake: Optional[asyncio.Event] = None, weekend: Optional[Weekend] = None,
+                      schedule: Optional[Mapping[str, Any]] = None, ack_risk: bool = False,
+                      alert: Alert = None, clock: Callable[[], float] = time.time,
+                      tick_sec: float = TICK_SEC, max_steps: Optional[int] = None,
+                      ledger: Optional[Ledger] = None) -> int:
+    """One weekend on the given venues; injected venues make this testable offline."""
+    now = clock()
+    instance, market = cfg["maker"]["instance"], cfg["maker"]["market"]
+    weekend = weekend or weekend_for(now, cfg["window"])
+    reason: Optional[str] = None
+    budget = 0.0
+    if schedule is None:
+        reason = "rewards schedule unavailable"
+    else:
+        reason, budget = eligibility(schedule, market.removesuffix("-USD.P"), weekend,
+                                     cfg["window"])
+    price_open = now < weekend.open_ts
+    if reason and not price_open:
+        # spec 4 only gates the open; refusing here would strand a live weekend and drop
+        # the Sunday close / Monday unwind after a restart
+        log.warning("mid-weekend restart: eligibility not re-checked (%s); continuing", reason)
+        await _alert_or_log(alert, f"[window] {instance} {market}: mid-weekend restart, "
+                                   f"eligibility says {reason}; continuing to the close")
+        reason = None
+    owned = ledger is None
+    ledger = ledger or Ledger(cfg["maker"]["ledger"])
+    record_run(ledger, now, cfg, cfg_hash)
+    core = build_core(cfg, ondo, lighter, ledger, weekend=weekend, clock=clock, alert=alert)
+    stop = stop or asyncio.Event()
+    wake = wake or asyncio.Event()  # the signal handler sets both, so waits return at once
+    ondo.subscribe_fills(lambda _fill: wake.set())  # a fill must reach the hedge at once
+    tasks = start_venue_tasks(ondo, stop, wake.set) + start_venue_tasks(lighter, stop, wake.set)
+
+    async def on_step_error(count: int, exc: Exception) -> None:
+        if count == 1 or count % 10 == 0:
+            await _alert_or_log(alert, f"[step] {instance} {market}: {count} consecutive step "
+                                       f"failure(s): {exc}")
+        if count == STEP_ERRORS_BEFORE_CANCEL:
+            await _cancel_all(ondo, market, ledger, clock, reason="step_errors")
+
+    try:
+        try:
+            await core.start(ack_risk=ack_risk)
+        except StartupError as exc:
+            log.error("startup refused: %s", exc)
+            await _alert_or_log(alert, f"[startup] {instance} {market}: {exc}")
+            return 2
+        if reason:
+            log.warning("weekend %s stays shut: %s", weekend.trading_day, reason)
+            await core.refuse_window(reason)
+            return 0
+        log.info("%s %s: weekend %s -> %s, market budget $%.0f, quoting within the window",
+                 instance, market, weekend.open_ts, weekend.cash_close_ts, budget)
+        steps = await run_weekend(core, stop=stop, wake=wake, clock=clock, tick_sec=tick_sec,
+                                  max_steps=max_steps, on_step_error=on_step_error)
+        log.info("stopped after %d step(s)", steps)
+        return 0
+    finally:
+        stop.set()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await _cancel_all(ondo, market, ledger, clock, reason="shutdown")
+        if owned:
+            ledger.close()
+
+
+async def _cancel_all(venue: Venue, market: str, ledger: Ledger,
+                      clock: Callable[[], float], reason: str) -> None:
+    """A stopped or degraded process must not leave quotes that nothing is hedging."""
+    try:
+        await venue.cancel_all(market)
+    except Exception as exc:  # noqa: BLE001 - shutdown is best effort; the dead man backs it up
+        log.warning("%s cancel_all failed (the dead-man switch still covers it): %s", reason, exc)
+        return
+    ledger.append("cancel_all", ts=clock(), market=market, venue=venue.name, reason=reason)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--config", default="maker.example.yaml")
+    parser.add_argument("--ack-risk", action="store_true",
+                        help="clear a latched L2 / L3 / HALT (a human has looked at it)")
+    parser.add_argument("--max-steps", type=int, help="stop after N steps (smoke test)")
+    parser.add_argument("--log-level", default="INFO")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=args.log_level.upper(),
+                        format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    cfg, cfg_hash = load_maker_config(args.config)
+    if Path(cfg["maker"]["ledger"]).name == "maker-replay.db":
+        raise SystemExit(f"maker.ledger points at the replay ledger ({cfg['maker']['ledger']}); "
+                         f"copy maker.example.yaml to live/config-maker.yaml and give the live "
+                         f"run its own maker.ledger")
+
+    async def go() -> int:
+        async with aiohttp.ClientSession() as session:
+            ondo = OndoVenue.from_env(cfg["maker"]["market"], session)
+            await ondo.load()
+            lighter = LighterHedgeVenue.from_env(session, cfg["hedge"]["market"])
+            await lighter.load()
+            lighter.init_signer()
+            log.info("venues: ondo %s, lighter %s", ondo.rest.creds.base_url, lighter.name)
+            schedule = await fetch_schedule(ondo.rest)
+            stop, wake = asyncio.Event(), asyncio.Event()
+
+            def _stopped() -> None:
+                stop.set()
+                wake.set()  # release a pre-open or tick wait immediately
+
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                with contextlib.suppress(NotImplementedError, RuntimeError):
+                    asyncio.get_running_loop().add_signal_handler(sig, _stopped)
+            return await run_process(cfg, cfg_hash, ondo, lighter, stop=stop, wake=wake,
+                                     schedule=schedule, ack_risk=args.ack_risk,
+                                     alert=telegram_from_env(session), max_steps=args.max_steps)
+
+    return asyncio.run(go())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

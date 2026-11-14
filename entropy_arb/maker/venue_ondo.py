@@ -193,6 +193,10 @@ class OndoRest:
     async def balance(self) -> Dict[str, Any]:
         return await self._request("GET", "/v1/perps/balance")
 
+    async def schedule(self) -> Dict[str, Any]:
+        """Public rewards schedule (spec 4/8): weekly pools and activity windows."""
+        return await self._request("GET", "/v1/rewards/v2/schedule", signed=False, raw=True)
+
     async def reward_history(self) -> Any:
         """Authenticated weekly maker rewards (spec 7.3/7.6); read-only.
 
@@ -376,8 +380,15 @@ class OndoVenue:
                     float(raw.get("fee") or 0) - float(raw.get("feeRebate") or 0))
 
     # ---- WS lifecycle ----
-    def start_tasks(self, stop: asyncio.Event) -> List[asyncio.Task]:
-        self._ws = OndoWS(self.rest.creds, self.market, self.apply_book, self.apply_fills,
+    def start_tasks(self, stop: asyncio.Event,
+                    notify: Optional[Callable[[], None]] = None) -> List[asyncio.Task]:
+        """Book/fills/orders streams; `notify` is only a wake-up hint for the live loop."""
+        def on_book(data: Any) -> None:
+            self.apply_book(data)
+            if notify is not None:
+                notify()
+
+        self._ws = OndoWS(self.rest.creds, self.market, on_book, self.apply_fills,
                           self.apply_orders, self._set_down)
         return [asyncio.create_task(self._ws.run(stop), name=f"ondo-ws-{self.name}")]
 

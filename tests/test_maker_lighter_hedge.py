@@ -4,6 +4,8 @@ import os
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from entropy_arb.book import OrderBook  # noqa: E402
@@ -192,3 +194,21 @@ def test_the_hedger_switches_between_sim_and_lighter_without_core_changes():
     sim.set_top(MARKET, bid=999.9, ask=1000.1, notional=1e6, ts=100.0)
     led = asyncio.run(drive(sim))
     assert any(e["kind"] == "order_final" for e in led.events())
+
+
+def test_from_env_builds_the_live_profile(monkeypatch):
+    monkeypatch.setenv("LIGHTER_ACCOUNT_INDEX", "7")
+    monkeypatch.setenv("LIGHTER_API_KEY_INDEX", "4")
+    monkeypatch.setenv("LIGHTER_API_PRIVATE_KEY", "0xabc")
+    venue = LighterHedgeVenue.from_env(object(), "SNDK")
+    assert venue.market == "SNDK"
+    # data collection appends ?readonly=true; the authenticated account feed needs /stream
+    assert venue.base.profile.ws_url == "wss://mainnet.zklighter.elliot.ai/stream"
+    assert venue.base.conf.lighter_creds.account_index == 7
+
+
+def test_from_env_requires_credentials(monkeypatch):
+    for key in ("LIGHTER_ACCOUNT_INDEX", "LIGHTER_API_KEY_INDEX", "LIGHTER_API_PRIVATE_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    with pytest.raises(RuntimeError, match="LIGHTER_ACCOUNT_INDEX"):
+        LighterHedgeVenue.from_env(None)

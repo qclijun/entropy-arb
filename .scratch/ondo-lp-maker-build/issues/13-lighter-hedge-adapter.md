@@ -27,3 +27,4 @@
 - 评审修正：`coi` 改用 `base._next_coi()` 与旧路径共用同一计数器；成交里的 `client_id_str` 通过 `coi → coid` 映射回核心 coid；`margin_ratio()` 在权益 ≤0/读不到时返回 1.0（不再伪装健康）；`place()`/`query_order()` 识别 `liquidation` 并置 `in_liquidation=True`。
 - **录制响应阻塞**：尝试用现有 Lighter 凭据只读请求 `/api/v1/accountActiveOrders`、`/api/v1/accountInactiveOrders`、`/api/v1/trades`，SDK 报 `no api key returned for index 4`，三条请求均 401/`20013 invalid auth: couldnt find account`。未保存任何生产响应、未下单。待 16 使用有效的 Lighter API key 录制后，把真实 `accountOrders`/`trades` 响应放进 `tests/fixtures/` 并重跑这两个映射测试。
 - 未做：`in_liquidation()` 的强平公告流未接入（仅识别拒单/状态文本）；`cancel`/`cancel_all` 已实现但未测试；实盘入口（与 12 一起）未接线；真实最小单验证归 16。
+- 实盘入口：`LighterHedgeVenue.from_env()` + `entropy_arb/maker/runner.py` 已接线（2026-11-14，见工单 17）。
