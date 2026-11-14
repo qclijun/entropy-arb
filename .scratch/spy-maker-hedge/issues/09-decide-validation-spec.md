@@ -5,7 +5,7 @@ Label: wayfinder:grilling
 Status: open
 Assignee:
 Parent: [规划 SPY 跨平台挂单对冲策略](../map.md)
-Blocked by: 04, 05, 06, 07, 08
+Blocked by: 04, 05, 06, 07, 08, 11
 
 ## Question
 
