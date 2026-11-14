@@ -38,6 +38,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tup
 
 import aiohttp
 
+from dotenv import load_dotenv
+
 from entropy_arb.maker.config import load_maker_config
 from entropy_arb.maker.core import Core, StartupError
 from entropy_arb.maker.hedge import Hedger
@@ -418,6 +420,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="mid for the dry-run simulator")
     parser.add_argument("--json", dest="json_out", metavar="FILE")
     args = parser.parse_args(argv)
+    load_dotenv()  # credentials for the live gates; a dry run needs none
 
     if args.dry_run and args.price <= 0:
         raise SystemExit("--price must be positive")

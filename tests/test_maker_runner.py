@@ -137,6 +137,21 @@ def test_a_mid_weekend_restart_is_not_refused_and_keeps_quoting(cfg):
     assert [e for e in ledger.events("intent") if e.get("venue") == "ondo"]
 
 
+def test_a_leg_without_margin_is_refused_before_quoting(cfg):
+    now = at(20, 5)
+    ondo, hedge = sims(cfg, now)
+    hedge.margin = 1.0  # used / balance: cannot carry the hedge
+    ledger = Ledger(":memory:")
+    alerts = []
+    weekend = weekend_for(now, cfg["window"])
+    code = run(runner.run_process(cfg, "hash", ondo, hedge, weekend=weekend,
+                                  schedule=schedule(weekend.open_ts), alert=capture(alerts),
+                                  clock=lambda: now, tick_sec=0.01, max_steps=1, ledger=ledger))
+    assert code == 3
+    assert not [e for e in ledger.events("intent") if e.get("venue") == "ondo"]
+    assert any("[preflight]" in text for text in alerts)
+
+
 def test_startup_refusal_exits_with_2_and_alerts(cfg):
     now = at(20, 5)
     ondo, hedge = sims(cfg, now)

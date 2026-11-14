@@ -31,3 +31,23 @@
 - **配置必须自带账本**：拒绝 `maker.ledger` 指向 `logs/maker-replay.db`（回放/周报也用那个文件，混用会让启动对账拿回放仓位去对实盘）。实盘配置放 `live/config-maker.yaml`（`live/` 被 .gitignore 忽略），`maker.ledger: logs/maker-live.db`。
 - 测试：`tests/test_maker_runner.py` 9 个（限频包装与 weekend 注入、窗口内两边挂单且退出时全撤、不合格周末不开窗 + 告警、schedule 缺失不开窗、窗口内重启继续、启动对账失败退出 2、提前数天启动不轮询、周一收盘后只走一步、单步失败后循环继续）；`test_maker_ratelimit.py` 增加有界重试；另 `test_maker_ondo.py` 断言盘口推送唤醒 live loop 与 `schedule` 是无签名公开端点，`test_maker_lighter_hedge.py` 断言 `from_env` 校验凭据且把 WS URL 的 `?readonly=true` 去掉。
 - **仍然需要你**：真实凭证、资金、在场；16 的两道门通过后，才有资格谈 17 的周末。入口只做过模拟器与假场地验证，真实场所未跑过。
+
+## 部署落地（2026-11-14）
+
+用户决定：**跳过工单 16 的沙盒/Lighter 门槛，直接用小仓位实盘验证**（工单 16 保持未勾选，见其备注）。
+
+已建（不进仓库）：
+- `live/config-maker.yaml`：机制验证参数（`size_usd: 2000`、`pos_cap_usd: 6000`、`weekly_loss_usd: 40`、`total_loss_usd: 300`），实盘账本 `live/logs/maker-live.db`（相对本文件解析，与回放账本分开），`t_stale_book_sec: 5`（实盘的 5 s），`t_end_buffer_sec: 10800`（17:00 ET 收窗，采用工单 11 回放建议，待你签字；示例配置是 1800）。
+- `~/.config/systemd/user/ondo-maker.service` + `ondo-maker.timer`，timer 已 `enable` 并 `start`：`OnCalendar=Fri 19:50 America/New_York`，下次触发 **2026-11-21 08:50 CST / 00:50 UTC**（对应周五 19:50 ET 开窗前一小时）。`Restart=on-failure`、`RestartSec=30`、`StartLimitIntervalSec=600/Burst=3`（失败 3 次后停手），`KillSignal=SIGTERM`、`TimeoutStopSec=30`，`EnvironmentFile=<repo>/.env`。
+- 运行入口自带 `.env` 读取（等同 `main.py` 的 `load_dotenv`），手工跑不需要先 `source`。
+
+**实测阻塞（2026-11-14 19:30 CST，只读查询）**：
+- **Ondo 生产账户余额 $0**（`/v1/perps/balance`：`marginBalance=0`，无持仓）→ 不能挂单。按规格 6.3 的资金准备，机制验证阶段（上限 $6k、杠杆 ≈2x）Ondo 侧约需 $3.2k。
+- **Lighter Core（主网 SNDK，market 139）API key 无效**：`.env` 里的 `LIGHTER_ACCOUNT_INDEX/API_KEY_INDEX/API_PRIVATE_KEY` 在 `lighter` profile 报 `no api key returned for index 4`；同一组 key 在 `lighter-rh` profile **可用**，equity $9.98 —— 即现有 Lighter 凭据属于 RH 链账户，不是主网；RH 的 SNDK 是 market 32、`min_base 0.01`，且 $9.98 连单笔 $10 名义额都不够。
+- 结论：**两条腿都还不具备实盘条件**，需要 (a) Ondo 入金，(b) Lighter 主网（market 139）的账户与 API key 并入金（约 $3.2k）。两者到位后 `python -m entropy_arb.maker.runner --config live/config-maker.yaml` 即可（timer 已在）。
+- 若想改用 Lighter RH 链对冲，需要修改规格 2/07 的场所选择并加 `hedge.profile` 配置项；当前入口固定 `lighter`（主网）。
+
+运行入口新增的安全检查：
+- `preflight()`：开窗前逐腿读 `margin_ratio()`，任一腿 `used/balance ≥ 1` 或读不到即告警退出 **exit 3**（避免只有一条腿、裸挂单）。
+- 凭证不可用（Ondo key 缺失、Lighter key 无效）→ 日志一行说明 + exit 3，不再抛栈。
+- 盘口未就绪不阻止启动（策略本来就没有 mid 不挂单），但 `t_stale_book_sec: 5` 保证只有新鲜盘口才报价。

@@ -39,7 +39,8 @@ systemd user unit (a Friday timer starts it; it exits after the Monday close):
     WantedBy=default.target
 
 Exit codes: 0 ran (or the weekend was refused before quoting), 2 startup refused
-(ledger vs venue, or an unacknowledged L2/L3/HALT).
+(ledger vs venue, or an unacknowledged L2/L3/HALT), 3 preflight failed (no usable
+margin on a leg: quoting without a hedge leg would be naked).
 """
 from __future__ import annotations
 
@@ -50,9 +51,11 @@ import logging
 import signal
 import time
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence
 
 import aiohttp
+
+from dotenv import load_dotenv
 
 from entropy_arb.maker.alert import telegram_from_env
 from entropy_arb.maker.config import load_maker_config
@@ -142,6 +145,18 @@ async def fetch_schedule(rest: Any) -> Optional[Dict[str, Any]]:
         return None
 
 
+async def preflight(venues: Sequence[Venue]) -> Optional[str]:
+    """Refuse to start quoting when either leg cannot carry margin (spec 6.3)."""
+    for venue in venues:
+        try:
+            ratio = await venue.margin_ratio()
+        except Exception as exc:  # noqa: BLE001 - an unreadable margin is a refusal, not a crash
+            return f"{venue.name}: margin unavailable ({exc})"
+        if not ratio < 1.0:
+            return f"{venue.name}: no usable margin (used/balance {ratio:g})"
+    return None
+
+
 async def _alert_or_log(send: Alert, text: str) -> None:
     if send is None:
         return
@@ -178,6 +193,8 @@ async def run_process(cfg: Dict[str, Any], cfg_hash: str, ondo: Venue, lighter: 
                                    f"eligibility says {reason}; continuing to the close")
         reason = None
     owned = ledger is None
+    if owned:
+        Path(cfg["maker"]["ledger"]).parent.mkdir(parents=True, exist_ok=True)
     ledger = ledger or Ledger(cfg["maker"]["ledger"])
     record_run(ledger, now, cfg, cfg_hash)
     core = build_core(cfg, ondo, lighter, ledger, weekend=weekend, clock=clock, alert=alert)
@@ -204,6 +221,11 @@ async def run_process(cfg: Dict[str, Any], cfg_hash: str, ondo: Venue, lighter: 
             log.warning("weekend %s stays shut: %s", weekend.trading_day, reason)
             await core.refuse_window(reason)
             return 0
+        problem = await preflight((core.venue, core.hedge_venue))
+        if problem:
+            log.error("preflight failed: %s", problem)
+            await _alert_or_log(alert, f"[preflight] {instance} {market}: {problem}")
+            return 3
         log.info("%s %s: weekend %s -> %s, market budget $%.0f, quoting within the window",
                  instance, market, weekend.open_ts, weekend.cash_close_ts, budget)
         steps = await run_weekend(core, stop=stop, wake=wake, clock=clock, tick_sec=tick_sec,
@@ -240,6 +262,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--max-steps", type=int, help="stop after N steps (smoke test)")
     parser.add_argument("--log-level", default="INFO")
     args = parser.parse_args(argv)
+    load_dotenv()  # same as main.py: systemd passes EnvironmentFile, a shell run reads .env
     logging.basicConfig(level=args.log_level.upper(),
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
     cfg, cfg_hash = load_maker_config(args.config)
@@ -250,25 +273,38 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     async def go() -> int:
         async with aiohttp.ClientSession() as session:
-            ondo = OndoVenue.from_env(cfg["maker"]["market"], session)
-            await ondo.load()
-            lighter = LighterHedgeVenue.from_env(session, cfg["hedge"]["market"])
-            await lighter.load()
-            lighter.init_signer()
-            log.info("venues: ondo %s, lighter %s", ondo.rest.creds.base_url, lighter.name)
-            schedule = await fetch_schedule(ondo.rest)
-            stop, wake = asyncio.Event(), asyncio.Event()
+            try:
+                ondo = OndoVenue.from_env(cfg["maker"]["market"], session)
+                await ondo.load()
+            except RuntimeError as exc:
+                log.error("passive venue unusable: %s", exc)
+                return 3
+            try:
+                lighter = LighterHedgeVenue.from_env(session, cfg["hedge"]["market"])
+                await lighter.load()
+                lighter.init_signer()
+            except RuntimeError as exc:
+                # no hedge leg means no strategy: fail loudly, never quote naked
+                log.error("hedge venue unusable: %s", exc)
+                return 3
+            try:
+                log.info("venues: ondo %s, lighter %s", ondo.rest.creds.base_url, lighter.name)
+                schedule = await fetch_schedule(ondo.rest)
+                stop, wake = asyncio.Event(), asyncio.Event()
 
-            def _stopped() -> None:
-                stop.set()
-                wake.set()  # release a pre-open or tick wait immediately
+                def _stopped() -> None:
+                    stop.set()
+                    wake.set()  # release a pre-open or tick wait immediately
 
-            for sig in (signal.SIGINT, signal.SIGTERM):
-                with contextlib.suppress(NotImplementedError, RuntimeError):
-                    asyncio.get_running_loop().add_signal_handler(sig, _stopped)
-            return await run_process(cfg, cfg_hash, ondo, lighter, stop=stop, wake=wake,
-                                     schedule=schedule, ack_risk=args.ack_risk,
-                                     alert=telegram_from_env(session), max_steps=args.max_steps)
+                for sig in (signal.SIGINT, signal.SIGTERM):
+                    with contextlib.suppress(NotImplementedError, RuntimeError):
+                        asyncio.get_running_loop().add_signal_handler(sig, _stopped)
+                return await run_process(cfg, cfg_hash, ondo, lighter, stop=stop, wake=wake,
+                                         schedule=schedule, ack_risk=args.ack_risk,
+                                         alert=telegram_from_env(session),
+                                         max_steps=args.max_steps)
+            finally:
+                await lighter.base.close()  # the SDK signer keeps its own HTTP client
 
     return asyncio.run(go())
 

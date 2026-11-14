@@ -44,3 +44,8 @@
 - **安全护栏补全**：`require_sandbox` 同时检查 `base_url` 与 `ws_url`（WS 登录和 `cancelAllOrdersAfterPerps` 也走生产就麻烦了）；Lighter 实盘 profile 去掉 `?readonly=true` 再用（认证账户流需要 `/stream`）；`--ledger` 必须从空文件开始（复用旧账本会带着旧游标，静默漏成交）；coid 带本次运行时间戳，避免重复。
 - **约定**：场地参数标注 `Venue` 协议；`_ws_tasks()` 统一两个适配器的 `start_tasks`（`LighterHedgeVenue.start_tasks` 的 `notify` 改为可选，默认 no-op）；`aiohttp` / `venue_ondo` 提到模块级，Lighter SDK 相关导入留在实盘分支。
 - 测试：`tests/test_maker_live_gate.py` 14 个；全量 264 passed。真实沙盒与真实 Lighter 仍未运行（缺沙盒 key、缺资金、需本人在场）。
+
+## 用户决定（2026-11-14）
+
+- 跳过本工单的沙盒四项与 Lighter $10 往返，直接用**小仓位实盘**（工单 17 机制验证参数，每侧 $2k）验证真实场所行为。原因：沙盒专用 key 与两所资金都要另行准备，而实盘小仓位同样能暴露适配层问题。
+- 风险与替代：`send_taker` 与成交回报路径将第一次就在实盘（$2k IOC）上跑；如果第一个周末出现适配层问题，按 7.4 停止条件暂停并复盘。工单 16 的检查项保持未勾选，工具（`live_gate.py`）保留，等有沙盒 key 时可随时补跑。
