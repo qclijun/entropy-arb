@@ -143,14 +143,19 @@ def weekend(t):
     return dt.datetime.fromtimestamp(t, dt.UTC).weekday() >= 5
 
 
-def band_depth(depth_csv, market):
-    """Median both-side 0-5 bps notional, weekday / weekend, from the sampler CSV."""
+def band_depth(depth_csv, market, start=None, end=None):
+    """Median both-side 0-5 bps notional, weekday / weekend, from the sampler CSV.
+
+    Optional [start, end) epoch bounds restrict the rows to one reward week.
+    """
     out = {False: [], True: []}
     if Path(depth_csv).exists():
         with open(depth_csv) as f:
             for r in csv.DictReader(f):
                 if r['market'] == market:
                     t = dt.datetime.fromisoformat(r['time_utc']).timestamp()
+                    if (start is not None and t < start) or (end is not None and t >= end):
+                        continue
                     out[weekend(t)].append(sum(float(r[f'{s}_{lo}_{hi}']) for s in ('bid', 'ask')
                                                for lo, hi in zip((0,) + EDGES[:4], EDGES[:5])))
     return {k: (st.median(v), len(v)) if v else (None, 0) for k, v in out.items()}

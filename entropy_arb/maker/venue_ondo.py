@@ -193,6 +193,14 @@ class OndoRest:
     async def balance(self) -> Dict[str, Any]:
         return await self._request("GET", "/v1/perps/balance")
 
+    async def reward_history(self) -> Any:
+        """Authenticated weekly maker rewards (spec 7.3/7.6); read-only.
+
+        The response shape is not documented from this repo, so the raw payload
+        is returned and `rewards.parse_history` does the tolerant mapping.
+        """
+        return await self._request("GET", "/v1/rewards/v2/history", raw=True)
+
 
 def _num(value: float) -> str:
     return f"{value:.10f}".rstrip("0").rstrip(".")

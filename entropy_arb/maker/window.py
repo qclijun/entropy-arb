@@ -88,6 +88,19 @@ def weekend_for(ts: float, cfg: Mapping[str, Any]) -> Weekend:
                    cash_close_ts=_at(day, CASH_CLOSE), trading_day=day)
 
 
+def weekly_budget(schedule: Mapping[str, Any], ts: float, eligible_count: int
+                  ) -> Optional[float]:
+    """This market's maker budget in USDC for the reward week covering `ts`.
+
+    `None` when no week in the public schedule (`/v1/rewards/v2/schedule`)
+    covers that instant. The API lists pools, not markets, so the pool is split
+    evenly across `eligible_count`.
+    """
+    week = next((w for w in (schedule.get("result") or {}).get("weeks") or []
+                 if w["weekStartUnix"] <= ts < w["weekEndUnix"]), None)
+    return None if week is None else float(week["makerPoolUSDC"]) / eligible_count
+
+
 def eligibility(schedule: Mapping[str, Any], symbol: str, weekend: Weekend,
                 cfg: Mapping[str, Any]) -> Tuple[Optional[str], float]:
     """(reason to stay closed or None, this market's maker budget in USDC) from the
@@ -96,11 +109,9 @@ def eligibility(schedule: Mapping[str, Any], symbol: str, weekend: Weekend,
     # pool is assumed split evenly; switch if the schedule ever lists markets or weights
     if symbol not in cfg["eligible_markets"]:
         return f"{symbol} not in eligible_markets", 0.0
-    week = next((w for w in schedule["result"]["weeks"]
-                 if w["weekStartUnix"] <= weekend.open_ts < w["weekEndUnix"]), None)
-    if week is None:
+    budget = weekly_budget(schedule, weekend.open_ts, cfg["eligible_count"])
+    if budget is None:
         return "no reward week in the schedule covers this weekend", 0.0
-    budget = float(week["makerPoolUSDC"]) / cfg["eligible_count"]
     if budget < cfg["min_weekly_budget_usd"]:
         return f"maker budget {budget:g} below min_weekly_budget {cfg['min_weekly_budget_usd']:g}", budget
     return None, budget

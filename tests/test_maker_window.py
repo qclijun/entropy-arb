@@ -6,7 +6,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from entropy_arb.maker.window import eligibility, weekend_for  # noqa: E402
+from entropy_arb.maker.window import eligibility, weekly_budget, weekend_for  # noqa: E402
 
 FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "ondo-rewards-schedule-2026-11-13.json")
 CFG = {"start_offset_sec": 300.0, "t_end_buffer_sec": 1800.0, "min_weekly_budget_usd": 2500.0,
@@ -67,3 +67,10 @@ def test_eligibility_from_the_recorded_schedule():
     assert budget == 6250.0 and "below" in reason
     w4 = weekend_for(utc("2026-11-18T12:00:00+00:00"), CFG)  # not scheduled yet
     assert "no reward week" in eligibility(sched, "SNDK", w4, CFG)[0]
+
+
+def test_weekly_budget_is_none_outside_a_scheduled_week():
+    with open(FIXTURE) as f:
+        sched = json.load(f)
+    assert weekly_budget(sched, utc("2026-11-11T12:00:00+00:00"), 20) == 6250.0
+    assert weekly_budget(sched, utc("2026-11-18T12:00:00+00:00"), 20) is None
