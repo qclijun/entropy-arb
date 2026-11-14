@@ -49,6 +49,7 @@ class AccountOrdersFeed:
         self.account_index = account_index
         self.signer = signer
         self.ready = asyncio.Event()
+        self.down_since: Optional[float] = None
         self._pending: dict[int, asyncio.Future] = {}
         self._terminal: OrderedDict[int, dict] = OrderedDict()
 
@@ -92,6 +93,7 @@ class AccountOrdersFeed:
     async def run(self, stop: asyncio.Event) -> None:
         backoff = 1.0
         while not stop.is_set():
+            self.down_since = time.time()  # down until account_orders subscribes
             try:
                 auth, err = self.signer.create_auth_token_with_expiry()
                 if err is not None:
@@ -106,6 +108,7 @@ class AccountOrdersFeed:
                         if t in ("subscribed/account_orders", "update/account_orders"):
                             if t.startswith("subscribed"):
                                 log.info("[%s] account orders stream ready", self.name)
+                                self.down_since = None
                             self.ready.set()
                             self._handle_orders(msg)
                         elif t == "connected":
@@ -128,12 +131,14 @@ class AccountOrdersFeed:
                 log.warning("[%s] account ws error: %s — retry in %.0fs",
                             self.name, e, backoff)
                 self.ready.clear()
+                self.down_since = time.time()
                 if stop.is_set():
                     break
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 30.0)
                 continue
             self.ready.clear()
+            self.down_since = time.time()
 
 
 class LighterVenue:
@@ -166,13 +171,15 @@ class LighterVenue:
         self.min_quote = 10.0
         self.signer = None
         self.orders_feed: Optional[AccountOrdersFeed] = None
+        self.book_feed: Optional[LighterBookFeed] = None
         self._coi = int(time.time() * 1000)
 
     # ------------------------------------------------------------------ REST
 
-    async def _get(self, path: str, params: Optional[dict] = None):
+    async def _get(self, path: str, params: Optional[dict] = None,
+                   headers: Optional[dict] = None):
         async with self.session.get(
-                self.profile.api_url + path, params=params,
+                self.profile.api_url + path, params=params, headers=headers,
                 timeout=aiohttp.ClientTimeout(total=REST_TIMEOUT)) as r:
             r.raise_for_status()
             return await r.json()
@@ -223,10 +230,10 @@ class LighterVenue:
         log.info("[%s] signer ready (account %d)", self.name, c.account_index)
 
     def start_tasks(self, stop: asyncio.Event, notify, live: bool) -> list:
-        tasks = [asyncio.create_task(
-            LighterBookFeed(self.name, self.profile.ws_url, self.market_id,
-                            self.book, notify).run(stop),
-            name=f"book-{self.key}")]
+        self.book_feed = LighterBookFeed(self.name, self.profile.ws_url, self.market_id,
+                                         self.book, notify)
+        tasks = [asyncio.create_task(self.book_feed.run(stop),
+                                     name=f"book-{self.key}")]
         if live:
             self.orders_feed = AccountOrdersFeed(
                 self.name, self.profile.ws_url, self.market_id,
@@ -269,11 +276,12 @@ class LighterVenue:
         return self._coi
 
     async def send_taker(self, *, is_buy: bool, qty: float, limit_px: float,
-                         reduce_only: bool = False) -> dict:
+                         reduce_only: bool = False,
+                         client_order_index: Optional[int] = None) -> dict:
         """Market order with avg-price protection; settle via account ws."""
         assert self.signer is not None
         from lighter import SignerClient
-        coi = self._next_coi()
+        coi = client_order_index if client_order_index is not None else self._next_coi()
         fut = self.orders_feed.watch(coi) if self.orders_feed else None
         base_amount = int(round(qty * 10 ** self.size_decimals))
         price = int(round(limit_px * 10 ** self.price_decimals))

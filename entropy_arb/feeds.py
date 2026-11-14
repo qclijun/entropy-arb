@@ -50,6 +50,7 @@ class LighterBookFeed:
         self.market_id = market_id
         self.book = book
         self.notify = notify
+        self.down_since: Optional[float] = None
         self._nonce: Optional[int] = None
         self._synced = False
 
@@ -64,6 +65,7 @@ class LighterBookFeed:
         if snapshot:
             self._nonce = ob.get("nonce")
             self._synced = True
+            self.down_since = None
             self.book.apply_lighter(ob, snapshot=True)
             log.info("[%s] snapshot: %d bids / %d asks", self.name,
                      len(self.book.bids), len(self.book.asks))
@@ -93,6 +95,7 @@ class LighterBookFeed:
     async def run(self, stop: asyncio.Event) -> None:
         backoff = 1.0
         while not stop.is_set():
+            self.down_since = time.time()  # down until a snapshot arrives
             try:
                 async with ws_connect(self.ws_url, max_size=2**23, open_timeout=10,
                                       ping_interval=15, ping_timeout=15) as ws:
@@ -120,6 +123,7 @@ class LighterBookFeed:
             except Exception as e:
                 log.warning("[%s] ws error: %s — reconnect in %.0fs",
                             self.name, e, backoff)
+                self.down_since = time.time()
             self.book.ready = False
             self.notify()
             if stop.is_set():
