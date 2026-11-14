@@ -28,6 +28,7 @@ Label: wayfinder:map
 - [决定激励目标与交易亏损预算](issues/04-decide-loss-budget.md)：采用每日及活动累计净损失预算，独立激励不回补；停止新增风险时继续对冲和减仓，金额后定。
 - [决定合约准入证据与未知项处理](issues/10-decide-contract-admission.md)：证据齐备才准入，USD 换算须显式核实；支持已验证的休市定价，当前必要 UNKNOWN 仅允许观察/模拟。
 - [决定报价基准与开平仓规则](issues/05-decide-quote-entry-exit.md)：加成窗内双边买一卖一报价，按真实净仓匹配；成交侧等批次退出再补，设新增磨损门槛与持有硬时限，数值后定。
+- [决定分笔对冲与异常恢复状态模型](issues/06-decide-fill-hedge-recovery.md)：数量由账本推导、按差额对冲；REST 成交为准并按 tradeId 去重；最多一个未平批次，原单余量留驻不上调；结果不明先查后定，重启先补拉对账再报价；时限与容差数值交风险票。
 
 ## Not yet specified
 
