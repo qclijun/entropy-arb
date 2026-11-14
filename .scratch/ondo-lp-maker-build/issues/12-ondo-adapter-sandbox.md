@@ -11,13 +11,13 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] 沙盒：挂一张 post-only、撤单、全撤，回执与查询一致
-- [ ] 沙盒：故意交叉的 post-only 返回被拒结果而非异常
-- [ ] 沙盒：成交按游标拉取、按 fill id 去重入账
+- [ ] 沙盒：挂一张 post-only、撤单、全撤，回执与查询一致（用户决定跳过，归入小额实盘）
+- [ ] 沙盒：故意交叉的 post-only 返回被拒结果而非异常（用户决定跳过，归入小额实盘）
+- [ ] 沙盒：成交按游标拉取、按 fill id 去重入账（用户决定跳过，归入小额实盘）
 - [x] `apply_ondo` 有单测；签名有单测
-- [ ] 沙盒跑通 01 的最小路径
+- [ ] 沙盒跑通 01 的最小路径（用户决定跳过，归入小额实盘）
 
 ## 实现备注（2026-11-13）
 
@@ -25,6 +25,7 @@
 - 成交游标：新账本第一次拉取直接种子为 `ts:当前毫秒-1000`，不导入账户历史成交（否则会被严格启动对账拒绝）；之后用 `startTime` + API `nextCursor` 逐页拉完再推进到 `ts:最大成交毫秒-1000`，重叠靠账本 fill id 去重。响应/字段形状取自官方 `rest-spec.json`（`success`/`result`/`pageInfo`、`filledSize`、`netQuantity`、`underLiquidation`），错误判断放宽为 `success is False` 或存在 `error_code`。
 - 元数据从 `/v1/markets` 的 `baseIncrement` / `quoteIncrement` / `impactPriceQuoteSize` 读取；`MarketMeta` 最小名义额 $10。签名与官方 payload 一致（单测固定向量）。
 - 测试：`tests/test_maker_ondo.py` 覆盖签名、post-only 拒单、超时不明、429、查单映射、撤单已终态、成交映射/游标、仓位/保证金、市场元数据、WS 盘口/成交消息；`tests/test_book.py` 增加 `apply_ondo` 快照替换。
+- **2026-11-14 用户决定**：沙盒五项验收先跳过，待小额实盘（工单 16/17）验证；生产 key 未被用于任何下单，也没有用生产 key 跑沙盒单。以下沙盒排查记录保留。
 - **沙盒验收状态**：尝试用现有 `ONDO_API_KEY_ID` / `ONDO_API_SECRET` 跑沙盒，沙盒返回 `api_key_not_found`；同一组 key 对生产 `/v1/perps/balance` 只读请求成功，说明这是**生产 key**，不能用于沙盒（也不应用生产 key 下沙盒单）。因此五项沙盒验收仍未完成。
 - 适配器现在优先读取 `ONDO_SANDBOX_API_KEY_ID` / `ONDO_SANDBOX_API_SECRET`（再退回 `ONDO_API_*`），并在 `.env.example` 中把沙盒/生产 key 分开，避免把生产 key 误发到沙盒。设置沙盒专用 key 后运行：
   `pytest tests/test_maker_ondo.py -k sandbox -q`
