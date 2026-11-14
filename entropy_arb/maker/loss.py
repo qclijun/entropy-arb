@@ -32,6 +32,20 @@ class Leg:
 
 
 @dataclass(frozen=True)
+class LegValue:
+    """One leg at one instant: cash in, net position, the mark used, exit cost."""
+    cash: float
+    qty: float
+    mark_px: Optional[float]
+    exit_cost: float
+
+    @property
+    def trading_pnl(self) -> float:
+        """Cash plus the open position at the mark; fees/funding/exit are separate."""
+        return self.cash + self.qty * (self.mark_px or 0.0)
+
+
+@dataclass(frozen=True)
 class NetValue:
     net_value: float
     cash: float
@@ -39,6 +53,9 @@ class NetValue:
     fees: float
     funding: float
     exit_cost: float
+    legs: Mapping[Key, LegValue]
+    fees_by_venue: Mapping[str, float]
+    funding_by_venue: Mapping[str, float]
 
 
 @dataclass(frozen=True)
@@ -73,7 +90,9 @@ class _State:
     def __init__(self, exit_bps: Mapping[Key, float]) -> None:
         self.exit_bps = dict(exit_bps)
         self.positions: Dict[Key, float] = {k: 0.0 for k in self.exit_bps}
-        self.cash = self.fees = self.funding = 0.0
+        self.cash_by: Dict[Key, float] = {k: 0.0 for k in self.exit_bps}
+        self.fees_by: Dict[str, float] = {}
+        self.funding_by: Dict[str, float] = {}
         self.last_px: Dict[Key, float] = {}
 
     def apply(self, e: Mapping[str, Any]) -> None:
@@ -85,28 +104,46 @@ class _State:
             qty = float(e["qty"]) * (1 if e["side"] == "buy" else -1)
             self.positions[key] += qty
             if kind == "fill":
-                self.cash -= qty * float(e["px"])
-                self.fees += float(e.get("fee") or 0.0)
+                self.cash_by[key] -= qty * float(e["px"])
+                venue = key[0]
+                self.fees_by[venue] = self.fees_by.get(venue, 0.0) + float(e.get("fee") or 0.0)
                 self.last_px[key] = float(e["px"])
         elif kind == "fee":
-            self.fees += float(e["amount"])
+            self.fees_by[key[0]] = self.fees_by.get(key[0], 0.0) + float(e["amount"])
         elif kind == "funding":
-            self.funding += float(e["amount"])
+            self.funding_by[key[0]] = self.funding_by.get(key[0], 0.0) + float(e["amount"])
 
     def value(self, marks: Mapping[Key, Optional[float]]) -> NetValue:
         mark = exit_cost = 0.0
+        legs: Dict[Key, LegValue] = {}
         for key, qty in self.positions.items():
             px = marks.get(key) or self.last_px.get(key)
+            leg_exit = abs(qty) * px * self.exit_bps[key] / BPS if px is not None else 0.0
+            legs[key] = LegValue(self.cash_by[key], qty, px, leg_exit)
             if px is None:
                 continue  # never traded and no mark: nothing to value
             mark += qty * px
-            exit_cost += abs(qty) * px * self.exit_bps[key] / BPS
-        return NetValue(self.cash + mark - self.fees - self.funding - exit_cost,
-                        self.cash, mark, self.fees, self.funding, exit_cost)
+            exit_cost += leg_exit
+        cash = sum(self.cash_by.values())
+        fees = sum(self.fees_by.values())
+        funding = sum(self.funding_by.values())
+        return NetValue(cash + mark - fees - funding - exit_cost, cash, mark, fees, funding,
+                        exit_cost, legs, dict(self.fees_by), dict(self.funding_by))
 
 
 def _exit_bps(legs: Iterable[Leg]) -> Dict[Key, float]:
     return {(leg.venue, leg.market): leg.exit_bps for leg in legs}
+
+
+def last_prices(ledger: Ledger, legs: Iterable[Leg],
+                before: Optional[float] = None) -> Dict[Key, Optional[float]]:
+    """Last fill price per leg before `before` (or anywhere), for marking a position."""
+    out: Dict[Key, Optional[float]] = {(leg.venue, leg.market): None for leg in legs}
+    for e in ledger.events("fill"):
+        key = (e.get("venue"), e.get("market"))
+        if key in out and (before is None or float(e["ts"]) < before):
+            out[key] = float(e["px"])
+    return out
 
 
 def net_value(ledger: Ledger, marks: Mapping[Key, Optional[float]],

@@ -46,6 +46,13 @@ def test_differences_below_venue_minimum_accumulate():
     assert len(sends(led)) == 1
 
 
+def test_the_intent_records_the_mid_the_ioc_was_priced_on():
+    sim, led, h = setup()
+    run(h.step(0.011))
+    intent = next(e for e in led.events("intent") if e["venue"] == "lighter")
+    assert intent["mid"] == 1000.0 and intent["px"] == 1000.5  # mid + 5 bps
+
+
 def test_sell_side_limit_and_base_quantity():
     sim, led, h = setup()
     run(h.step(-0.0371))

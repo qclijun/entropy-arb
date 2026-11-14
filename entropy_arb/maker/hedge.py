@@ -9,6 +9,9 @@ know it after `unknown_window_sec`, it is declared lost and the diff resent.
 
 The same executor runs the L3 unwind on the passive venue with
 `reduce_only=True`, booking fills through the core's own pull.
+
+The intent records the mid the IOC was priced on, so the weekly report can split
+the hedge leg's P&L into basis (against that mid) and slippage (fill vs mid).
 """
 from __future__ import annotations
 
@@ -107,7 +110,7 @@ class Hedger:
         self._seq += 1
         coid = f"{self.instance}-{self.market}-{self.tag}-{self._seq}"
         self._log("intent", coid, action="place", side=side, px=px, qty=qty, ioc=True,
-                  reduce_only=self.reduce_only, **note)
+                  reduce_only=self.reduce_only, mid=mid, **note)  # mid: weekly slippage
         try:
             result = await self.venue.place(OrderRequest(coid, self.market, side, px, qty,
                                                          post_only=False, reduce_only=self.reduce_only))

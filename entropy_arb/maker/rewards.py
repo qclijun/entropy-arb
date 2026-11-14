@@ -119,6 +119,11 @@ def reward_week_start(ts: float) -> float:
     return dt.datetime.combine(start, dt.time(0, 0), tzinfo=dt.UTC).timestamp()
 
 
+def parse_week(text: str) -> float:
+    """Reward-week start for a date (or datetime) inside that week."""
+    return reward_week_start(_epoch(text))
+
+
 def last_complete_week(now: float) -> float:
     """The most recently finished reward week; Tuesday runs calibrate this one."""
     return reward_week_start(now) - WEEK
@@ -581,7 +586,8 @@ def _band_depth(depth_csv: str, symbol: str, start: float, end: float) -> str:
     parts = []
     for weekend, name in ((False, "weekday"), (True, "weekend")):
         median, n = d[weekend]
-        parts.append(f"{name} ${median:,.0f} (n={n})" if median else f"{name} no samples")
+        parts.append(f"{name} ${median:,.0f} (n={n})" if median is not None
+                     else f"{name} no samples")
     return f"week {_day(start)} median 0-5 bps competing depth: " + ", ".join(parts)
 
 
@@ -660,7 +666,7 @@ def main(argv: Optional[Sequence[str]] = None, now: Optional[float] = None) -> i
     elif a.actual is not None:
         if len(a.week) > 1:
             raise SystemExit("--actual takes one week; use --actuals for several")
-        week = reward_week_start(_epoch(a.week[0])) if a.week else last_complete_week(
+        week = parse_week(a.week[0]) if a.week else last_complete_week(
             now if now is not None else dt.datetime.now(dt.UTC).timestamp())
         actuals = {week: a.actual}
     else:
@@ -673,7 +679,7 @@ def main(argv: Optional[Sequence[str]] = None, now: Optional[float] = None) -> i
             raise SystemExit("reward history returned no weekly makerUSDC rows; "
                              "pass --actual or --actuals")
     if a.week:
-        wanted = {reward_week_start(_epoch(w)) for w in a.week}
+        wanted = {parse_week(w) for w in a.week}
         actuals = {w: v for w, v in actuals.items() if w in wanted}
         if not actuals:
             raise SystemExit("no --week overlaps the actual rewards given")
