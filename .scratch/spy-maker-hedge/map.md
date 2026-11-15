@@ -30,6 +30,7 @@ Label: wayfinder:map
 - [决定报价基准与开平仓规则](issues/05-decide-quote-entry-exit.md)：加成窗内双边买一卖一报价，按真实净仓匹配；成交侧等批次退出再补，设新增磨损门槛与持有硬时限，数值后定。
 - [决定分笔对冲与异常恢复状态模型](issues/06-decide-fill-hedge-recovery.md)：数量由账本推导、按差额对冲；REST 成交为准并按 tradeId 去重；最多一个未平批次，原单余量留驻不上调；结果不明先查后定，重启先补拉对账再报价；时限与容差数值交风险票。
 - [决定风险门禁与紧急退出优先级](issues/07-decide-risk-escalation.md)：沿用 Ondo 四级并加“仅减仓”；机制验证每侧 $2k、日/活动预算 $20/$150、未对冲 $500 10 s 升 L2；磨损、持有时限、改价与波动/基差阈值交[采样任务票](issues/11-task-spy-depth-sampling.md)。
+- [决定执行核心契约扩展与交易批次视图](issues/08-decide-module-seams.md)：沿用 Ondo 核心；新增 Arcus 适配层（首版无改单，重挂按批次余量）与批次视图纯函数（序号锚点增量重放）；扩展经济乘数、分场所容差、预算日界、窗口类型与“仅减仓”；场所契约测试覆盖四个适配层；实现另起 build 图。
 
 ## Not yet specified
 
