@@ -93,3 +93,7 @@ USD 估值须区分“以 USD 为名义报价”和“资金实际以某资产�
 | 以后另行授权的只读账户证据 | 实际费用档位、可用抵押/结算资产、活动资格及账户限制；不在本票申请凭据或自行连接 |
 
 验收场景应覆盖：误配 spot/主站被拒、仅编码精度已知但经济乘数未知被拒、USD 换算缺失被拒、RH 时段空字段不获全天准入、经核实的固定休市锚点不被误判、元数据变化触发重新核对、准入失效后的新增 maker fill 仍进入正确的风险收尾。
+
+## Comments
+
+- 2026-11-15：执行图的[合约准入补证](../../spy-maker-hedge-build/issues/08-admission-backfill.md)补齐了大部分必要项：两端经济乘数为 1；Arcus 拆股改数量与开仓价、股息不付现金；Lighter 对公司行动不调整而是 delist 并按 mark 结算、时点不预告；Arcus off-hours band 用 in-session IMR；Lighter funding 端点单位未文档化。仍剩 U4（RH 普通股息是否触发结算）、U5（RH 记账币）等，准入状态不变；事件窗口规则转[决定公司行动与结算事件窗口的开仓规则](12-decide-corporate-action-window.md)。
