@@ -290,6 +290,46 @@ def analyze(args):
     return
 
 
+def session_of(t):
+    """RTH = 09:30-16:00 ET = 14:30-21:00 UTC in November; weekend = UTC Sat/Sun."""
+    tm = time.gmtime(t)
+    if tm.tm_wday >= 5:
+        return 'weekend'
+    if 1430 <= tm.tm_hour * 100 + tm.tm_min < 2100:
+        return 'rth'
+    return 'offhours'
+
+
+def coverage(args):
+    rows = list(csv.DictReader(open(args.out)))
+    by_min = {}
+    for r in rows:
+        t = int(time.mktime(time.strptime(r['time_utc'], '%Y-%m-%dT%H:%M:%SZ'))
+                - time.timezone)
+        by_min.setdefault(t, set()).add(r['venue'])
+    mins = sorted(by_min)
+    if not mins:
+        print('no samples')
+        return
+    need = {'arcus', 'rh'}
+    both = [m for m in mins if by_min[m] >= need]
+    print(f'minutes with both venues: {len(both)}  '
+          f'{time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(both[0]))} .. '
+          f'{time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(both[-1]))}')
+    for name in ('rth', 'offhours', 'weekend'):
+        print(f'  {name:9s} {sum(1 for m in both if session_of(m) == name):5d} min')
+    gaps = [(a, b, (b - a) // 60) for a, b in zip(both, both[1:])
+            if (b - a) > args.gap_min * 60]
+    print(f'gaps > {args.gap_min} min: {len(gaps)}')
+    for a, b, m in gaps:
+        print(f'  {time.strftime("%m-%d %H:%M", time.gmtime(a))} -> '
+              f'{time.strftime("%m-%d %H:%M", time.gmtime(b))}  {m} min '
+              f'({session_of(a)})')
+    age = (time.time() - both[-1]) / 60
+    print(f'last sample {age:.0f} min ago')
+    return 1 if age > args.max_age_min else 0
+
+
 def main():
     import argparse
     p = argparse.ArgumentParser()
@@ -300,6 +340,10 @@ def main():
     s.add_argument('--interval', type=int, default=60)
     a = sub.add_parser('analyze', help='recompute suggested values from candles')
     a.add_argument('--days', type=float, default=7)
+    c = sub.add_parser('coverage', help='per-session sampled minutes and gaps')
+    c.add_argument('--out', default=str(DEFAULT_OUT))
+    c.add_argument('--gap-min', type=int, default=5)
+    c.add_argument('--max-age-min', type=int, default=10)
     w = sub.add_parser('wear', help='sample both books now and estimate opening wear')
     w.add_argument('--rounds', type=int, default=5)
     w.add_argument('--gap', type=float, default=20)
@@ -312,6 +356,8 @@ def main():
                   f'p50 {pct(xs,.5):.2f} p90 {pct(xs,.9):.2f} '
                   f'p99 {pct(xs,.99):.2f} max {max(xs) if xs else float("nan"):.2f}')
         return
+    if args.cmd == 'coverage':
+        sys.exit(coverage(args))
     {'sample': sample, 'analyze': analyze}[args.cmd](args)
 
 
