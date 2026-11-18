@@ -1,0 +1,35 @@
+# Which tickers on different venues are the same contract.
+# Read by tools/xcollect.py and tools/xbacktest.py.
+#
+# aliases: a venue's ticker -> the canonical ticker. A bare key applies on
+#   every venue; "<venue>.<ticker>" applies to one venue and wins. Use the
+#   venue form to split two different assets that share a ticker.
+#   Hyperliquid's k-prefix (kPEPE == 1000PEPE) is handled in code.
+#
+# Each entry below was matched by live price on 2026-11-17, not by contract
+# spec. `tools/xcollect.py --discover` lists tickers found on one venue only:
+# a missing alias shows up there. The backtest sets aside any pair whose
+# prices sit far apart, so a wrong match is reported instead of ranked.
+aliases:
+  OAI: OPENAI
+  ANTH: ANTHROPIC
+  hl-para.ANTH: ANT          # para quotes Anthropic in xyz:ANT's unit, ~1/17 of io's
+  KPEPE: 1000PEPE
+  KBONK: 1000BONK
+  GOLD: XAU
+  SILVER: XAG
+  PLATINUM: XPT
+  PALLADIUM: XPD
+  COPPER: XCU
+  CL: WTI
+  EUR: EURUSD
+  GBP: GBPUSD
+  JPY: USDJPY
+  SP500: US500
+  XYZ100: US100
+  SMSN: SAMSUNGUSD
+  HYUNDAI: HYUNDAIUSD
+  SKHYNIXUSD: SKHX
+  TCNT: TENCENT
+  hl-para.STX: SEAGATE       # hl's STX is Stacks
+  lighter.QNT: QUANT         # xyz and Arcus QNT is Quantinuum

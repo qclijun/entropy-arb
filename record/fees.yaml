@@ -1,0 +1,11 @@
+# Your accounts' taker-fee discounts, applied by tools/xbacktest.py to each
+# market's base-tier taker fee (recorded per market at collection time).
+# A key matches a venue exactly or as a prefix: "hl" covers hl-io, hl-xyz, ...
+# Checked 2026-11-18 against the addresses in .env:
+#   Hyperliquid  userFees: base tier 4.5bp taker, referral discount 4%, no staking
+#   Lighter RH   account 47768 is Standard (account_type 0): 0 fees, 300ms taker delay
+#   Lighter      mainnet account 769904 (0x905e…895A) is Standard (account_type 0): 0 fees, 300ms taker delay
+#   Arcus        account/stats: tier 0, feeDiscountPpm 50000 (5%, referral via invite code)
+discount:
+  hl: 0.04
+  arcus: 0.05

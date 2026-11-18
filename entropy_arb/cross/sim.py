@@ -1,0 +1,177 @@
+"""Spread-reversion replay over two markets' sampled quotes.
+
+Pure functions — no I/O, no clock. The rule being replayed:
+
+  spread   = ln(price on A / price on B), in bps
+  center   = median of the mid spread over the trailing window
+  enter    when the edge left after paying everything — both legs' taker fees
+           in and out, and crossing both books again to get out — is at least
+           the entry threshold, assuming the spread returns to the center
+  leave    when the mid spread is back at the center (revert), has moved
+           stop_bps further against the position (stop), or max_hold passed
+  re-arm   after a stop, only once the mid spread has been back at the center:
+           a level shift otherwise stops out again on every tick
+
+Decisions use the books of `lag` ticks ago and fill at the current tick's
+depth-walked prices, so nothing trades on a quote it could not have reached.
+Funding is not modelled.
+"""
+from __future__ import annotations
+
+import math
+from bisect import bisect_left, insort
+from collections import Counter, deque
+from dataclasses import dataclass
+from typing import Optional
+
+Level = tuple[float, float]
+Quote = tuple[float, float, float, float]   # best bid, best ask, sell fill, buy fill
+
+
+@dataclass(frozen=True)
+class Params:
+    notional: float = 2000.0    # USD per leg
+    interval: int = 10          # seconds between ticks
+    window: int = 7200          # seconds of history behind the center
+    min_fill: float = 0.5       # share of the window that must hold data
+    exit_bps: float = 0.0       # leave when the mid deviation is within this
+    stop_bps: float = 30.0      # leave when the mid spread moved this far against
+    max_hold: int = 86400       # seconds
+    lag: int = 1                # ticks between seeing a book and trading it
+    max_age_ms: int = 5000      # older books are not quotes
+
+
+@dataclass(frozen=True)
+class Round:
+    t_in: int
+    t_out: int
+    side: int          # -1 short A / long B, +1 long A / short B
+    pnl_bps: float     # net of fees, on one leg's notional
+    reason: str        # revert | stop | time | open (still held when data ended)
+
+
+@dataclass
+class Spreads:
+    t: list[int]
+    mid: list[float]
+    sell: list[float]               # executable: sell A, buy B
+    buy: list[float]                # executable: buy A, sell B
+    center: list[Optional[float]]   # None while the window is too empty
+
+
+def vwap(levels: list[Level], usd: float) -> Optional[float]:
+    """Average price of trading `usd` into best-first levels; None if they run out."""
+    got = qty = 0.0
+    for px, sz in levels:
+        take = min(sz, (usd - got) / px)
+        got += take * px
+        qty += take
+        if got >= usd * (1 - 1e-9):
+            return got / qty
+    return None
+
+
+def quote(bids: list[Level], asks: list[Level], usd: float) -> Optional[Quote]:
+    if not bids or not asks or bids[0][0] >= asks[0][0]:
+        return None
+    sell, buy = vwap(bids, usd), vwap(asks, usd)
+    return None if sell is None or buy is None else (bids[0][0], asks[0][0], sell, buy)
+
+
+def _median(ordered: list[float]) -> float:
+    n = len(ordered)
+    return ordered[n // 2] if n % 2 else (ordered[n // 2 - 1] + ordered[n // 2]) / 2
+
+
+def spreads(a: dict[int, Quote], b: dict[int, Quote], p: Params) -> Spreads:
+    out = Spreads([], [], [], [], [])
+    window: deque[tuple[int, float]] = deque()
+    ordered: list[float] = []
+    need = p.min_fill * p.window / p.interval
+    for t in sorted(a.keys() & b.keys()):
+        qa, qb = a[t], b[t]
+        while window and window[0][0] <= t - p.window:
+            del ordered[bisect_left(ordered, window.popleft()[1])]
+        mid = 1e4 * math.log((qa[0] + qa[1]) / (qb[0] + qb[1]))
+        out.t.append(t)
+        out.mid.append(mid)
+        out.sell.append(1e4 * math.log(qa[2] / qb[3]))
+        out.buy.append(1e4 * math.log(qa[3] / qb[2]))
+        out.center.append(_median(ordered) if len(ordered) >= need else None)  # past ticks only
+        window.append((t, mid))
+        insort(ordered, mid)
+    return out
+
+
+def _close_pnl(side: int, ea: float, eb: float, qa: Quote, qb: Quote) -> float:
+    """Gross bps on one leg's notional from closing now a position opened at ea / eb."""
+    if side < 0:
+        return 1e4 * ((ea - qa[3]) / ea + (qb[2] - eb) / eb)
+    return 1e4 * ((qa[2] - ea) / ea + (eb - qb[3]) / eb)
+
+
+def simulate(a: dict[int, Quote], b: dict[int, Quote], s: Spreads, entry_bps: float,
+             fee_rt_bps: float, p: Params) -> list[Round]:
+    rounds: list[Round] = []
+    side, ea, eb, t_in, mid_in = 0, 0.0, 0.0, 0, 0.0
+    stopped = 0        # side of the last stop; 0 = free to enter
+    max_gap = (p.lag + 2) * p.interval
+    for i in range(p.lag, len(s.t)):
+        k, t = i - p.lag, s.t[i]          # decide on tick k, trade on tick i
+        if t - s.t[k] > max_gap:
+            continue                      # the book we decided on is gone by now
+        center = s.center[k]
+        if side == 0:
+            if center is None:
+                continue
+            if stopped:
+                if (s.mid[k] - center) * -stopped <= p.exit_bps:
+                    stopped = 0
+                continue
+            cross = s.buy[k] - s.sell[k]   # mid..fill going in, plus the same coming out
+            if s.mid[k] - center - cross - fee_rt_bps >= entry_bps:
+                side, ea, eb = -1, a[t][2], b[t][3]
+            elif center - s.mid[k] - cross - fee_rt_bps >= entry_bps:
+                side, ea, eb = 1, a[t][3], b[t][2]
+            if side:
+                t_in, mid_in = t, s.mid[i]
+            continue
+        if s.t[k] < t_in:
+            continue
+        away = (s.mid[k] - center) * -side if center is not None else None
+        reason = ("revert" if away is not None and away <= p.exit_bps else
+                  "stop" if (s.mid[k] - mid_in) * -side >= p.stop_bps else
+                  "time" if s.t[k] - t_in >= p.max_hold else None)
+        if reason:
+            rounds.append(Round(t_in, t, side, _close_pnl(side, ea, eb, a[t], b[t]) - fee_rt_bps, reason))
+            side, stopped = 0, side if reason == "stop" else 0
+    if side:
+        t = s.t[-1]
+        rounds.append(Round(t_in, t, side, _close_pnl(side, ea, eb, a[t], b[t]) - fee_rt_bps, "open"))
+    return rounds
+
+
+def describe(s: Spreads, p: Params) -> dict:
+    """What the spread looked like, before any trading rule."""
+    devs = sorted(m - c for m, c in zip(s.mid, s.center) if c is not None)
+    pct = lambda q: devs[min(len(devs) - 1, int(q * len(devs)))] if devs else None  # noqa: E731
+    return {
+        "hours": len(s.t) * p.interval / 3600,
+        "level": _median(sorted(s.mid)) if s.mid else None,
+        "dev_std": math.sqrt(sum(d * d for d in devs) / len(devs)) if devs else None,
+        "dev_low": pct(0.01), "dev_high": pct(0.99),
+        "cross": _median(sorted(y - x for x, y in zip(s.sell, s.buy))) if s.t else None,
+    }
+
+
+def summarize(rounds: list[Round], hours: float, p: Params) -> dict:
+    usd = [r.pnl_bps / 1e4 * p.notional for r in rounds]
+    return {
+        "rounds": len(rounds),
+        "wins": sum(u > 0 for u in usd),
+        "usd": sum(usd),
+        "usd_day": sum(usd) / hours * 24 if hours else 0.0,
+        "worst_usd": min(usd, default=0.0),
+        "hold_min": sum(r.t_out - r.t_in for r in rounds) / len(rounds) / 60 if rounds else 0.0,
+        "exits": dict(Counter(r.reason for r in rounds)),
+    }

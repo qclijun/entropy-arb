@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Record raw order books for every contract listed on two or more venues.
+
+Public data only: no credentials, no orders. Every `--interval` seconds, on
+the wall-clock grid, one row per market goes to `--out` in the format
+described in entropy_arb/cross/store.py. Markets come from live discovery
+plus record/aliases.yaml and are re-checked every `--rediscover` seconds.
+
+    .venv/bin/python tools/xcollect.py               # collect until stopped
+    .venv/bin/python tools/xcollect.py --discover    # print the universe and exit
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import fcntl
+import logging
+import signal
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+import aiohttp
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from entropy_arb.cross import store, venues  # noqa: E402
+from entropy_arb.cross.symbols import Market, canon, groups, load_aliases, pairs  # noqa: E402
+
+log = logging.getLogger("xcollect")
+FRESH_MS = 5000
+
+
+async def universe(session: aiohttp.ClientSession) -> tuple[list[Market], dict, list[Market]]:
+    """(markets worth recording, their groups, every listing found)."""
+    found = await venues.discover(session)
+    by_symbol = groups(found, load_aliases())   # re-read: aliases can change while running
+    return [m for ms in by_symbol.values() for m in ms], by_symbol, found
+
+
+def print_universe(markets: list[Market], by_symbol: dict, found: list[Market]) -> None:
+    listed, kept = Counter(m.venue for m in found), Counter(m.venue for m in markets)
+    print(f"{len(by_symbol)} symbols on 2+ venues, {len(markets)} markets, "
+          f"{sum(len(pairs(ms)) for ms in by_symbol.values())} pairs")
+    for venue in sorted(listed):
+        print(f"  {venue:12s} {kept[venue]:4d} of {listed[venue]:4d} listings have a counterpart")
+    aliases = load_aliases()
+    alone = sorted({canon(m.venue, m.base, aliases) for m in found} - set(by_symbol))
+    print(f"\n{len(alone)} symbols on one venue only (a missing alias would be here):")
+    print("  " + " ".join(alone))
+
+
+async def sample(session, markets: list[Market], feed_of: dict, args, stop: asyncio.Event) -> None:
+    """Write one row per market per tick until stopped or the universe changes."""
+    ids = {m.id for m in markets}
+    params = {"interval": args.interval, "depth_usd": args.depth_usd, "max_levels": args.max_levels}
+    day, recheck, chores = None, time.time() + args.rediscover, set()
+    while not stop.is_set():
+        now = time.time()
+        tick = (int(now) // args.interval + 1) * args.interval
+        try:
+            await asyncio.wait_for(stop.wait(), tick - now)
+            return
+        except asyncio.TimeoutError:
+            pass
+        rows, live = [], Counter()
+        for n, m in enumerate(markets):
+            got = feed_of[m.id].snapshot(m, time.time())
+            if got is None:
+                rows.append((m.id, -1, [], []))
+            else:
+                age, bids, asks = got
+                rows.append((m.id, age, store.trim(bids, args.depth_usd, args.max_levels),
+                             store.trim(asks, args.depth_usd, args.max_levels)))
+                live[m.venue] += bool(bids and asks and age < FRESH_MS)
+            if n % 50 == 49:
+                await asyncio.sleep(0)   # keep the sockets draining while we walk books
+        today = store.day_of(tick)
+        if today != day:
+            store.write_manifest(args.out, today, markets, params)
+            chore = asyncio.create_task(asyncio.to_thread(store.compress_past, args.out, today))
+            chores.add(chore)
+            chore.add_done_callback(chores.discard)
+            day = today
+        await asyncio.to_thread(store.append, args.out, tick, rows)
+        if tick % 60 == 0:
+            total = Counter(m.venue for m in markets)
+            log.info("two-sided fresh books: %s", "  ".join(
+                f"{v} {live[v]}/{total[v]}" for v in sorted(total)))
+        if time.time() >= recheck:
+            recheck = time.time() + args.rediscover
+            try:
+                fresh, _, _ = await universe(session)
+            except Exception as e:      # keep what we have; a venue's API blip is not a delisting
+                log.warning("rediscovery failed, keeping the current universe: %r", e)
+                continue
+            if {m.id for m in fresh} != ids:
+                log.info("universe changed (%d -> %d markets) — restarting feeds", len(ids), len(fresh))
+                return
+
+
+async def collect(args) -> None:
+    stop = asyncio.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    async with aiohttp.ClientSession() as session:
+        while not stop.is_set():
+            try:
+                markets, by_symbol, _ = await universe(session)
+            except Exception as e:
+                # shortcut: one venue's API being down blocks startup, switch to
+                # per-venue degradation if that ever lasts longer than a blip.
+                log.warning("discovery failed, retrying in 30s: %r", e)
+                await asyncio.wait([asyncio.create_task(stop.wait())], timeout=30)
+                continue
+            log.info("recording %d markets, %d symbols, %d pairs", len(markets), len(by_symbol),
+                     sum(len(pairs(ms)) for ms in by_symbol.values()))
+            feed_of = venues.feeds_for(markets)
+            running = [asyncio.create_task(f.run()) for f in set(feed_of.values())]
+            try:
+                await sample(session, markets, feed_of, args, stop)
+            finally:
+                for task in running:
+                    task.cancel()
+                await asyncio.gather(*running, return_exceptions=True)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--out", type=Path, default=ROOT / "logs" / "xbooks")
+    ap.add_argument("--interval", type=int, default=10, help="seconds between samples")
+    ap.add_argument("--depth-usd", type=float, default=25000,
+                    help="keep levels until a side holds this much notional")
+    ap.add_argument("--max-levels", type=int, default=venues.LEVELS)
+    ap.add_argument("--rediscover", type=int, default=3600, help="seconds between universe checks")
+    ap.add_argument("--discover", action="store_true", help="print the universe and exit")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    if args.discover:
+        async def show() -> None:
+            async with aiohttp.ClientSession() as session:
+                print_universe(*await universe(session))
+        asyncio.run(show())
+        return
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    with (args.out / ".lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(f"another collector is already writing to {args.out}")
+        asyncio.run(collect(args))
+
+
+if __name__ == "__main__":
+    main()
