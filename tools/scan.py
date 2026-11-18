@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Read-only opportunity scanner: Entropy (Hyperliquid `io` dex) vs the
-supported hedge venues (Lighter mainnet, Lighter Robinhood, trade.xyz).
+supported hedge venues (Lighter mainnet, Lighter Robinhood, trade.xyz, Arcus).
 
 Discovers the eligible market universe from each venue's public catalog,
-streams both legs' order books over the official websockets, and samples the
+streams both legs' order books over the official websockets (Arcus: REST
+polling), and samples the
 executable net edge (fees on BOTH legs included) at one or more USD notionals
 across several rounds. It ranks candidates but never sends orders.
 
@@ -40,6 +41,20 @@ LIGHTER_PROFILES = {
                    "wss://api.rh.lighter.xyz/stream?readonly=true"),
 }
 
+ARCUS_API = "https://api.arcus.xyz/v1"
+ARCUS_POLL_SEC = 2.0
+
+# Same contract, different ticker per venue -> canonical name.
+# OAI vs OPENAI showed a persistent ~375bp level gap on 2026-11-16: its "edge"
+# here is a basis, not a convergent arbitrage.
+ALIASES = {"OAI": "OPENAI", "ANTH": "ANTHROPIC"}
+
+
+def canon(name: str) -> str:
+    base = name.split(":", 1)[-1]          # 'io:NVDA' -> 'NVDA'
+    return ALIASES.get(base, base)
+
+
 # taker fees, bps per leg (entropy: Growth Mode ~0.9bps, verified 2026-10-17)
 FEE_ENTROPY_BPS = 0.9
 FEE_BY_HEDGE = {"lighter": 0.0, "lighter-rh": 0.0, "tradexyz": 1.0}
@@ -73,26 +88,43 @@ async def lighter_catalog(session: aiohttp.ClientSession, api_url: str) -> dict:
     return out
 
 
+async def arcus_catalog(session: aiohttp.ClientSession) -> dict:
+    """canonical symbol -> (market name, tier-0 taker fee bps)."""
+    async with session.get(ARCUS_API + "/markets",
+                           timeout=aiohttp.ClientTimeout(total=15)) as r:
+        r.raise_for_status()
+        raw = await r.json()
+    return {canon(m["baseAsset"]): (m["marketDisplayName"], m["effectiveTakerFeePpm"] / 100)
+            for m in raw["markets"] if m.get("status") == "ONLINE"}
+
+
 @dataclass
 class Pair:
     hedge: str            # venue key
     symbol: str
     hl_coin: str          # e.g. 'io:SNDK'
-    lighter_market: int | None = None   # None for tradexyz
+    lighter_market: int | None = None   # None for tradexyz / arcus
+    hedge_coin: str | None = None       # 'xyz:NVDA' or 'NVDA-USD'
+    fee_bps: float | None = None        # per-market hedge fee; None -> FEE_BY_HEDGE
 
 
 async def discover(session: aiohttp.ClientSession) -> list[Pair]:
     io, xyz = await asyncio.gather(hl_meta(session, "io"),
                                    hl_meta(session, "xyz"))
     cats = {k: await lighter_catalog(session, v[0]) for k, v in LIGHTER_PROFILES.items()}
-    io_syms = {a["name"] for a in io}
+    arcus = await arcus_catalog(session)
+    io_c = {canon(a["name"]): a["name"] for a in io}   # HL names carry the dex prefix
     pairs: list[Pair] = []
     for hedge, cat in cats.items():
-        for sym in sorted(io_syms & set(cat)):
-            pairs.append(Pair(hedge, sym, f"io:{sym}", cat[sym]))
-    xyz_syms = {a["name"] for a in xyz}
-    for sym in sorted(io_syms & xyz_syms):
-        pairs.append(Pair("tradexyz", sym, f"io:{sym}"))
+        cat_c = {canon(s): mid for s, mid in cat.items()}
+        for sym in sorted(io_c.keys() & cat_c.keys()):
+            pairs.append(Pair(hedge, sym, io_c[sym], cat_c[sym]))
+    xyz_c = {canon(a["name"]): a["name"] for a in xyz}
+    for sym in sorted(io_c.keys() & xyz_c.keys()):
+        pairs.append(Pair("tradexyz", sym, io_c[sym], hedge_coin=xyz_c[sym]))
+    for sym in sorted(io_c.keys() & arcus.keys()):
+        name, fee = arcus[sym]
+        pairs.append(Pair("arcus", sym, io_c[sym], hedge_coin=name, fee_bps=fee))
     return pairs
 
 
@@ -108,12 +140,15 @@ class Scanner:
         self.pairs = pairs
         self.entropy: dict[str, OrderBook] = {}      # hl_coin -> book
         self.lighter: dict[tuple[str, int], OrderBook] = {}  # (hedge, id) -> book
+        self.arcus: dict[str, OrderBook] = {}        # market name -> book
         self.stop = asyncio.Event()
 
     async def run_feeds(self) -> list:
         tasks = []
         hl_session = aiohttp.ClientSession()
-        for coin in sorted({p.hl_coin for p in self.pairs}):
+        hl_coins = {p.hl_coin for p in self.pairs} | {
+            p.hedge_coin for p in self.pairs if p.hedge == "tradexyz"}
+        for coin in sorted(hl_coins):
             book = OrderBook()
             self.entropy[coin] = book
             tasks.append(asyncio.create_task(
@@ -131,7 +166,25 @@ class Scanner:
                     LighterBookFeed(f"{hedge}:{p.symbol}", ws, p.lighter_market,
                                     book, lambda: None).run(self.stop),
                     name=f"lt-{hedge}-{p.symbol}"))
+        for p in self.pairs:
+            if p.hedge == "arcus":
+                book = self.arcus[p.hedge_coin] = OrderBook()
+                tasks.append(asyncio.create_task(
+                    self.poll_arcus(p.hedge_coin, book), name=f"arcus-{p.symbol}"))
         return tasks
+
+    async def poll_arcus(self, market: str, book: OrderBook) -> None:
+        async with aiohttp.ClientSession() as s:
+            while not self.stop.is_set():
+                try:
+                    async with s.get(f"{ARCUS_API}/l2OrderBook/{market}",
+                                     params={"nLevels": 100},
+                                     timeout=aiohttp.ClientTimeout(total=10)) as r:
+                        r.raise_for_status()
+                        book.apply_ondo(await r.json())   # same [[px, sz]] snapshot shape
+                except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                    print(f"  arcus {market}: {e!r}", flush=True)
+                await asyncio.sleep(ARCUS_POLL_SEC)
 
 
 # ------------------------------------------------------------------- edges
@@ -190,7 +243,7 @@ async def main() -> None:
     print(f"eligible universe: {len(pairs)} pairs")
     for p in pairs:
         print(f"  {p.symbol:10s} hedge={p.hedge:10s} entropy={p.hl_coin} "
-              f"lighter_id={p.lighter_market}")
+              f"market={p.lighter_market or p.hedge_coin} fee={p.fee_bps}")
 
     scanner = Scanner(pairs)
     tasks = await scanner.run_feeds()
@@ -198,9 +251,9 @@ async def main() -> None:
     deadline = time.time() + args.warmup
     while time.time() < deadline:
         await asyncio.sleep(2)
-        ready = sum(b.ready for b in list(scanner.entropy.values())
-                    + list(scanner.lighter.values()))
-        total = len(scanner.entropy) + len(scanner.lighter)
+        books = [*scanner.entropy.values(), *scanner.lighter.values(),
+                 *scanner.arcus.values()]
+        ready, total = sum(b.ready for b in books), len(books)
         print(f"  books ready: {ready}/{total}", flush=True)
         if ready >= total:
             break
@@ -213,11 +266,13 @@ async def main() -> None:
             e_book = scanner.entropy.get(p.hl_coin)
             if p.lighter_market is not None:
                 h_book = scanner.lighter.get((p.hedge, p.lighter_market))
+            elif p.hedge == "arcus":
+                h_book = scanner.arcus.get(p.hedge_coin)
             else:
-                h_book = scanner.entropy.get(f"xyz:{p.symbol}")
+                h_book = scanner.entropy.get(p.hedge_coin)
             if not e_book or not h_book or not (e_book.ready and h_book.ready):
                 continue
-            hfee = FEE_BY_HEDGE[p.hedge]
+            hfee = FEE_BY_HEDGE[p.hedge] if p.fee_bps is None else p.fee_bps
             key = f"{p.symbol}/{p.hedge}"
             slot = samples.setdefault(key, {"buy_entropy": {n: [] for n in notionals},
                                             "sell_entropy": {n: [] for n in notionals}})
