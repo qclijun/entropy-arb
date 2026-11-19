@@ -142,6 +142,20 @@ def test_lighter_round_trip_books_the_fill_and_flattens(cfg):
     assert ledger.events("cursor")
 
 
+def test_lighter_round_trip_waits_for_trades_listed_after_the_order_ends(cfg):
+    # live 2026-11-20: /trades listed the IOC fills a few seconds after the order ended
+    venue = sim(cfg, HEDGE, "sim_hedge", "lighter")
+    venue.taker_rest_delay = 3.0
+
+    async def tick(dt):
+        venue.now += dt
+
+    ledger = Ledger(":memory:")
+    checks = run(live_gate.lighter_round_trip(venue, ledger, cfg, sleep=tick))
+    assert [check.status for check in checks] == [PASS] * len(checks), checks
+    assert ledger.inventory(HEDGE, venue.name) == 0
+
+
 def test_lighter_thin_top_is_reported_as_a_partial_fill(cfg):
     # the IOC can only take $5 while the gate asks for at least $10
     venue = sim(cfg, HEDGE, "sim_hedge", "lighter", top=5.0)
@@ -230,9 +244,16 @@ def test_a_gate_ledger_must_start_empty(tmp_path):
         live_gate.main(["--gate", live_gate.GATE_ONDO, "--dry-run", "--ledger", str(path)])
 
 
-def test_lighter_gate_requires_an_explicit_live_confirmation(tmp_path):
+@pytest.mark.parametrize("gate", [live_gate.GATE_LIGHTER, live_gate.GATE_ONDO_LIVE])
+def test_real_money_gates_require_an_explicit_live_confirmation(tmp_path, gate):
     with pytest.raises(SystemExit, match="confirm-live"):
-        live_gate.main(["--gate", live_gate.GATE_LIGHTER, "--ledger", str(tmp_path / "g.db")])
+        live_gate.main(["--gate", gate, "--ledger", str(tmp_path / "g.db")])
+
+
+def test_the_production_ondo_gate_never_runs_the_dead_man_check(tmp_path, capsys):
+    assert live_gate.main(["--gate", live_gate.GATE_ONDO_LIVE, "--dry-run",
+                           "--ledger", str(tmp_path / "g.db")]) == 0
+    assert "production: left to the sandbox gate" in capsys.readouterr().out
 
 
 def test_the_sandbox_gate_refuses_production_urls_on_both_streams():

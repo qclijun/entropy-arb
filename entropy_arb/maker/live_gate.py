@@ -8,6 +8,9 @@ venue behaviours the simulation cannot prove.
     # Ondo sandbox (sandbox keys only; refuses a production base or WS URL)
     python -m entropy_arb.maker.live_gate --gate ondo-sandbox
 
+    # Ondo production, the same checks minus the dead-man switch (needs --confirm-live)
+    python -m entropy_arb.maker.live_gate --gate ondo-min --confirm-live
+
     # Lighter mainnet, a real $10 round trip (needs --confirm-live)
     python -m entropy_arb.maker.live_gate --gate lighter-min --confirm-live
 
@@ -50,6 +53,7 @@ from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, OPEN, REJECTED_
 from entropy_arb.maker.venue_ondo import (SANDBOX_BASE, OndoCredentials, OndoRest, OndoVenue)
 
 GATE_ONDO = "ondo-sandbox"
+GATE_ONDO_LIVE = "ondo-min"  # production: real $10 IOC round trip, no dead-man test
 GATE_LIGHTER = "lighter-min"
 PASS, FAIL, SKIP = "PASS", "FAIL", "SKIP"
 GATE_NOTIONAL_USD = 10.0  # the spec's $10 IOC; sized with the venue minimums as a floor
@@ -112,7 +116,7 @@ async def _wait(probe: Callable[[], Awaitable[Any]], done: Callable[[Any], bool]
 async def ondo_sandbox(venue: Venue, hedge: Venue, ledger: Ledger, cfg: Dict[str, Any],
                        *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                        book_timeout: float = 60.0,
-                       dead_man_wait: float = 25.0) -> List[Check]:
+                       dead_man_wait: float = 25.0, dead_man: bool = True) -> List[Check]:
     """Spec 7.1 gate 2. Venues must be loaded (`load()`); `ledger` should be fresh."""
     market = cfg["maker"]["market"]
     tag = f"gate{int(time.time())}"
@@ -134,7 +138,9 @@ async def ondo_sandbox(venue: Venue, hedge: Venue, ledger: Ledger, cfg: Dict[str
                             "cancel all -> pull fills -> strict reconcile; ledger = venue"))
         checks.append(await _post_only_check(venue, market, cfg, live, tag))
         checks.append(await _close_target_check(core, venue, ledger, market, cfg, sleep))
-        if live:
+        if not dead_man:
+            checks.append(Check("dead-man switch", SKIP, "production: left to the sandbox gate"))
+        elif live:
             checks.append(await _dead_man_check(venue, market, cfg, stop, tasks, sleep,
                                                 dead_man_wait, tag))
         else:
@@ -155,7 +161,8 @@ async def _post_only_check(venue: Venue, market: str, cfg: Dict[str, Any], live:
     mid, ask = book.mid(), book.best_ask()
     if mid is None or ask is None:
         return Check("post-only reject", FAIL, "no two-sided book to place against")
-    px = meta.round_px(ask, up=True)  # at the ask: a post-only buy must cross and be refused
+    # 10 bp through the ask: live, a quote at the cached ask rested once the ask ticked up
+    px = meta.round_px(ask * 1.001, up=True)
     coid = f"{cfg['maker']['instance']}-{tag}-postonly"
     result, error = await _place(venue, OrderRequest(coid, market, "buy", px,
                                                      _gate_qty(meta, mid), post_only=True))
@@ -302,6 +309,9 @@ async def lighter_round_trip(venue: Venue, ledger: Ledger, cfg: Dict[str, Any], 
         bought = ledger.inventory(market, venue.name)
         checks.append(Check("fill booked", PASS if abs(bought) >= qty - meta.qty_step / 2 else FAIL,
                             f"ledger position after the open: {bought:g}"))
+        if abs(bought) < meta.qty_step / 2:  # nothing booked: flatten what the venue holds
+            await _flatten(venue, market, cfg, abs(await venue.position(market)))
+            return checks
 
         close_coid = f"{instance}-{tag}-sell"
         result, error = await _place(venue, OrderRequest(close_coid, market, "sell", close_px,
@@ -328,10 +338,16 @@ async def lighter_round_trip(venue: Venue, ledger: Ledger, cfg: Dict[str, Any], 
 
 async def _settle(venue: Venue, hedger: Hedger, coid: str, timeout: float,
                   sleep: Callable[[float], Awaitable[None]]) -> None:
-    """Wait for an IOC to be terminal, then book its fill through the core's pull path."""
-    await _wait(lambda: venue.query_order(coid),
-                lambda st: st is not None and st.state != OPEN, timeout, sleep)
-    await hedger.sync_fills()
+    """Wait for an IOC to be terminal and its fill booked through the core's pull path."""
+    st, _ = await _wait(lambda: venue.query_order(coid),
+                        lambda st: st is not None and st.state != OPEN, timeout, sleep)
+
+    async def booked() -> float:  # live Lighter lists trades a few seconds after the order ends
+        await hedger.sync_fills()
+        return hedger.ledger.filled(venue.name, coid)
+
+    half = venue.meta(hedger.market).qty_step / 2
+    await _wait(booked, lambda q: st is None or q >= st.filled_qty - half, timeout, sleep)
 
 
 def render(report: GateReport) -> str:
@@ -359,10 +375,10 @@ def _sim_venue(market: str, meta: Dict[str, Any], name: str, price: float) -> Si
 async def _dry_run(gate: str, cfg: Dict[str, Any], ledger: Ledger,
                    price: float) -> List[Check]:
     market, hedge_market = cfg["maker"]["market"], cfg["hedge"]["market"]
-    if gate == GATE_ONDO:
+    if gate in (GATE_ONDO, GATE_ONDO_LIVE):
         ondo = _sim_venue(market, cfg["sim"], "ondo", price)
         hedge = _sim_venue(hedge_market, cfg["sim_hedge"], "lighter", price)
-        return await ondo_sandbox(ondo, hedge, ledger, cfg)
+        return await ondo_sandbox(ondo, hedge, ledger, cfg, dead_man=gate == GATE_ONDO)
     return await lighter_round_trip(_sim_venue(hedge_market, cfg["sim_hedge"], "lighter", price),
                                     ledger, cfg)
 
@@ -376,17 +392,19 @@ def require_sandbox(creds: OndoCredentials) -> None:
 
 
 async def _live(gate: str, cfg: Dict[str, Any], ledger: Ledger) -> List[Check]:
-    if gate == GATE_ONDO:
+    if gate in (GATE_ONDO, GATE_ONDO_LIVE):
+        sandbox = gate == GATE_ONDO
         try:
-            creds = OndoCredentials.from_env(sandbox=True)
+            creds = OndoCredentials.from_env(sandbox=sandbox)
         except RuntimeError as exc:
             raise SystemExit(str(exc)) from exc
-        require_sandbox(creds)
+        if sandbox:
+            require_sandbox(creds)
         async with aiohttp.ClientSession() as session:
             ondo = OndoVenue(OndoRest(creds, session=session), cfg["maker"]["market"])
             await ondo.load()
             hedge = _sim_venue(cfg["hedge"]["market"], cfg["sim_hedge"], "lighter", 1000.0)
-            return await ondo_sandbox(ondo, hedge, ledger, cfg)
+            return await ondo_sandbox(ondo, hedge, ledger, cfg, dead_man=sandbox)
 
     # the adapter import stays here so a dry run never loads the Lighter config
     from entropy_arb.maker.venue_lighter import LighterHedgeVenue
@@ -414,12 +432,12 @@ def _default_ledger(gate: str) -> str:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--gate", choices=(GATE_ONDO, GATE_LIGHTER), required=True)
+    parser.add_argument("--gate", choices=(GATE_ONDO, GATE_ONDO_LIVE, GATE_LIGHTER), required=True)
     parser.add_argument("--config", default="maker.example.yaml")
     parser.add_argument("--dry-run", action="store_true",
                         help="run the checks on the simulator; no credentials, no orders")
     parser.add_argument("--confirm-live", action="store_true",
-                        help="required for the Lighter gate: it places a real $10 round trip")
+                        help="required for lighter-min / ondo-min: they place a real $10 round trip")
     parser.add_argument("--ledger", help="gate ledger path (default: logs/live-gate-*.db)")
     parser.add_argument("--price", type=float, default=1000.0,
                         help="mid for the dry-run simulator")
@@ -429,7 +447,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.dry_run and args.price <= 0:
         raise SystemExit("--price must be positive")
-    if args.gate == GATE_LIGHTER and not args.dry_run and not args.confirm_live:
+    if args.gate in (GATE_LIGHTER, GATE_ONDO_LIVE) and not args.dry_run and not args.confirm_live:
         raise SystemExit("--confirm-live is required: this gate places a real $10 round trip")
     cfg, _ = load_maker_config(args.config)
     ledger_path = args.ledger or _default_ledger(args.gate)

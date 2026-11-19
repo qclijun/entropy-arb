@@ -24,7 +24,8 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.strategy import Desired, Quote
 from entropy_arb.maker.venue import (ACCEPTED, FILLED, LOST, OPEN, RATE_LIMITED, REJECTED,
-                                     TERMINAL, UNKNOWN, Fill, OrderRequest, Venue, VenueError)
+                                     TERMINAL, UNKNOWN, Fill, OrderRequest, Venue, VenueError,
+                                     coid_part)
 
 LIVE, PARTIAL, CANCEL_PENDING = "live", "partial", "cancel_pending"
 
@@ -121,7 +122,7 @@ class Lifecycle:
 
     async def _place(self, side: str, want: Quote) -> None:
         self._seq += 1
-        coid = f"{self.instance}-{self.market}-{side}-{self._seq}"
+        coid = f"{self.instance}-{coid_part(self.market)}-{side}-{self._seq}"
         self._log("intent", coid, action="place", side=side, px=want.px, qty=want.qty,
                   reduce_only=want.reduce_only)
         try:

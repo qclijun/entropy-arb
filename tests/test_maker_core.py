@@ -2,6 +2,7 @@
 import asyncio
 import datetime
 import os
+import re
 import sys
 
 import pytest
@@ -307,6 +308,9 @@ def test_l3_with_both_venues_tradable_closes_both_legs():
     (ct,) = w.ledger.events("close_target")
     assert (ct["target"], ct["hedge_tradable"]) == (0.0, True)
     assert w.held(w.ondo, M) == 0.0 and unwinds(w)
+    # live 2026-11-20: Ondo refused every coid carrying the '.' of 'SNDK-USD.P'
+    assert all(re.fullmatch(r"[A-Za-z0-9-]+", e["coid"]) for e in w.ledger.events("intent")
+               if e["venue"] == "ondo")
     w.step(312.0)                                 # Lighter follows the unwind back to flat
     assert w.held(w.lighter, H) == 0.0 and w.booked("lighter", H) == 0.0
 

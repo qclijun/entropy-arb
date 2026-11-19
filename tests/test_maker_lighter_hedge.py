@@ -219,13 +219,15 @@ def test_the_hedger_switches_between_sim_and_lighter_without_core_changes():
         h = Hedger(venue_obj, led, MARKET, "t1", clock=lambda: 100.0,
                    slip_bps=5.0, unknown_window_sec=10.0)
         await h.step(0.5)
+        await h.step(0.5)
         return led
 
     base = Base()
     adapter = LighterHedgeVenue(base, MARKET)
     led = asyncio.run(drive(adapter))
     assert [(e["venue"], e["kind"]) for e in led.events("intent")] == [("lighter", "intent")]
-    assert any(e["kind"] == "order_final" for e in led.events())
+    # filled per the order, but /trades lists nothing yet: held pending, never resent
+    assert not any(e["kind"] == "order_final" for e in led.events())
 
     sim = SimVenue({MARKET: MarketMeta(0.0001, 10.0, 0.01, 0.0035)}, name="lighter")
     sim.now = 100.0

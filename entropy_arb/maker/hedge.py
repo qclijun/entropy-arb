@@ -20,7 +20,7 @@ from typing import Any, Awaitable, Callable, NamedTuple, Optional
 from entropy_arb.book import floor_step
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.venue import (LOST, RATE_LIMITED, TERMINAL, UNKNOWN, OrderRequest, Venue,
-                                     VenueError)
+                                     VenueError, coid_part)
 
 
 class _Sent(NamedTuple):
@@ -83,8 +83,14 @@ class Hedger:
             return True
         if st is None or st.state not in TERMINAL:
             return False
+        step = self.venue.meta(self.market).qty_step
+        # the venue reports an order terminal before its trades are listed (live Lighter):
+        # clearing now would resend the diff; past the window reconcile owns the gap
+        if self.ledger.filled(self.venue.name, coid) < st.filled_qty - step / 2 \
+                and self.clock() < deadline:
+            return False
         self._log("order_final", coid, state=st.state, filled=st.filled_qty)
-        short = st.filled_qty < qty - self.venue.meta(self.market).qty_step / 2
+        short = st.filled_qty < qty - step / 2
         self._wait_book_after = book_ts if short else None
         self._pending = None
         return True
@@ -108,7 +114,7 @@ class Hedger:
         px = meta.round_px(mid * (1 + (1 if side == "buy" else -1) * self.slip_bps / 1e4),
                            up=side != "buy")
         self._seq += 1
-        coid = f"{self.instance}-{self.market}-{self.tag}-{self._seq}"
+        coid = f"{self.instance}-{coid_part(self.market)}-{self.tag}-{self._seq}"
         self._log("intent", coid, action="place", side=side, px=px, qty=qty, ioc=True,
                   reduce_only=self.reduce_only, mid=mid, **note)  # mid: weekly slippage
         try:

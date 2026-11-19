@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Protocol, Tuple
 
@@ -45,6 +46,11 @@ class MarketMeta:
         """Snap to the tick grid; `up` rounds toward +inf (asks), else toward -inf (bids)."""
         ticks = round(px / self.price_tick, 6)  # absorb float noise before floor/ceil
         return round((math.ceil(ticks) if up else math.floor(ticks)) * self.price_tick, 10)
+
+
+def coid_part(text: str) -> str:
+    """Ondo client order IDs take letters, digits and '-' only ('SNDK-USD.P' was refused live)."""
+    return re.sub(r"[^A-Za-z0-9-]", "", text)
 
 
 @dataclass(frozen=True)

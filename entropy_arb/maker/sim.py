@@ -44,6 +44,7 @@ class SimVenue:
         self._limited = 0  # this many next contract calls answer 429
         self._errors = 0   # this many next place/cancel calls fail in transport
         self._rejects = 0  # this many next post-only placements are rejected
+        self.taker_rest_delay = 0.0  # taker fills reach REST after this (live Lighter lags)
         self._reject_side: Optional[str] = None
         self.margin = 0.0                       # injectable account state
         self.down_since: Optional[float] = None
@@ -225,7 +226,7 @@ class SimVenue:
                 levels[px] -= q
                 if levels[px] <= 0:
                     del levels[px]
-                self._fill(o, px, q)
+                self._fill(o, px, q, rest_delay=self.taker_rest_delay)
             o.state = FILLED if req.qty - o.filled < step / 2 else CANCELED
         return UNKNOWN if unknown else ACCEPTED
 

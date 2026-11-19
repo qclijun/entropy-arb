@@ -121,3 +121,15 @@ def test_rate_limited_ioc_waits_for_the_next_book():
     sim.set_top("SNDK", bid=999.9, ask=1000.1, notional=1e6, ts=60.0)
     run(h.step(0.5))
     assert held(led) == 0.5
+
+
+def test_terminal_order_waits_for_its_lagging_fill_instead_of_resending():
+    sim, led, h = setup()
+    sim.taker_rest_delay = 3.0                       # live Lighter: order ends before /trades lists it
+    run(h.step(0.5))
+    sim.set_top("SNDK", bid=999.9, ask=1000.1, notional=1e6, ts=1.0)
+    run(h.step(0.5))
+    assert len(sends(led)) == 1 and held(led) == 0.0 and h.has_unknown
+    sim.now = 3.0
+    run(h.step(0.5))
+    assert len(sends(led)) == 1 and held(led) == 0.5 and not h.has_unknown

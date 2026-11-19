@@ -116,6 +116,8 @@ class LighterHedgeVenue:
         self._subs.append(cb)  # fills are pulled by REST; pushes only wake the live loop
 
     async def place(self, req: OrderRequest) -> str:
+        if req.qty <= 0:  # live 2026-11-20: a zero-size reduce-only IOC filled the whole position
+            raise VenueError(f"lighter place: non-positive qty {req.qty}")
         coi = self.base._next_coi()  # one counter per venue, shared with the legacy path
         self._cois[req.coid] = coi
         self._by_coi[coi] = req.coid

@@ -11,7 +11,7 @@
 **Status:** ready-for-human
 
 - [ ] 沙盒四项逐项通过并留日志
-- [ ] Lighter $10 往返完成，账本与场所持仓一致，残余在容差内
+- [x] Lighter $10 往返完成，账本与场所持仓一致，残余在容差内（2026-11-20，ETH 代跑）
 
 ## 实现备注（2026-11-14）
 
@@ -49,3 +49,19 @@
 
 - 跳过本工单的沙盒四项与 Lighter $10 往返，直接用**小仓位实盘**（工单 17 机制验证参数，每侧 $2k）验证真实场所行为。原因：沙盒专用 key 与两所资金都要另行准备，而实盘小仓位同样能暴露适配层问题。
 - 风险与替代：`send_taker` 与成交回报路径将第一次就在实盘（$2k IOC）上跑；如果第一个周末出现适配层问题，按 7.4 停止条件暂停并复盘。工单 16 的检查项保持未勾选，工具（`live_gate.py`）保留，等有沙盒 key 时可随时补跑。
+
+## Lighter $10 往返实跑（2026-11-20）
+
+- SNDK（market_id=139）1 拆 8 拆股中、`status=inactive`，改用 ETH（market 0，最小名义 $10）代跑：配置副本 `.scratch/gate16/maker.eth.yaml`（仅 `hedge.market: ETH`）。主网账户 769904，抵押 $13。
+- **首跑 FAIL，暴露真实缺陷**：Lighter 订单先报终态，`/api/v1/trades` 几秒后才列出成交。`Hedger._settle` 见终态即清 pending，账本未入账 → 实盘核心下一步会按原差额**重复对冲**，之后对账补记 + 迟到成交还会双记。门工具同一竞态：开仓成交未入账，平仓腿下了 0 数量 reduce-only IOC，Lighter 竟把整仓平掉。
+- 修复：`Hedger._settle` 终态后须账本按该 coid 入账量追上 `filled_qty` 才结案（窗口 `unknown_window_sec` 内；超窗交给对账）；`live_gate._settle` 循环拉成交直到入账；门工具未入账时按场所持仓平仓而非下 0 单；`LighterHedgeVenue.place` 拒绝 qty ≤ 0。新增 `SimVenue.taker_rest_delay` 及两条回归测试；全量 342 passed。
+- 复跑：6 项全 PASS（开 0.0057 @1763.22 → 平 0.0057 @1760.56，残余 0，账本 = 场所），账本 `logs/live-gate-lighter-min-20261119T204438Z.db`。两次往返合计成本约 $0.0025，账户已平。
+- 仍未做：Ondo 沙盒四项（缺沙盒 key）。
+
+## Ondo 生产 $10 门（2026-11-20，用户选择代替沙盒）
+
+- 新增 `--gate ondo-min`（生产 key，必须 `--confirm-live`）：同沙盒流程，死人开关固定 SKIP（留给沙盒）。用 ETH-USD.P 代跑（SNDK 拆股），配置副本同上加 `maker.market: ETH-USD.P`。Ondo 生产账户 $11。
+- **首跑暴露阻断级缺陷**：Hedger / Lifecycle 的 coid 带 market（`sndk1-ETH-USD.P-unwind-1`），Ondo 报 `clientOrderID_chars_invalid` 拒收 `.`。生产 `SNDK-USD.P` 同样含 `.` → **实盘所有挂单与 L3 平仓都会被拒**。修复：`venue.coid_part()` 只留字母数字与 `-`，两处生成点使用；`test_maker_core` L3 用例断言 Ondo coid 合法（修复前失败）。遗留 0.006 ETH 已手动 reduce-only IOC 平掉。
+- 第二跑 post-only 项 FAIL：探测单挂在缓存卖价，卖价上跳一 tick 后正常挂住（已撤）。改为卖价 +10 bp。
+- 第三跑：book / startup / post-only reject / close-target IOC 全 PASS，死人开关 SKIP。账本 `logs/live-gate-ondo-min-20261119T212209Z.db`。三次合计手续费+滑点约 $0.045，账户已平。
+- 未覆盖：死人开关（需沙盒）；Hedger 对场所明确拒单（如 coid 非法）仍按 unknown 等满 `unknown_window_sec` 再重发，未区分确定性拒单。
