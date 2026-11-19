@@ -12,6 +12,7 @@ results can be injected.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Callable, Dict, List, Optional, Tuple
 
 from entropy_arb.book import OrderBook, floor_step
@@ -184,6 +185,10 @@ class SimVenue:
 
     def subscribe_fills(self, cb: Callable[[Fill], None]) -> None:
         self._subs.append(cb)
+
+    def start_tasks(self, stop: asyncio.Event,
+                    notify: Optional[Callable[[], None]] = None) -> List[asyncio.Task]:
+        return []
 
     async def place(self, req: OrderRequest) -> str:
         self._gate()

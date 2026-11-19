@@ -13,7 +13,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, RATE_LIMITED,  # noqa: E402
                                      REJECTED, REJECTED_POST_ONLY, UNKNOWN, OrderRequest)
-from entropy_arb.maker.venue_ondo import OndoCredentials, OndoRest, OndoVenue, sign_ws  # noqa: E402
+from entropy_arb.maker.venue_ondo import (DelayedPathRequired, LiquidationError,  # noqa: E402
+                                          OndoCredentials, OndoError, OndoRest, OndoVenue, sign_ws)
 
 MARKET = "SNDK-USD.P"
 TS = 1700000000000
@@ -65,6 +66,85 @@ def test_credentials_prefer_sandbox_specific_keys():
         "sandbox-key", "sandbox-secret", "https://api.ondoperps-sandbox.xyz")
 
 
+def test_credentials_production_mode_ignores_sandbox_and_defaults_to_prod_urls():
+    c = OndoCredentials.from_env({"ONDO_SANDBOX_API_KEY_ID": "sb-k",
+                                  "ONDO_SANDBOX_API_SECRET": "sb-s",
+                                  "ONDO_API_KEY_ID": "prod-k",
+                                  "ONDO_API_SECRET": "prod-s"},
+                                 sandbox=False)
+    assert (c.key_id, c.secret, c.base_url, c.ws_url) == (
+        "prod-k", "prod-s", "https://api.ondoperps.xyz", "wss://api.ondoperps.xyz/ws")
+    with pytest.raises(RuntimeError):
+        OndoCredentials.from_env({"ONDO_SANDBOX_API_KEY_ID": "sb-k",
+                                  "ONDO_SANDBOX_API_SECRET": "sb-s"},
+                                 sandbox=False)
+    for bad_url in (
+        {"ONDO_API_KEY_ID": "prod-k", "ONDO_API_SECRET": "prod-s",
+         "ONDO_BASE_URL": "https://api.ondoperps-sandbox.xyz"},
+        {"ONDO_API_KEY_ID": "prod-k", "ONDO_API_SECRET": "prod-s",
+         "ONDO_WS_URL": "wss://api.ondoperps-sandbox.xyz/ws"},
+    ):
+        with pytest.raises(RuntimeError):
+            OndoCredentials.from_env(bad_url, sandbox=False)
+
+
+def test_credentials_sandbox_mode_isolates_urls_and_refuses_prod():
+    c = OndoCredentials.from_env({"ONDO_SANDBOX_API_KEY_ID": "sb-k",
+                                  "ONDO_SANDBOX_API_SECRET": "sb-s",
+                                  "ONDO_BASE_URL": "https://api.ondoperps.xyz"},
+                                 sandbox=True)
+    assert (c.key_id, c.secret, c.base_url, c.ws_url) == (
+        "sb-k", "sb-s", "https://api.ondoperps-sandbox.xyz",
+        "wss://api.ondoperps-sandbox.xyz/ws")
+
+    explicit = OndoCredentials.from_env({"ONDO_API_KEY_ID": "sb-k2",
+                                         "ONDO_API_SECRET": "sb-s2",
+                                         "ONDO_BASE_URL": "https://api.ondoperps-sandbox.xyz"},
+                                        sandbox=True)
+    assert (explicit.key_id, explicit.base_url, explicit.ws_url) == (
+        "sb-k2", "https://api.ondoperps-sandbox.xyz", "wss://api.ondoperps-sandbox.xyz/ws")
+
+    for bad_env in (
+        {"ONDO_API_KEY_ID": "prod-k", "ONDO_API_SECRET": "prod-s"},
+        {"ONDO_API_KEY_ID": "prod-k", "ONDO_API_SECRET": "prod-s",
+         "ONDO_BASE_URL": "https://api.ondoperps.xyz"},
+    ):
+        with pytest.raises(RuntimeError):
+            OndoCredentials.from_env(bad_env, sandbox=True)
+
+
+def test_credentials_derive_ws_url_and_reject_mismatched_pairs_or_half_keys():
+    derived = OndoCredentials.from_env({"ONDO_API_KEY_ID": "prod-k",
+                                        "ONDO_API_SECRET": "prod-s",
+                                        "ONDO_BASE_URL": "https://api.ondoperps.xyz"})
+    assert derived.ws_url == "wss://api.ondoperps.xyz/ws"
+
+    sb_with_prod_base = OndoCredentials.from_env({"ONDO_SANDBOX_API_KEY_ID": "sb-k",
+                                                  "ONDO_SANDBOX_API_SECRET": "sb-s",
+                                                  "ONDO_BASE_URL": "https://api.ondoperps.xyz"})
+    assert (sb_with_prod_base.base_url, sb_with_prod_base.ws_url) == (
+        "https://api.ondoperps-sandbox.xyz", "wss://api.ondoperps-sandbox.xyz/ws")
+
+    with pytest.raises(RuntimeError):
+        OndoCredentials.from_env({"ONDO_SANDBOX_API_KEY_ID": "sb-k",
+                                  "ONDO_API_SECRET": "prod-s"})
+    with pytest.raises(RuntimeError):
+        OndoCredentials.from_env({"ONDO_API_KEY_ID": "prod-k",
+                                  "ONDO_API_SECRET": "prod-s",
+                                  "ONDO_BASE_URL": "https://api.ondoperps.xyz",
+                                  "ONDO_WS_URL": "wss://api.ondoperps-sandbox.xyz/ws"})
+
+
+def test_venue_from_env_forwards_sandbox_flag():
+    v = OndoVenue.from_env(MARKET, object(), sandbox=False,
+                           env={"ONDO_SANDBOX_API_KEY_ID": "sb-k",
+                                "ONDO_SANDBOX_API_SECRET": "sb-s",
+                                "ONDO_API_KEY_ID": "prod-k",
+                                "ONDO_API_SECRET": "prod-s"})
+    assert (v.rest.creds.key_id, v.rest.creds.base_url, v.rest.creds.ws_url) == (
+        "prod-k", "https://api.ondoperps.xyz", "wss://api.ondoperps.xyz/ws")
+
+
 def test_post_only_crossing_is_a_result_not_an_exception():
     v, _ = venue((400, {"success": False, "error": "would match",
                         "error_code": "post_only_has_match"}))
@@ -79,6 +159,24 @@ def test_transport_timeout_is_unknown():
 def test_rate_limit_returns_the_contract_code():
     v, _ = venue((429, {"success": False, "error": "slow down"}))
     assert asyncio.run(v.place(order_req())) == RATE_LIMITED
+
+
+def test_must_use_delayed_path_raises_typed_error_without_retrying():
+    v, fake = venue((400, {"success": False, "error": "use delayed",
+                           "error_code": "must_use_delayed_path"}))
+    with pytest.raises(DelayedPathRequired) as exc_info:
+        asyncio.run(v.place(order_req()))
+    assert isinstance(exc_info.value, OndoError)
+    assert len(fake.calls) == 1  # Perps has no documented /delayed endpoint; never fabricate a retry
+
+
+def test_account_in_liquidation_sets_liquidation_flag_and_raises():
+    v, _ = venue((400, {"success": False, "error": "liquidating",
+                        "error_code": "account_in_liquidation"}))
+    assert not v.in_liquidation()
+    with pytest.raises(LiquidationError):
+        asyncio.run(v.place(order_req()))
+    assert v.in_liquidation()
 
 
 def test_query_order_maps_status_and_filled_quantity():
@@ -132,7 +230,9 @@ def test_market_metadata_reads_increments_and_impact_size():
         "impactPriceQuoteSize": "1000", "makerFee": "0.0002", "takerFee": "0.0005"}]}}}))
     asyncio.run(v.load())
     meta = v.meta(MARKET)
-    assert (meta.qty_step, meta.price_tick, meta.min_notional) == (0.001, 0.1, 10.0)
+    assert (meta.qty_step, meta.price_tick, meta.min_notional, meta.impact_quote_size) == (
+        0.001, 0.1, 10.0, 1000.0)
+    assert v.ahead_depth_usd == 1000.0
     assert v.info["impactPriceQuoteSize"] == "1000"
 
 
@@ -173,7 +273,7 @@ def test_sandbox_contract_round_trip():
         pytest.skip("sandbox book stayed one-sided")
 
     async def run():
-        creds = OndoCredentials.from_env()
+        creds = OndoCredentials.from_env(sandbox=True)
         async with aiohttp.ClientSession() as session:
             v = OndoVenue(OndoRest(creds, session=session), MARKET)
             await v.load()

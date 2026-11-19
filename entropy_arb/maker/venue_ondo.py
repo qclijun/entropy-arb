@@ -7,9 +7,11 @@ REST reconcile before quoting again. There is no amend endpoint: replacing an
 order is cancel-then-place, exactly what the lifecycle already does.
 
 The HTTP transport is injectable so the mapping and signing can be tested
-without an account. `OndoVenue.from_env()` reads `ONDO_API_KEY_ID`,
-`ONDO_API_SECRET`, and optional `ONDO_BASE_URL` / `ONDO_WS_URL`; the sandbox
-defaults are `api.ondoperps-sandbox.xyz`.
+without an account. `OndoVenue.from_env(..., sandbox=None)` reads
+`ONDO_SANDBOX_API_*` or `ONDO_API_*` with `ONDO_BASE_URL` / `ONDO_WS_URL`
+(deriving WS from the base URL when omitted); `sandbox=False` selects
+production (`api.ondoperps.xyz`) and `sandbox=True` enforces sandbox
+(`api.ondoperps-sandbox.xyz`).
 """
 from __future__ import annotations
 
@@ -36,6 +38,8 @@ from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, OPEN, RATE_LIMI
 Transport = Callable[[str, str, Mapping[str, str], bytes], Awaitable[Tuple[int, Dict[str, Any]]]]
 SANDBOX_BASE = "https://api.ondoperps-sandbox.xyz"
 SANDBOX_WS = "wss://api.ondoperps-sandbox.xyz/ws"
+PROD_BASE = "https://api.ondoperps.xyz"
+PROD_WS = "wss://api.ondoperps.xyz/ws"
 log = logging.getLogger(__name__)
 
 
@@ -61,6 +65,25 @@ class LiquidationError(OndoError):
     pass
 
 
+class DelayedPathRequired(OndoError):
+    """400 `must_use_delayed_path`; Ondo Perps rest-spec defines no /delayed endpoint (Spot only)."""
+    pass
+
+
+def _default_ws_url(base_url: str) -> str:
+    clean = base_url.rstrip("/")
+    if clean.startswith("https://"):
+        return "wss://" + clean[len("https://"):] + "/ws"
+    if clean.startswith("http://"):
+        return "ws://" + clean[len("http://"):] + "/ws"
+    raise RuntimeError(f"unsupported Ondo base_url scheme: {base_url!r}")
+
+
+def _check_url_pair(base: str, ws: str) -> None:
+    if ("sandbox" in base.lower()) != ("sandbox" in ws.lower()):
+        raise RuntimeError(f"mismatched Ondo REST and WS environments: {base} vs {ws}")
+
+
 @dataclass(frozen=True)
 class OndoCredentials:
     key_id: str
@@ -69,14 +92,54 @@ class OndoCredentials:
     ws_url: str = SANDBOX_WS
 
     @classmethod
-    def from_env(cls, env: Optional[Mapping[str, str]] = None) -> "OndoCredentials":
+    def from_env(cls, env: Optional[Mapping[str, str]] = None, *,
+                 sandbox: Optional[bool] = None) -> "OndoCredentials":
+        """Load credentials from env.
+
+        sandbox=False forces production keys (`ONDO_API_*`) and PROD_BASE/PROD_WS;
+        sandbox=True requires sandbox keys or an explicit sandbox URL;
+        sandbox=None keeps sandbox-preferred fallback for compatibility.
+        """
         e = os.environ if env is None else env
-        key = e.get("ONDO_SANDBOX_API_KEY_ID") or e.get("ONDO_API_KEY_ID", "")
-        secret = e.get("ONDO_SANDBOX_API_SECRET") or e.get("ONDO_API_SECRET", "")
-        if not (key and secret):
-            raise RuntimeError("missing Ondo API credentials")
-        base = e.get("ONDO_SANDBOX_BASE_URL") or e.get("ONDO_BASE_URL", SANDBOX_BASE)
-        ws = e.get("ONDO_SANDBOX_WS_URL") or e.get("ONDO_WS_URL", SANDBOX_WS)
+        sb_key, sb_sec = e.get("ONDO_SANDBOX_API_KEY_ID", ""), e.get("ONDO_SANDBOX_API_SECRET", "")
+        ws_override = ""
+        if sandbox is False:
+            key, secret = e.get("ONDO_API_KEY_ID", ""), e.get("ONDO_API_SECRET", "")
+            if not (key and secret):
+                raise RuntimeError("missing Ondo production API credentials")
+            base = e.get("ONDO_BASE_URL") or PROD_BASE
+            ws_override = e.get("ONDO_WS_URL", "")
+        elif sb_key or sb_sec:
+            if not (sb_key and sb_sec):
+                raise RuntimeError("missing Ondo sandbox API key or secret")
+            key, secret = sb_key, sb_sec
+            base = e.get("ONDO_SANDBOX_BASE_URL") or SANDBOX_BASE
+            ws_override = e.get("ONDO_SANDBOX_WS_URL", "")
+        else:
+            key, secret = e.get("ONDO_API_KEY_ID", ""), e.get("ONDO_API_SECRET", "")
+            if sandbox is True:
+                base = e.get("ONDO_SANDBOX_BASE_URL") or e.get("ONDO_BASE_URL") or ""
+                if "sandbox" not in base.lower():
+                    raise RuntimeError("sandbox mode requires ONDO_SANDBOX_API_* or a sandbox ONDO_BASE_URL")
+                if not (key and secret):
+                    raise RuntimeError("missing Ondo sandbox API credentials")
+                ws_override = e.get("ONDO_SANDBOX_WS_URL") or e.get("ONDO_WS_URL", "")
+            else:
+                if not (key and secret):
+                    raise RuntimeError("missing Ondo API credentials")
+                if e.get("ONDO_SANDBOX_BASE_URL"):
+                    base = e["ONDO_SANDBOX_BASE_URL"]
+                    ws_override = e.get("ONDO_SANDBOX_WS_URL", "")
+                else:
+                    base = e.get("ONDO_BASE_URL") or SANDBOX_BASE
+                    ws_override = e.get("ONDO_WS_URL", "")
+
+        ws = ws_override or _default_ws_url(base)
+        if sandbox is True and ("sandbox" not in base.lower() or "sandbox" not in ws.lower()):
+            raise RuntimeError(f"refusing non-sandbox Ondo URLs in sandbox mode: {base} / {ws}")
+        if sandbox is False and ("sandbox" in base.lower() or "sandbox" in ws.lower()):
+            raise RuntimeError(f"refusing sandbox Ondo URLs in production mode: {base} / {ws}")
+        _check_url_pair(base, ws)
         return cls(key, secret, base, ws)
 
 
@@ -156,6 +219,9 @@ class OndoRest:
                 raise AlreadyTerminal(code)
             if code == "account_in_liquidation":
                 raise LiquidationError(code)
+            if code == "must_use_delayed_path":
+                # Ondo's rest-spec.json defines /delayed endpoints for Spot only, not Perps.
+                raise DelayedPathRequired(code, str(data.get("error") or ""), status)
             raise OndoError(code or "bad_request", str(data.get("error") or ""), status)
         return data if raw else data.get("result")
 
@@ -238,8 +304,9 @@ class OndoVenue:
         self._ws: Optional["OndoWS"] = None
 
     @classmethod
-    def from_env(cls, market: str, session: Any, **kw: Any) -> "OndoVenue":
-        creds = OndoCredentials.from_env()
+    def from_env(cls, market: str, session: Any, *, sandbox: Optional[bool] = None,
+                 env: Optional[Mapping[str, str]] = None, **kw: Any) -> "OndoVenue":
+        creds = OndoCredentials.from_env(env, sandbox=sandbox)
         return cls(OndoRest(creds, session=session), market, **kw)
 
     async def load(self) -> None:
@@ -249,13 +316,17 @@ class OndoVenue:
         if pair is None:
             raise RuntimeError(f"{self.market} not listed in /v1/markets")
         self.info = pair
+        impact = float(pair.get("impactPriceQuoteSize") or 0)
         self._meta = MarketMeta(qty_step=float(pair["baseIncrement"]),
                                 min_notional=self.min_notional_usd,
-                                price_tick=float(pair["quoteIncrement"]))
+                                price_tick=float(pair["quoteIncrement"]),
+                                impact_quote_size=impact)
 
     @property
     def ahead_depth_usd(self) -> float:
         """`impactPriceQuoteSize`: the depth the weekend oracle samples."""
+        if self._meta is not None:
+            return self._meta.impact_quote_size
         return float(self.info.get("impactPriceQuoteSize") or 0)
 
     # ---- venue contract ----
@@ -464,7 +535,7 @@ class OndoWS:
             await asyncio.sleep(5.0)
             await ws.send(json.dumps({"op": "ping"}))  # also resets the dead-man switch
 
-    def _parse(self, raw: str) -> None:
+    def _parse(self, raw: str | bytes) -> None:
         msg = json.loads(raw)
         if msg.get("type") != "update":
             return

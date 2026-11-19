@@ -487,23 +487,20 @@ def parse_history(payload: Any) -> Dict[float, float]:
     return out
 
 
-PROD_BASE = "https://api.ondoperps.xyz"
-
-
 def reward_credentials(env: Mapping[str, str]) -> "OndoCredentials":
     """Credentials for the reward history only.
 
-    The account that earns rewards is the production one, so fall back to the
-    production host when the environment names no base URL; the sandbox has no
-    weekly reward weeks. An explicit `ONDO_BASE_URL` / `ONDO_SANDBOX_BASE_URL`
-    still wins.
+    The account that earns rewards is the production one, so default to
+    production keys and host when available; an explicit `ONDO_SANDBOX_BASE_URL`
+    or `ONDO_BASE_URL` still wins.
     """
     from entropy_arb.maker.venue_ondo import OndoCredentials
 
-    e = dict(env)
-    if not (e.get("ONDO_BASE_URL") or e.get("ONDO_SANDBOX_BASE_URL")):
-        e["ONDO_BASE_URL"] = PROD_BASE
-    return OndoCredentials.from_env(e)
+    if env.get("ONDO_SANDBOX_BASE_URL"):
+        return OndoCredentials.from_env(env)
+    if env.get("ONDO_API_KEY_ID") and env.get("ONDO_API_SECRET"):
+        return OndoCredentials.from_env(env, sandbox=False)
+    return OndoCredentials.from_env(env)
 
 
 def fetch_history() -> Dict[float, float]:

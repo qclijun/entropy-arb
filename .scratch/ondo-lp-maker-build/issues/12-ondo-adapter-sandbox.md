@@ -33,3 +33,11 @@
 - 订单状态：`open`/`pending`/`untriggered` → OPEN，`fullyfilled` → FILLED，`canceled` → CANCELED，`rejected`/`expired`/未知终态 → REJECTED（避免该侧永久停在“挂着”）；空 200 视为查不到（None）。WS 订单推送现在经 `apply_orders` 消费（实时性触发，不替代成交），断线后 backoff 期间 `disconnected_at` 保持断开。
 - 未做：实盘入口接线（与 13 一起）未做；`start_tasks` 未加入 `Venue` Protocol（仅适配器提供给实盘入口）；`delayed` 下单路径、`must_use_delayed_path` 映射未实现；生产 URL 需显式覆盖 `ONDO_BASE_URL` / `ONDO_WS_URL`；`ahead_depth_usd` 已暴露，但 `maker.example.yaml` 的 `ahead_depth_min_usd` 尚未自动接入。
 - 实盘入口：已由 `entropy_arb/maker/runner.py` 接线（2026-11-14，见工单 17）。
+
+## 遗留项补齐（2026-11-19）
+
+- **`ahead_depth_usd` 自动接入**：`MarketMeta` 新增 `impact_quote_size`（默认 0.0），`OndoVenue.load()` 将 `/v1/markets` 的 `impactPriceQuoteSize` 写入 `MarketMeta`；`strategy.effective_ahead_depth()` 统一计算 `max(cfg.ahead_depth_min_usd, meta.impact_quote_size)`（配置填 0 时直接跟随场所，回放/模拟零改动）；`runner.run_process()` 在两侧皆 ≤ 0 时拒绝启动（退出码 3 + `[preflight]` 告警）。
+- **生产 / 沙盒 URL 与凭据切换**：`venue_ondo` 新增 `PROD_BASE` / `PROD_WS`；`OndoCredentials.from_env(..., sandbox=None|True|False)` 与 `OndoVenue.from_env(..., sandbox=...)` 严格隔离沙盒与生产凭据（`sandbox=False` 拒绝含 `"sandbox"` 的 URL，`sandbox=True` 拒绝非沙盒 URL），未设 WS URL 时自动按 `base_url` 推导并拦截 REST/WS 环境混用；`runner.py` 显式传入 `sandbox=False`（默认生产），`live_gate.py` 显式传入 `sandbox=True`，`rewards.py` 优先按生产模式委托 `OndoCredentials.from_env`。
+- **`start_tasks` 加入 `Venue` Protocol**：`Venue.start_tasks(stop, notify=None) -> List[asyncio.Task]` 纳入统一契约（并移除多余的 `start_venue_tasks` 包装，调用方直接调 `venue.start_tasks`）；`SimVenue` 返回 `[]`，`RateLimitedVenue` 直接委托 `inner.start_tasks`；`live_gate.ondo_sandbox` 改为按 `bool(tasks)` 判定实盘/干跑（避免干跑误判）。
+- **`must_use_delayed_path` 与强平映射**：核实官方 `rest-spec.json`，Ondo 仅在 Spot 提供 `/v1/spot/orders/delayed` 与 `/v1/spot/orders/batch/delayed`，Perps 并无 `/delayed` 端点（不臆造未文档化路径）；`OndoRest` 新增 `DelayedPathRequired(OndoError)` 显式映射 `must_use_delayed_path`，补齐 `account_in_liquidation` → `LiquidationError` + `in_liquidation()` 单测，并顺手消除 `book.py` / `venue_ondo.py` 两处 mypy 类型报错。
+- **验证**：`mypy` 对本次触及的 9 个模块（`book.py`、`venue.py`、`venue_ondo.py`、`ratelimit.py`、`sim.py`、`strategy.py`、`runner.py`、`live_gate.py`、`rewards.py`）0 errors；`.venv/bin/pytest --ignore=tests/test_dashboard.py -q` 通过 314 passed, 1 skipped（沙盒实测按原用户决定跳过）, 19 subtests passed。

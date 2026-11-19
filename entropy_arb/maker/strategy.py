@@ -63,6 +63,11 @@ def _others(levels: Dict[float, float], ours: Optional[Quote]) -> Dict[float, fl
     return out
 
 
+def effective_ahead_depth(cfg: Mapping[str, Any], meta: MarketMeta) -> float:
+    """Effective ahead-depth floor: max of configured minimum and venue impact depth."""
+    return max(float(cfg["ahead_depth_min_usd"]), meta.impact_quote_size)
+
+
 def _side(buy: bool, same: Dict[float, float], mid: float,
           meta: MarketMeta, cfg: Mapping[str, Any], position: float,
           live: Optional[Quote]) -> Optional[Quote]:
@@ -75,7 +80,7 @@ def _side(buy: bool, same: Dict[float, float], mid: float,
     def valid(px: float) -> bool:
         behind = px < touch if buy else px > touch
         ahead = sum(p * q for p, q in same.items() if (p > px if buy else p < px))
-        return behind and ahead >= cfg["ahead_depth_min_usd"] - _EPS and dist(px) <= cfg["d_cap_bps"] + _EPS
+        return behind and ahead >= effective_ahead_depth(cfg, meta) - _EPS and dist(px) <= cfg["d_cap_bps"] + _EPS
 
     if live is not None and not valid(live.px):
         return None

@@ -217,3 +217,43 @@ def test_a_failing_step_is_reported_and_the_loop_continues():
                                    tick_sec=0.01, max_steps=3, on_step_error=on_error))
     assert steps == 3 and core.calls == 3
     assert seen == [(1, "venue blip"), (2, "venue blip"), (3, "venue blip")]
+
+
+def test_zero_ahead_depth_and_zero_venue_impact_refuses_startup(cfg):
+    now = at(20, 5)
+    ondo, hedge = sims(cfg, now)
+    zero_cfg = {**cfg, "quote": {**cfg["quote"], "ahead_depth_min_usd": 0.0}}
+    ledger = Ledger(":memory:")
+    alerts = []
+    weekend = weekend_for(now, zero_cfg["window"])
+    code = run(runner.run_process(zero_cfg, "hash", ondo, hedge, weekend=weekend,
+                                  schedule=schedule(weekend.open_ts), alert=capture(alerts),
+                                  clock=lambda: now, tick_sec=0.01, max_steps=1, ledger=ledger))
+    assert code == 3
+    assert not [e for e in ledger.events("intent") if e.get("venue") == "ondo"]
+    assert any("[preflight]" in text and "ahead_depth_min_usd" in text for text in alerts)
+
+
+def test_venue_impact_quote_size_drives_quoting_when_config_is_zero(cfg):
+    now = at(20, 5)
+    zero_cfg = {**cfg, "quote": {**cfg["quote"], "ahead_depth_min_usd": 0.0}}
+    ondo = SimVenue({MARKET: MarketMeta(cfg["sim"]["qty_step"], cfg["sim"]["min_notional_usd"],
+                                        cfg["sim"]["price_tick"], impact_quote_size=2000.0)},
+                    name="ondo")
+    ondo.set_top(MARKET, bid=1000.0, ask=1000.2, notional=1e6, ts=now)
+    ondo._books[MARKET].bids = {1000.0: 1.0}  # $1,000 ahead < $2,000 impact_quote_size
+    ondo._books[MARKET].asks = {1000.2: 5.0}  # $5,001 ahead >= $2,000 impact_quote_size
+    hedge = SimVenue({HEDGE: MarketMeta(cfg["sim_hedge"]["qty_step"],
+                                        cfg["sim_hedge"]["min_notional_usd"],
+                                        cfg["sim_hedge"]["price_tick"],
+                                        cfg["sim_hedge"]["min_qty"])}, name="lighter")
+    hedge.set_top(HEDGE, bid=1000.0, ask=1000.2, notional=1e6, ts=now)
+    ledger = Ledger(":memory:")
+    weekend = weekend_for(now, zero_cfg["window"])
+    code = run(runner.run_process(zero_cfg, "hash", ondo, hedge, weekend=weekend,
+                                  schedule=schedule(weekend.open_ts), clock=lambda: now,
+                                  tick_sec=0.01, max_steps=1, ledger=ledger))
+    assert code == 0
+    places = [e for e in ledger.events("intent")
+              if e.get("action") == "place" and e.get("venue") == "ondo"]
+    assert [e["side"] for e in places] == ["sell"]

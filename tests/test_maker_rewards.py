@@ -270,6 +270,15 @@ def test_reward_credentials_default_to_production_but_honour_an_explicit_base():
     assert sandbox.base_url == "https://sandbox.example"
 
 
+def test_reward_credentials_prefer_production_keys_when_sandbox_keys_also_exist():
+    prod = reward_credentials({"ONDO_SANDBOX_API_KEY_ID": "sb-k",
+                               "ONDO_SANDBOX_API_SECRET": "sb-s",
+                               "ONDO_API_KEY_ID": "prod-k",
+                               "ONDO_API_SECRET": "prod-s"})
+    assert (prod.key_id, prod.secret, prod.base_url, prod.ws_url) == (
+        "prod-k", "prod-s", "https://api.ondoperps.xyz", "wss://api.ondoperps.xyz/ws")
+
+
 def test_reward_history_calls_the_authenticated_endpoint():
     calls = []
 

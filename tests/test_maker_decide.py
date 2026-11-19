@@ -4,6 +4,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from dataclasses import replace
+
 from entropy_arb.book import OrderBook  # noqa: E402
 from entropy_arb.maker.strategy import Desired, Quote, Snapshot, decide, decide_unwind  # noqa: E402
 from entropy_arb.maker.venue import MarketMeta  # noqa: E402
@@ -16,14 +18,14 @@ BIDS = {999.9: 10.0, 999.8: 1.0}
 ASKS = {1000.1: 10.0, 1000.2: 1.0}
 
 
-def snap(bids=None, asks=None, position=0.0, resting=Desired(), age=0.0):
+def snap(bids=None, asks=None, position=0.0, resting=Desired(), age=0.0, meta=META):
     b = OrderBook()
     b.bids, b.asks = dict(BIDS if bids is None else bids), dict(ASKS if asks is None else asks)
     for q, levels in ((resting.bid, b.bids), (resting.ask, b.asks)):  # venue book includes our orders
         if q:
             levels[q.px] = levels.get(q.px, 0.0) + q.qty
     b.ready, b.alive_ts = True, 100.0
-    return Snapshot(book=b, meta=META, now=100.0 + age, position=position, resting=resting)
+    return Snapshot(book=b, meta=meta, now=100.0 + age, position=position, resting=resting)
 
 
 def test_both_sides_rest_d_target_from_mid_rounded_away_and_sized_down():
@@ -45,6 +47,22 @@ def test_side_beyond_d_cap_is_not_quoted_no_fallback_to_wider_band():
 def test_too_little_depth_ahead_skips_the_side():
     d = decide(snap(bids={999.9: 0.5, 999.65: 10.0}), CFG)  # only $500 better than 999.70
     assert d.bid is None and d.ask is not None
+
+
+def test_venue_impact_quote_size_raises_or_supplies_ahead_depth_floor():
+    # venue reports higher impact depth ($2k) than config ($1k): $1.5k ahead skips, $2.1k quotes
+    higher = replace(META, impact_quote_size=2000.0)
+    assert decide(snap(bids={999.9: 1.5, 999.65: 10.0}, meta=higher), CFG).bid is None
+    assert decide(snap(bids={999.9: 2.1, 999.65: 10.0}, meta=higher), CFG).bid is not None
+
+    # config set to 0 tracks venue impact_quote_size ($500) directly
+    cfg_zero = {**CFG, "ahead_depth_min_usd": 0.0}
+    venue_only = replace(META, impact_quote_size=500.0)
+    assert decide(snap(bids={999.9: 0.4, 999.65: 10.0}, meta=venue_only), cfg_zero).bid is None
+    assert decide(snap(bids={999.9: 0.6, 999.65: 10.0}, meta=venue_only), cfg_zero).bid is not None
+
+    # config floor ($1k) is never lowered by a smaller venue value ($500)
+    assert decide(snap(bids={999.9: 0.7, 999.65: 10.0}, meta=venue_only), CFG).bid is None
 
 
 def test_our_orders_are_removed_before_mid_and_ahead_depth():

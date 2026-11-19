@@ -46,8 +46,7 @@ from entropy_arb.maker.hedge import Hedger
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.sim import SimVenue
 from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, OPEN, REJECTED_POST_ONLY,
-                                     MarketMeta, OrderRequest, Venue, VenueError,
-                                     start_venue_tasks)
+                                     MarketMeta, OrderRequest, Venue, VenueError)
 from entropy_arb.maker.venue_ondo import (SANDBOX_BASE, OndoCredentials, OndoRest, OndoVenue)
 
 GATE_ONDO = "ondo-sandbox"
@@ -117,10 +116,10 @@ async def ondo_sandbox(venue: Venue, hedge: Venue, ledger: Ledger, cfg: Dict[str
     """Spec 7.1 gate 2. Venues must be loaded (`load()`); `ledger` should be fresh."""
     market = cfg["maker"]["market"]
     tag = f"gate{int(time.time())}"
-    live = getattr(venue, "start_tasks", None) is not None
     checks: List[Check] = []
     stop = asyncio.Event()
-    tasks = start_venue_tasks(venue, stop)
+    tasks = list(venue.start_tasks(stop))
+    live = bool(tasks)
     try:
         if live:
             checks.append(await _wait_book(venue, market, book_timeout, sleep))
@@ -273,7 +272,7 @@ async def lighter_round_trip(venue: Venue, ledger: Ledger, cfg: Dict[str, Any], 
     tol = cfg["core"]["reconcile_tol"]
     tag = f"gate{int(time.time())}"
     stop = asyncio.Event()
-    tasks = start_venue_tasks(venue, stop)
+    tasks = list(venue.start_tasks(stop))
     checks: List[Check] = []
     try:
         if tasks:
@@ -378,7 +377,10 @@ def require_sandbox(creds: OndoCredentials) -> None:
 
 async def _live(gate: str, cfg: Dict[str, Any], ledger: Ledger) -> List[Check]:
     if gate == GATE_ONDO:
-        creds = OndoCredentials.from_env()
+        try:
+            creds = OndoCredentials.from_env(sandbox=True)
+        except RuntimeError as exc:
+            raise SystemExit(str(exc)) from exc
         require_sandbox(creds)
         async with aiohttp.ClientSession() as session:
             ondo = OndoVenue(OndoRest(creds, session=session), cfg["maker"]["market"])

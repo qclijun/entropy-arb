@@ -80,7 +80,7 @@ class FakeVenue:
     def disconnected_at(self):
         return None
 
-    def start_tasks(self, stop):
+    def start_tasks(self, stop, notify=None):
         return [asyncio.create_task(asyncio.sleep(60))]
 
     async def place(self, req):

@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 Level = Tuple[float, float]
 
@@ -54,7 +54,7 @@ class OrderBook:
         self.touch()
 
     # ---- Ondo perps depth snapshot ----
-    def apply_ondo(self, book: dict) -> None:
+    def apply_ondo(self, book: Mapping[str, Any]) -> None:
         """Full snapshot: `{"bids": [[price, size], ...], "asks": [...]}`."""
         self.bids = {float(px): float(sz) for px, sz in book.get("bids") or [] if float(sz) > 0}
         self.asks = {float(px): float(sz) for px, sz in book.get("asks") or [] if float(sz) > 0}

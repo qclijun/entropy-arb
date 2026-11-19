@@ -39,6 +39,7 @@ class MarketMeta:
     min_notional: float
     price_tick: float
     min_qty: float = 0.0  # venue minimum base amount, if any
+    impact_quote_size: float = 0.0  # venue oracle impact depth, e.g. Ondo /v1/markets
 
     def round_px(self, px: float, up: bool) -> float:
         """Snap to the tick grid; `up` rounds toward +inf (asks), else toward -inf (bids)."""
@@ -80,21 +81,17 @@ class OrderStatus:
     filled_qty: float
 
 
-def start_venue_tasks(venue: "Venue", stop: asyncio.Event,
-                      notify: Optional[Callable[[], None]] = None) -> List[asyncio.Task]:
-    """Start a real adapter's streams; the simulator has none, so this is a no-op there."""
-    start = getattr(venue, "start_tasks", None)
-    return list(start(stop, notify)) if start is not None else []
-
-
 class Venue(Protocol):
-    # shortcut: dead-man heartbeat and book pushes join the contract with the
-    # real adapters (ticket 12)
     name: str
 
     def meta(self, market: str) -> MarketMeta: ...
 
     def book(self, market: str) -> OrderBook: ...
+
+    def start_tasks(self, stop: asyncio.Event,
+                    notify: Optional[Callable[[], None]] = None) -> List[asyncio.Task]:
+        """Start background streams/heartbeats; return [] when none exist (e.g. simulator)."""
+        ...
 
     # private fill push: early trigger only, unordered, no replay after a disconnect
     def subscribe_fills(self, cb: Callable[[Fill], None]) -> None: ...

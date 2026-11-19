@@ -88,6 +88,10 @@ class RateLimitedVenue:
     def subscribe_fills(self, cb: Callable[[Fill], None]) -> None:
         self.inner.subscribe_fills(cb)
 
+    def start_tasks(self, stop: asyncio.Event,
+                    notify: Optional[Callable[[], None]] = None) -> List[asyncio.Task]:
+        return self.inner.start_tasks(stop, notify)
+
     async def place(self, req: OrderRequest) -> str:
         return await self._call(QUOTE if req.post_only else HEDGE, "place",
                                 lambda: self.inner.place(req), retry=False)

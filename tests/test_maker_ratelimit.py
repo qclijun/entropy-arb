@@ -140,3 +140,30 @@ def test_bounded_retries_let_the_live_loop_see_a_persistent_429():
             await v.position("SNDK")
 
     asyncio.run(main())
+
+
+def test_start_tasks_returns_empty_on_sim_and_delegates_through_rate_limiter():
+    sim = make_sim()
+    stop = asyncio.Event()
+    assert sim.start_tasks(stop) == []
+
+    class WithTasks(SimVenue):
+        def __init__(self):
+            super().__init__({"SNDK": META}, name="live")
+            self.seen = None
+
+        def start_tasks(self, s, notify=None):
+            self.seen = (s, notify)
+            return [asyncio.create_task(s.wait())]
+
+    async def main():
+        inner = WithTasks()
+        wrapped = RateLimitedVenue(inner, per_sec=1.0, pause_sec=0.1, log=NOLOG)
+        cb = lambda: None
+        tasks = wrapped.start_tasks(stop, cb)
+        assert inner.seen == (stop, cb)
+        assert len(tasks) == 1
+        stop.set()
+        await asyncio.gather(*tasks)
+
+    asyncio.run(main())

@@ -12,6 +12,7 @@ No order is sent by tests; `base.send_taker` is injected/recorded there.
 """
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import os
 import time
@@ -79,7 +80,8 @@ class LighterHedgeVenue:
     def init_signer(self) -> None:
         self.base.init_signer()
 
-    def start_tasks(self, stop: Any, notify: Optional[Callable[[], None]] = None) -> list:
+    def start_tasks(self, stop: asyncio.Event,
+                    notify: Optional[Callable[[], None]] = None) -> List[asyncio.Task]:
         """Book and account streams; `notify` is only a wake-up hint for the live loop."""
         return self.base.start_tasks(stop, notify or (lambda: None), live=True)
 

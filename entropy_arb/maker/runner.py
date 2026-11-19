@@ -40,7 +40,7 @@ systemd user unit (a Friday timer starts it; it exits after the Monday close):
 
 Exit codes: 0 ran (or the weekend was refused before quoting), 2 startup refused
 (ledger vs venue, or an unacknowledged L2/L3/HALT), 3 preflight failed (no usable
-margin on a leg: quoting without a hedge leg would be naked).
+margin on a leg, or no effective ahead_depth_min_usd).
 """
 from __future__ import annotations
 
@@ -62,7 +62,8 @@ from entropy_arb.maker.config import load_maker_config
 from entropy_arb.maker.core import Core, StartupError, record_run
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.ratelimit import RateLimitedVenue
-from entropy_arb.maker.venue import Venue, start_venue_tasks
+from entropy_arb.maker.strategy import effective_ahead_depth
+from entropy_arb.maker.venue import Venue
 from entropy_arb.maker.venue_ondo import OndoVenue
 from entropy_arb.maker.venue_lighter import LighterHedgeVenue
 from entropy_arb.maker.window import Weekend, eligibility, weekend_for
@@ -201,7 +202,7 @@ async def run_process(cfg: Dict[str, Any], cfg_hash: str, ondo: Venue, lighter: 
     stop = stop or asyncio.Event()
     wake = wake or asyncio.Event()  # the signal handler sets both, so waits return at once
     ondo.subscribe_fills(lambda _fill: wake.set())  # a fill must reach the hedge at once
-    tasks = start_venue_tasks(ondo, stop, wake.set) + start_venue_tasks(lighter, stop, wake.set)
+    tasks = list(ondo.start_tasks(stop, wake.set)) + list(lighter.start_tasks(stop, wake.set))
 
     async def on_step_error(count: int, exc: Exception) -> None:
         if count == 1 or count % 10 == 0:
@@ -226,8 +227,18 @@ async def run_process(cfg: Dict[str, Any], cfg_hash: str, ondo: Venue, lighter: 
             log.error("preflight failed: %s", problem)
             await _alert_or_log(alert, f"[preflight] {instance} {market}: {problem}")
             return 3
-        log.info("%s %s: weekend %s -> %s, market budget $%.0f, quoting within the window",
-                 instance, market, weekend.open_ts, weekend.cash_close_ts, budget)
+        cfg_ahead = float(cfg["quote"]["ahead_depth_min_usd"])
+        venue_ahead = ondo.meta(market).impact_quote_size
+        effective_ahead = effective_ahead_depth(cfg["quote"], ondo.meta(market))
+        if effective_ahead <= 0:
+            msg = f"{ondo.name}: ahead_depth_min_usd is 0 and venue reported no impactPriceQuoteSize"
+            log.error("preflight failed: %s", msg)
+            await _alert_or_log(alert, f"[preflight] {instance} {market}: {msg}")
+            return 3
+        log.info("%s %s: weekend %s -> %s, market budget $%.0f, ahead_depth_min=$%.0f "
+                 "(config=$%.0f, venue=$%.0f), quoting within the window",
+                 instance, market, weekend.open_ts, weekend.cash_close_ts, budget,
+                 effective_ahead, cfg_ahead, venue_ahead)
         steps = await run_weekend(core, stop=stop, wake=wake, clock=clock, tick_sec=tick_sec,
                                   max_steps=max_steps, on_step_error=on_step_error)
         log.info("stopped after %d step(s)", steps)
@@ -274,7 +285,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     async def go() -> int:
         async with aiohttp.ClientSession() as session:
             try:
-                ondo = OndoVenue.from_env(cfg["maker"]["market"], session)
+                ondo = OndoVenue.from_env(cfg["maker"]["market"], session, sandbox=False)
                 await ondo.load()
             except RuntimeError as exc:
                 log.error("passive venue unusable: %s", exc)
