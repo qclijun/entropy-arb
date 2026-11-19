@@ -186,8 +186,14 @@ def load_trades(path: str, start: float, end: float) -> List[Trade]:
                 for r in csv.DictReader(f) if start <= (t := float(r["ts"])) < end]
 
 
+def _append_top(out: List[HedgeTop], t: float, bid: float, ask: float) -> None:
+    if bid > 0 and ask >= bid:
+        out.append((t, bid, ask))
+
+
 def load_hedge_book(path: str, start: float, end: float,
-                    *, market_id: Optional[str] = None) -> List[HedgeTop]:
+                    *, market_id: Optional[str] = None,
+                    max_age_ms: int = 5000) -> List[HedgeTop]:
     """Load hedge top-of-book from legacy minutes CSV, hedge-sample CSV, or an xbooks dir."""
     src = Path(path)
     if src.is_dir():
@@ -203,15 +209,14 @@ def load_hedge_book(path: str, start: float, end: float,
             if (min_day and sub.name < min_day) or (max_day and sub.name > max_day):
                 continue
             for ts, age_ms, bids_s, asks_s in cross_store.read(src, sub.name, market_id):
-                if age_ms < 0 or not bids_s or not asks_s:
+                if not (0 <= age_ms <= max_age_ms) or not bids_s or not asks_s:
                     continue
                 t = float(ts)
                 if not (start <= t < end):
                     continue
-                bid = float(bids_s.split("|", 1)[0].split(":", 1)[0])
-                ask = float(asks_s.split("|", 1)[0].split(":", 1)[0])
-                if bid > 0 and ask >= bid:
-                    out.append((t, bid, ask))
+                _append_top(out, t,
+                            float(bids_s.split("|", 1)[0].split(":", 1)[0]),
+                            float(asks_s.split("|", 1)[0].split(":", 1)[0]))
         return out
 
     with src.open() as f:
@@ -228,11 +233,8 @@ def load_hedge_book(path: str, start: float, end: float,
                 continue
             bid_s = r.get("bid") if "bid" in r else r.get("hedge_bid")
             ask_s = r.get("ask") if "ask" in r else r.get("hedge_ask")
-            if not bid_s or not ask_s:
-                continue
-            bid, ask = float(bid_s), float(ask_s)
-            if bid > 0 and ask >= bid:
-                out.append((t, bid, ask))
+            if bid_s and ask_s:
+                _append_top(out, t, float(bid_s), float(ask_s))
         return out
 
 

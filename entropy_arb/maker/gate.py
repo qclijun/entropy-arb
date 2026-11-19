@@ -31,7 +31,7 @@ from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.replay import (DepthRow, Fault, HedgeTop, Step, Trade, _ts, core_level,
                                       load_depth, load_hedge_book, load_trades, replay)
 from entropy_arb.maker.sim import SimVenue
-from entropy_arb.maker.window import CASH_CLOSE, CASH_OPEN, ET, OPEN, Weekend, weekend_for
+from entropy_arb.maker.window import CASH_CLOSE, CASH_OPEN, ET, OPEN, Weekend, _at as _at_et, weekend_for
 
 
 BINS = ("0_1", "1_2", "2_3", "3_4", "4_5", "5_10", "10_25")
@@ -449,20 +449,17 @@ def _covers(times: Iterable[float], lo: float, hi: float,
     return True, f"{_et(inside[0])}..{_et(inside[-1])}"
 
 
-def coverage(tape: Tape, weekend: Weekend, buffer_sec: float) -> Tuple[bool, str]:
+def coverage(tape: Tape, weekend: Weekend, buffer_sec: float,
+             max_gap_sec: float = MAX_DEPTH_GAP_SEC) -> Tuple[bool, str]:
     switch = weekend.close_ts + buffer_sec
     depth_ok, depth = _covers([t for t, _ in tape.depth], weekend.open_ts, switch,
-                              MAX_DEPTH_GAP_SEC)
+                              max_gap_sec)
     hedge_ok, hedge = _covers([t for t, _, _ in tape.hedge], weekend.open_ts,
                               weekend.cash_close_ts)
     trades_ok, trades = _covers([t for t, _, _, _ in tape.trades], weekend.open_ts,
                                 weekend.cash_close_ts)
     what = f"depth {depth}, hedge {hedge}, trades {trades}"
     return depth_ok and hedge_ok and trades_ok, what
-
-
-def _at_et(day: dt.date, t: dt.time) -> float:
-    return dt.datetime.combine(day, t, ET).timestamp()
 
 
 def find_gaps(times: Iterable[float], lo: float, hi: float,
@@ -489,6 +486,23 @@ def _fmt_gaps(gaps: List[Tuple[float, float]]) -> List[Dict[str, Any]]:
              "minutes": round((b - a) / 60.0, 1)} for a, b in gaps]
 
 
+def _session_minutes(times: Iterable[float], day_start: float, day_end: float,
+                     rth_lo: float, rth_hi: float) -> Tuple[int, int]:
+    """Count distinct sampled UTC minutes in [day_start, day_end) split into (rth, offhours)."""
+    rth_cap = min(rth_hi, day_end)
+    rth: set[int] = set()
+    off: set[int] = set()
+    for t in times:
+        if not (day_start <= t < day_end):
+            continue
+        m = int(t // 60)
+        if rth_lo <= t < rth_cap:
+            rth.add(m)
+        elif not (rth_lo <= t < rth_hi):
+            off.add(m)
+    return len(rth), len(off)
+
+
 def tape_coverage_report(tape: Tape, window_cfg: Mapping[str, Any],
                          *, max_gap_sec: float = MAX_DEPTH_GAP_SEC,
                          now_ts: Optional[float] = None) -> Dict[str, Any]:
@@ -507,12 +521,13 @@ def tape_coverage_report(tape: Tape, window_cfg: Mapping[str, Any],
     weekends: List[Dict[str, Any]] = []
     wk = weekend_for(min_ts, window_cfg)
     while wk.open_ts <= max(max(all_ts), cutoff):
-        full, summary = coverage(tape, wk, buf)
+        base_full, summary = coverage(tape, wk, buf, max_gap_sec=max_gap_sec)
         switch = wk.close_ts + buf
         d_hi = min(switch, cutoff)
         h_hi = min(wk.cash_close_ts, cutoff)
         d_gaps = _fmt_gaps(find_gaps(depth_ts, wk.open_ts, d_hi, max_gap_sec))
         h_gaps = _fmt_gaps(find_gaps(hedge_ts, wk.open_ts, h_hi, max_gap_sec))
+        full = base_full and not h_gaps
         weekends.append({
             "label": f"{_et(wk.open_ts)} -> {_et(wk.cash_close_ts)}",
             "trading_day": wk.trading_day.isoformat(),
@@ -543,17 +558,12 @@ def tape_coverage_report(tape: Tape, window_cfg: Mapping[str, Any],
             day_end = min(full_end, cutoff)
             if day_end > max(day_start, min_ts):
                 rth_lo, rth_hi = _at_et(cur, CASH_OPEN), _at_et(cur, CASH_CLOSE)
-                rth_cap = min(rth_hi, day_end)
-                d_rth = len({int(t // 60) for t in depth_ts
-                             if day_start <= t < rth_cap and rth_lo <= t})
-                d_off = len({int(t // 60) for t in depth_ts
-                             if day_start <= t < day_end and not (rth_lo <= t < rth_hi)})
-                h_rth = len({int(t // 60) for t in hedge_ts
-                             if day_start <= t < rth_cap and rth_lo <= t})
-                h_off = len({int(t // 60) for t in hedge_ts
-                             if day_start <= t < day_end and not (rth_lo <= t < rth_hi)})
+                d_rth, d_off = _session_minutes(depth_ts, day_start, day_end, rth_lo, rth_hi)
+                h_rth, h_off = _session_minutes(hedge_ts, day_start, day_end, rth_lo, rth_hi)
                 d_gaps = _fmt_gaps(find_gaps(depth_ts, day_start, day_end, max_gap_sec))
                 h_gaps = _fmt_gaps(find_gaps(hedge_ts, day_start, day_end, max_gap_sec))
+                complete = day_end >= full_end and not d_gaps and not h_gaps
+                status = "OK" if complete else ("LIVE" if not d_gaps and not h_gaps else "GAP")
                 weekdays.append({
                     "date": cur.isoformat(),
                     "holiday": cur.isoformat() in holidays,
@@ -564,7 +574,8 @@ def tape_coverage_report(tape: Tape, window_cfg: Mapping[str, Any],
                     "trade_rows": sum(day_start <= t < day_end for t in trade_ts),
                     "depth_gaps": d_gaps,
                     "hedge_gaps": h_gaps,
-                    "complete": day_end >= full_end and not d_gaps and not h_gaps,
+                    "complete": complete,
+                    "status": status,
                 })
         cur += dt.timedelta(days=1)
 
@@ -575,6 +586,12 @@ def tape_coverage_report(tape: Tape, window_cfg: Mapping[str, Any],
         "full_weekends": [w["label"] for w in weekends if w["full"]],
         "weekdays": weekdays,
     }
+
+
+def _append_gap_lines(lines: List[str], item: Mapping[str, Any]) -> None:
+    for kind, key in (("depth gap", "depth_gaps"), ("hedge gap", "hedge_gaps")):
+        for g in item[key][:5]:
+            lines.append(f"      {kind}: {g['start_et']} -> {g['end_et']} ({g['minutes']} min)")
 
 
 def format_coverage_report(report: Mapping[str, Any]) -> str:
@@ -590,18 +607,17 @@ def format_coverage_report(report: Mapping[str, Any]) -> str:
             f"hedge {w['hedge_rows']} ({len(w['hedge_gaps'])} gaps), trades {w['trade_rows']} "
             f"| {w['coverage_summary']}"
         )
-        for kind, key in (("depth gap", "depth_gaps"), ("hedge gap", "hedge_gaps")):
-            for g in w[key][:5]:
-                lines.append(f"      {kind}: {g['start_et']} -> {g['end_et']} ({g['minutes']} min)")
+        _append_gap_lines(lines, w)
     lines.append(f"weekdays ({len(report['weekdays'])} ET days):")
     for d in report["weekdays"]:
-        tag = "OK" if d["complete"] else "GAP"
+        tag = d.get("status") or ("OK" if d["complete"] else "GAP")
         hol = " [HOLIDAY]" if d["holiday"] else ""
         lines.append(
-            f"  [{tag:3s}] {d['date']}{hol} | depth RTH {d['rth_depth_min']}m / off {d['offhours_depth_min']}m "
+            f"  [{tag:4s}] {d['date']}{hol} | depth RTH {d['rth_depth_min']}m / off {d['offhours_depth_min']}m "
             f"| hedge RTH {d['rth_hedge_min']}m / off {d['offhours_hedge_min']}m "
             f"| trades {d['trade_rows']} | gaps d={len(d['depth_gaps'])} h={len(d['hedge_gaps'])}"
         )
+        _append_gap_lines(lines, d)
     return "\n".join(lines)
 
 
@@ -612,9 +628,10 @@ def pick_weekend(tape: Tape, window_cfg: Mapping[str, Any], mode: str = "auto") 
     if mode == "first":
         return weekend_for(first_ts, window_cfg)
     weekends = tape_coverage_report(tape, window_cfg)["weekends"]
-    if mode == "latest" and weekends:
-        return weekend_for(weekends[-1]["open_ts"], window_cfg)
-    full = [w for w in weekends if w["full"]]
+    with_depth = [w for w in weekends if w["depth_rows"] > 0]
+    if mode == "latest" and with_depth:
+        return weekend_for(with_depth[-1]["open_ts"], window_cfg)
+    full = [w for w in with_depth if w["full"]]
     if full:
         return weekend_for(full[-1]["open_ts"], window_cfg)
     return weekend_for(first_ts, window_cfg)

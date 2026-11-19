@@ -6,8 +6,9 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from entropy_arb.maker.gate import (Run, Tape, _check_reject, _check_sunday,  # noqa: E402
-                                    coverage, find_gaps, integrity, load_tape,
-                                    pick_weekend, tape_coverage_report)
+                                    coverage, find_gaps, format_coverage_report,
+                                    integrity, load_tape, pick_weekend,
+                                    tape_coverage_report)
 from entropy_arb.maker.ledger import Ledger  # noqa: E402
 from entropy_arb.maker.replay import Step  # noqa: E402
 from entropy_arb.maker.window import ET, Weekend  # noqa: E402
@@ -141,6 +142,34 @@ def test_tape_coverage_report_splits_weekends_and_weekdays_with_rth_and_gaps():
     # Ongoing Tue 2026-11-17 stops at now_ts=12:00 ET without flagging future hours as gaps
     assert by_day["2026-11-17"]["depth_gaps"] == []
     assert by_day["2026-11-17"]["rth_depth_min"] == 150  # 09:30..11:59 ET
+    assert by_day["2026-11-17"]["status"] == "LIVE"
+    text = format_coverage_report(rep)
+    assert "[LIVE] 2026-11-17" in text
+    assert "Thu 11-12 10:00 ET -> Thu 11-12 10:11 ET" in text
+
+
+def test_weekend_with_hedge_gaps_is_not_full_and_latest_requires_depth():
+    wcfg = {
+        "start_offset_sec": 300.0,
+        "t_end_buffer_sec": 1800.0,
+        "t_unwind_deadline_et": "15:30",
+        "holidays": [],
+    }
+    f_lo, f_hi = _et_ts(2026, 11, 13, 20, 5), _et_ts(2026, 11, 16, 16, 0)
+    full_times = [float(t) for t in range(int(f_lo), int(f_hi) + 1, 60)]
+    # Drop 2 hours of Lighter hedge samples mid-Saturday
+    h_gap_lo, h_gap_hi = _et_ts(2026, 11, 14, 10, 0), _et_ts(2026, 11, 14, 12, 0)
+    # Also include trades on a newer weekend that has NO depth rows
+    next_wk_ts = _et_ts(2026, 11, 21, 10, 0)
+    tape = Tape(
+        depth=[(t, {}) for t in full_times],
+        trades=[(f_lo, 100.0, 10.0, "buy"), (f_hi, 100.0, 10.0, "sell"), (next_wk_ts, 100.0, 10.0, "buy")],
+        hedge=[(t, 99.9, 100.1) for t in full_times if not (h_gap_lo < t < h_gap_hi)] + [(next_wk_ts, 99.9, 100.1)],
+    )
+    rep = tape_coverage_report(tape, wcfg, max_gap_sec=300.0)
+    assert rep["weekends"][0]["full"] is False
+    assert len(rep["weekends"][0]["hedge_gaps"]) == 1
+    assert pick_weekend(tape, wcfg, "latest").trading_day == datetime.date(2026, 11, 16)
 
 
 def test_pick_weekend_prefers_latest_full_and_falls_back_to_first_partial():

@@ -222,7 +222,8 @@ def test_load_hedge_book_supports_legacy_sampler_and_xbooks(tmp_path):
         f.write("1795046390,45,833.8:1.5|833.7:5,834.0:2.0|834.1:5\n")
     with (xroot / "2026-11-19" / "lighter.SNDK.csv").open("w") as f:
         f.write("ts,age_ms,bids,asks\n")
-        f.write("1795046400,20,834.5:1.0,\n")  # empty asks -> skip
+        f.write("1795046400,20,834.5:1.0,\n")    # empty asks -> skip
+        f.write("1795046405,6000,834.0:1.0,834.2:2.0\n")  # stale age_ms > 5000 -> skip
         f.write("1795046410,30,834.1:1.0,834.3:2.0\n")
         f.write("1795046420,30,834.2:1.0,834.4:2.0\n")
 

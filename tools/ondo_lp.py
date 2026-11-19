@@ -19,15 +19,17 @@ import argparse
 import bisect
 import csv
 import datetime as dt
+import fcntl
 import json
 import os
 import statistics as st
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
-from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 API = 'https://api.ondoperps.xyz/v1/perps'
@@ -95,6 +97,14 @@ def sample(args):
             time.sleep(60 - time.time() % 60)
 
 
+class TradeRow(NamedTuple):
+    ts: float
+    price: float
+    notional: float
+    aggressor: str
+    id: str = ''
+
+
 def pull_trades_with_id(market, days=None, *, since_ts=None):
     """Fetch public trades with fill ids, stopping once `since_ts` (or `days` ago) is reached."""
     stop = since_ts if since_ts is not None else time.time() - (7 if days is None else days) * 86400
@@ -103,68 +113,80 @@ def pull_trades_with_id(market, days=None, *, since_ts=None):
         d = get('/trades', {'market': market, 'limit': 1000} | ({'cursor': cursor} if cursor else {}))
         for t in d['result']:
             ts = dt.datetime.fromisoformat(t['time'][:26].rstrip('Z') + '+00:00').timestamp()
-            rows.append((ts, float(t['price']), float(t['cost']),
-                         t['aggressor_side'], str(t.get('id', ''))))
+            rows.append(TradeRow(ts, float(t['price']), float(t['cost']),
+                                 t['aggressor_side'], str(t.get('id') or '')))
         cursor = d['pageInfo']['nextCursor']
-        if not cursor or not d['result'] or rows[-1][0] < stop:
+        if not cursor or not d['result'] or rows[-1].ts < stop:
             break
         time.sleep(0.2)
-    return sorted(r for r in rows if r[0] >= stop)
+    return sorted(r for r in rows if r.ts >= stop)
 
 
 def pull_trades(market, days):
-    return [(ts, px, cost, side)
-            for ts, px, cost, side, _ in pull_trades_with_id(market, days)]
+    return [(r.ts, r.price, r.notional, r.aggressor)
+            for r in pull_trades_with_id(market, days)]
 
 
 def read_trades_csv(path):
-    """Read legacy 4-col or incremental 5-col trade CSV into 5-tuples."""
+    """Read legacy 4-col or incremental 5-col trade CSV into TradeRow entries."""
     rows = []
     with open(path, newline='') as f:
         for r in csv.DictReader(f):
-            rows.append((float(r['ts']), float(r['price']), float(r['notional']),
-                         r['aggressor'], str(r.get('id') or '')))
+            rows.append(TradeRow(float(r['ts']), float(r['price']), float(r['notional']),
+                                 r['aggressor'], str(r.get('id') or '')))
     return rows
 
 
 def write_trades_csv(path, rows):
-    """Write 5-col trade rows atomically so interrupted syncs never truncate the file."""
+    """Write 5-col trade rows via a unique temp file + atomic replace."""
     dst = Path(path)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_suffix(dst.suffix + '.tmp')
-    with tmp.open('w', newline='') as f:
-        w = csv.writer(f)
-        w.writerow(TRADE_COLS)
-        w.writerows(rows)
-    os.replace(tmp, dst)
+    fd, tmp_name = tempfile.mkstemp(prefix=f'.{dst.name}.', suffix='.tmp', dir=dst.parent)
+    try:
+        with os.fdopen(fd, 'w', newline='') as f:
+            w = csv.writer(f)
+            w.writerow(TRADE_COLS)
+            w.writerows(rows)
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, dst)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
 
 
 def merge_trades(existing, incoming):
     """Deduplicate by trade id and upgrade matching legacy 4-col rows without ids."""
     def _fp(row):
-        return (round(row[0], 6), round(row[1], 8), round(row[2], 8), row[3])
+        return (round(row.ts, 6), round(row.price, 8), round(row.notional, 8), row.aggressor)
 
+    to_row = lambda r: r if isinstance(r, TradeRow) else TradeRow(*r)
     by_id = {}
-    legacy_counts = Counter()
-    for row in existing:
-        if row[4]:
-            by_id[row[4]] = row
+    legacy_by_fp = {}
+    for raw in existing:
+        row = to_row(raw)
+        if row.id:
+            by_id[row.id] = row
         else:
-            legacy_counts[_fp(row)] += 1
-    for row in incoming:
-        if row[4]:
-            by_id[row[4]] = row
+            legacy_by_fp.setdefault(_fp(row), []).append(row)
+
+    existing_ids = set(by_id)
+    incoming_legacy = []
+    for raw in incoming:
+        row = to_row(raw)
+        if row.id:
+            if row.id not in existing_ids:
+                bucket = legacy_by_fp.get(_fp(row))
+                if bucket:
+                    bucket.pop(0)  # newly seen fill id upgrades one matching legacy row
+            by_id[row.id] = row
         else:
-            legacy_counts[_fp(row)] = max(legacy_counts[_fp(row)], 1)
-    for row in by_id.values():
-        fp = _fp(row)
-        if legacy_counts.get(fp, 0) > 0:
-            legacy_counts[fp] -= 1
-    merged = list(by_id.values())
-    for fp, n in legacy_counts.items():
-        if n > 0:
-            merged.extend((fp[0], fp[1], fp[2], fp[3], '') for _ in range(n))
-    return sorted(merged, key=lambda r: (r[0], r[4], r[1], r[2], r[3]))
+            incoming_legacy.append(row)
+
+    merged = list(by_id.values()) + incoming_legacy
+    for bucket in legacy_by_fp.values():
+        merged.extend(bucket)
+    return sorted(merged, key=lambda r: (r.ts, r.id, r.price, r.notional, r.aggressor))
 
 
 def mid_proxy(trades, stale=120):
@@ -267,14 +289,19 @@ def fills(args):
 def dump_trades(args, *, fetcher=None):
     pull = fetcher or pull_trades_with_id
     out_path = Path(args.out)
-    existing = read_trades_csv(out_path) if getattr(args, 'incremental', False) and out_path.exists() else []
-    if existing:
-        since_ts = max(r[0] for r in existing) - getattr(args, 'overlap_sec', 300.0)
-        incoming = pull(args.market, getattr(args, 'days', None), since_ts=since_ts)
-        rows = merge_trades(existing, incoming)
-    else:
-        rows = merge_trades([], pull(args.market, args.days))
-    write_trades_csv(out_path, rows)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = out_path.with_suffix(out_path.suffix + '.lock')
+    with lock_path.open('w') as lock_f:
+        fcntl.flock(lock_f, fcntl.LOCK_EX)
+        existing = (read_trades_csv(out_path)
+                    if getattr(args, 'incremental', False) and out_path.exists() else [])
+        if existing:
+            since_ts = max(r.ts for r in existing) - getattr(args, 'overlap_sec', 300.0)
+            incoming = pull(args.market, getattr(args, 'days', None), since_ts=since_ts)
+            rows = merge_trades(existing, incoming)
+        else:
+            rows = merge_trades([], pull(args.market, args.days))
+        write_trades_csv(out_path, rows)
 
 
 def find_lighter_market_id(payload, symbol):
@@ -285,16 +312,17 @@ def find_lighter_market_id(payload, symbol):
     return None
 
 
+def _side_prices(orders):
+    return [
+        float(o['price']) for o in orders or []
+        if float(o['price']) > 0 and float(o.get('remaining_base_amount', o.get('size', 1))) > 0
+    ]
+
+
 def parse_lighter_top(payload):
     """Extract (best_bid, best_ask) from Lighter orderBookOrders payload, or None if invalid."""
-    bids = [
-        float(o['price']) for o in payload.get('bids') or []
-        if float(o['price']) > 0 and float(o.get('remaining_base_amount', o.get('size', 1))) > 0
-    ]
-    asks = [
-        float(o['price']) for o in payload.get('asks') or []
-        if float(o['price']) > 0 and float(o.get('remaining_base_amount', o.get('size', 1))) > 0
-    ]
+    bids = _side_prices(payload.get('bids'))
+    asks = _side_prices(payload.get('asks'))
     if not bids or not asks:
         return None
     bid, ask = max(bids), min(asks)
@@ -312,7 +340,6 @@ def hedge_sample(args, *, fetch_markets=None, fetch_book=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     need_header = not path.exists() or path.stat().st_size == 0
     interval = max(1, int(getattr(args, 'interval', 60)))
-    market_id, rounds = None, 0
     with path.open('a', newline='') as f:
         w = csv.writer(f)
         if need_header:
@@ -321,8 +348,7 @@ def hedge_sample(args, *, fetch_markets=None, fetch_book=None):
         while True:
             now = dt.datetime.now(dt.UTC).replace(microsecond=0)
             try:
-                if market_id is None or rounds % 10 == 0:
-                    market_id = find_lighter_market_id(markets_fn(), args.symbol)
+                market_id = find_lighter_market_id(markets_fn(), args.symbol)
                 if market_id is None:
                     print(f'{now.isoformat()} {args.symbol} inactive or missing', file=sys.stderr, flush=True)
                 else:
@@ -331,12 +357,10 @@ def hedge_sample(args, *, fetch_markets=None, fetch_book=None):
                         print(f'{now.isoformat()} {args.symbol} empty or crossed book', file=sys.stderr, flush=True)
                     else:
                         w.writerow([int(now.timestamp()), now.isoformat(), args.symbol,
-                                    f'{top[0]:.6g}', f'{top[1]:.6g}'])
+                                    f'{top[0]:.10g}', f'{top[1]:.10g}'])
                         f.flush()
             except Exception as exc:
-                market_id = None
                 print(f'{now.isoformat()} {args.symbol} error: {exc}', file=sys.stderr, flush=True)
-            rounds += 1
             if args.once:
                 return
             time.sleep(interval - time.time() % interval)

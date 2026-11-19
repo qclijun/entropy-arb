@@ -79,6 +79,22 @@ def test_merge_trades_upgrades_legacy_rows_and_preserves_distinct_ids():
     ]
 
 
+def test_merge_trades_preserves_precision_and_existing_legacy_alongside_existing_id():
+    existing = [
+        (100.123456789, 780.123456789, 50.123456789, "buy", ""),
+        (105.0, 781.0, 20.0, "sell", "id-old"),
+        (105.0, 781.0, 20.0, "sell", ""),  # distinct un-upgraded legacy fill at same fp
+    ]
+    incoming = [
+        (105.0, 781.0, 20.0, "sell", "id-old"),  # re-fetched existing id must NOT delete legacy row
+        (106.0, 781.5, 10.0, "buy", ""),         # two id-less incoming rows must both survive
+        (106.0, 781.5, 10.0, "buy", ""),
+    ]
+    merged = merge_trades(existing, incoming)
+    assert merged[0] == (100.123456789, 780.123456789, 50.123456789, "buy", "")
+    assert [r[4] for r in merged] == ["", "", "id-old", "", ""]
+
+
 def test_dump_trades_incremental_extends_legacy_csv_atomically(tmp_path):
     path = tmp_path / "ondo-trades-SNDK.csv"
     with path.open("w", newline="") as f:
@@ -167,8 +183,41 @@ def test_hedge_sample_writes_valid_book_and_skips_inactive_without_dirty_rows(tm
     lines = list(csv.reader(out.open()))
     assert lines == [HEDGE_COLS]
 
-    # Active market appends one valid top-of-book row
-    hedge_sample(args, fetch_markets=lambda: markets_active, fetch_book=lambda _mid: book_payload)
+    # Active market appends one valid top-of-book row with sub-cent precision > $1000
+    high_px_book = {
+        "bids": [{"price": "1234.567", "remaining_base_amount": "1.2"}],
+        "asks": [{"price": "1234.891", "remaining_base_amount": "1.4"}],
+    }
+    hedge_sample(args, fetch_markets=lambda: markets_active, fetch_book=lambda _mid: high_px_book)
     lines = list(csv.reader(out.open()))
-    assert len(lines) == 2 and lines[1][2] == "SNDK" and float(lines[1][3]) == 98.5 and float(lines[1][4]) == 98.7
+    assert len(lines) == 2 and lines[1][2] == "SNDK" and lines[1][3] == "1234.567" and lines[1][4] == "1234.891"
     assert int(lines[1][0]) > 0 and lines[1][1].endswith("+00:00")
+
+
+def test_hedge_sample_rechecks_market_status_every_round(tmp_path, monkeypatch):
+    out = tmp_path / "lighter-book-SNDK.csv"
+    calls = {"n": 0}
+    markets_active = {"order_books": [{"symbol": "SNDK", "market_id": 139, "market_type": "perp", "status": "active"}]}
+    markets_inactive = {"order_books": [{"symbol": "SNDK", "market_id": 139, "market_type": "perp", "status": "inactive"}]}
+    book_payload = {
+        "bids": [{"price": "100.0", "remaining_base_amount": "1.0"}],
+        "asks": [{"price": "100.2", "remaining_base_amount": "1.0"}],
+    }
+
+    def fetch_markets():
+        calls["n"] += 1
+        return markets_active if calls["n"] == 1 else markets_inactive
+
+    def stop_sleep(_sec):
+        if calls["n"] >= 2:
+            raise KeyboardInterrupt()
+
+    monkeypatch.setattr("ondo_lp.time.sleep", stop_sleep)
+    args = argparse.Namespace(symbol="SNDK", out=str(out), interval=60, once=False, base_url="https://example.invalid")
+    try:
+        hedge_sample(args, fetch_markets=fetch_markets, fetch_book=lambda _mid: book_payload)
+    except KeyboardInterrupt:
+        pass
+    lines = list(csv.reader(out.open()))
+    # Round 1 recorded, round 2 saw inactive immediately (no stale cache for 10 rounds)
+    assert calls["n"] == 2 and len(lines) == 2
