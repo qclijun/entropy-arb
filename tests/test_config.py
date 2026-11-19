@@ -195,6 +195,28 @@ def test_nonpositive_band():
                  "must be > 0")
 
 
+def test_lighter_credentials_are_isolated_by_hedge_venue(monkeypatch):
+    monkeypatch.setenv("LIGHTER_MAIN_ACCOUNT_INDEX", "769904")
+    monkeypatch.setenv("LIGHTER_MAIN_KEY_INDEX", "4")
+    monkeypatch.setenv("LIGHTER_MAIN_API_PRIVATE_KEY", "0xmain")
+    monkeypatch.setenv("LIGHTER_ACCOUNT_INDEX", "47768")
+    monkeypatch.setenv("LIGHTER_API_KEY_INDEX", "4")
+    monkeypatch.setenv("LIGHTER_API_PRIVATE_KEY", "0xrh")
+
+    main_cfg = load(MINIMAL, hedge="lighter")
+    rh_cfg = load(MINIMAL, hedge="lighter-rh")
+    assert (main_cfg.hedge.lighter_creds.account_index,
+            main_cfg.hedge.lighter_creds.api_key_index,
+            main_cfg.hedge.lighter_creds.api_private_key) == (769904, 4, "0xmain")
+    assert (rh_cfg.hedge.lighter_creds.account_index,
+            rh_cfg.hedge.lighter_creds.api_key_index,
+            rh_cfg.hedge.lighter_creds.api_private_key) == (47768, 4, "0xrh")
+
+    monkeypatch.delenv("LIGHTER_MAIN_API_PRIVATE_KEY")
+    assert not load(MINIMAL, hedge="lighter").hedge.lighter_creds.complete
+    assert load(MINIMAL, hedge="lighter-rh").hedge.lighter_creds.complete
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

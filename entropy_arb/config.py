@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import yaml
 from dotenv import load_dotenv
@@ -61,6 +61,14 @@ LIGHTER_PROFILES: Dict[str, LighterProfile] = {
     "lighter-rh": LighterProfile(
         "robinhood", "https://api.rh.lighter.xyz",
         "wss://api.rh.lighter.xyz/stream?readonly=true", 466324),
+}
+
+# Separate credentials per deployment so RH keys are never sent to mainnet.
+LIGHTER_ENV_KEYS: Dict[str, Tuple[str, str, str]] = {
+    "lighter": ("LIGHTER_MAIN_ACCOUNT_INDEX", "LIGHTER_MAIN_KEY_INDEX",
+                "LIGHTER_MAIN_API_PRIVATE_KEY"),
+    "lighter-rh": ("LIGHTER_ACCOUNT_INDEX", "LIGHTER_API_KEY_INDEX",
+                   "LIGHTER_API_PRIVATE_KEY"),
 }
 
 
@@ -382,6 +390,7 @@ def load_config(config_file: str = "config.yaml", env_file: str = ".env", *,
                 _env_s("HL_ACCOUNT_ADDRESS_XYZ") or _env_s("HL_ACCOUNT_ADDRESS")),
         )
     else:
+        acct_key, api_key_idx, priv_key = LIGHTER_ENV_KEYS[hedge_venue]
         hedge = VenueConf(
             key="hedge", kind="lighter",
             label="LIGHTER" if hedge_venue == "lighter" else "RH",
@@ -390,9 +399,8 @@ def load_config(config_file: str = "config.yaml", env_file: str = ".env", *,
             cap_usd=float(_get(raw, "hedge", "max_position_usd", 1000.0)),
             orders_per_min=int(_get(raw, "hedge", "max_orders_per_min", 30)),
             lighter_profile=LIGHTER_PROFILES[hedge_venue],
-            lighter_creds=LighterCreds(_env_i("LIGHTER_ACCOUNT_INDEX"),
-                                       _env_i("LIGHTER_API_KEY_INDEX"),
-                                       _env_s("LIGHTER_API_PRIVATE_KEY")),
+            lighter_creds=LighterCreds(_env_i(acct_key), _env_i(api_key_idx),
+                                       _env_s(priv_key)),
         )
 
     return Config(

@@ -47,19 +47,23 @@ class LighterHedgeVenue:
         The recorded profile's WS URL carries `?readonly=true` for data
         collection; the authenticated account-orders stream needs plain `/stream`.
         """
+        from entropy_arb.config import LIGHTER_ENV_KEYS, LIGHTER_PROFILES, LighterCreds, VenueConf
+        from entropy_arb.venue_lighter import LighterVenue
+
+        if profile not in LIGHTER_PROFILES or profile not in LIGHTER_ENV_KEYS:
+            raise RuntimeError(f"unknown Lighter profile {profile!r}")
         e = os.environ if env is None else env
-        keys = ("LIGHTER_ACCOUNT_INDEX", "LIGHTER_API_KEY_INDEX", "LIGHTER_API_PRIVATE_KEY")
+        acct_key, key_idx_key, secret_key = LIGHTER_ENV_KEYS[profile]
+        keys = (acct_key, key_idx_key, secret_key)
         vals = {key: (e.get(key) or "").strip() for key in keys}
         missing = [key for key in keys if not vals[key]]
         if missing:
             raise RuntimeError("missing " + " / ".join(missing))
         try:
-            account_index = int(vals["LIGHTER_ACCOUNT_INDEX"])
-            key_index = int(vals["LIGHTER_API_KEY_INDEX"])
+            account_index = int(vals[acct_key])
+            key_index = int(vals[key_idx_key])
         except ValueError as exc:
-            raise RuntimeError(f"invalid LIGHTER_ACCOUNT_INDEX / LIGHTER_API_KEY_INDEX: {exc}") from exc
-        from entropy_arb.config import LIGHTER_PROFILES, LighterCreds, VenueConf
-        from entropy_arb.venue_lighter import LighterVenue
+            raise RuntimeError(f"invalid {acct_key} / {key_idx_key}: {exc}") from exc
 
         recorded = LIGHTER_PROFILES[profile]
         # data collection appends ?readonly=true; the authenticated stream needs /stream
@@ -67,8 +71,7 @@ class LighterHedgeVenue:
         conf = VenueConf(key="hedge", kind="lighter", label="LIGHTER", symbol=market,
                          fee_bps=0.0, cap_usd=0.0, orders_per_min=60,
                          lighter_profile=live_profile,
-                         lighter_creds=LighterCreds(account_index, key_index,
-                                                    vals["LIGHTER_API_PRIVATE_KEY"]))
+                         lighter_creds=LighterCreds(account_index, key_index, vals[secret_key]))
         return cls(LighterVenue(conf, session, settle_timeout_sec), market, name=name)
 
     def __init__(self, base: LighterVenue, market: str = "SNDK", *, name: str = "lighter",

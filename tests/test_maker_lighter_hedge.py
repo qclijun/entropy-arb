@@ -234,22 +234,42 @@ def test_the_hedger_switches_between_sim_and_lighter_without_core_changes():
     assert any(e["kind"] == "order_final" for e in led.events())
 
 
-def test_from_env_builds_the_live_profile(monkeypatch):
-    monkeypatch.setenv("LIGHTER_ACCOUNT_INDEX", "7")
+def test_from_env_builds_the_live_profile_and_isolates_mainnet_from_rh(monkeypatch):
+    # Mainnet (`lighter`) must read LIGHTER_MAIN_* and never fall back to RH LIGHTER_*.
+    monkeypatch.setenv("LIGHTER_MAIN_ACCOUNT_INDEX", "769904")
+    monkeypatch.setenv("LIGHTER_MAIN_KEY_INDEX", "4")
+    monkeypatch.setenv("LIGHTER_MAIN_API_PRIVATE_KEY", "0xmain")
+    monkeypatch.setenv("LIGHTER_ACCOUNT_INDEX", "47768")
     monkeypatch.setenv("LIGHTER_API_KEY_INDEX", "4")
-    monkeypatch.setenv("LIGHTER_API_PRIVATE_KEY", "0xabc")
-    venue = LighterHedgeVenue.from_env(object(), "SNDK")
-    assert venue.market == "SNDK"
+    monkeypatch.setenv("LIGHTER_API_PRIVATE_KEY", "0xrh")
+    main_v = LighterHedgeVenue.from_env(object(), "SNDK")
+    assert main_v.market == "SNDK"
     # data collection appends ?readonly=true; the authenticated account feed needs /stream
-    assert venue.base.profile.ws_url == "wss://mainnet.zklighter.elliot.ai/stream"
-    assert venue.base.conf.lighter_creds.account_index == 7
+    assert main_v.base.profile.ws_url == "wss://mainnet.zklighter.elliot.ai/stream"
+    assert (main_v.base.conf.lighter_creds.account_index,
+            main_v.base.conf.lighter_creds.api_key_index,
+            main_v.base.conf.lighter_creds.api_private_key) == (769904, 4, "0xmain")
+
+    rh_v = LighterHedgeVenue.from_env(object(), "SNDK", profile="lighter-rh")
+    assert rh_v.base.profile.ws_url == "wss://api.rh.lighter.xyz/stream"
+    assert (rh_v.base.conf.lighter_creds.account_index,
+            rh_v.base.conf.lighter_creds.api_key_index,
+            rh_v.base.conf.lighter_creds.api_private_key) == (47768, 4, "0xrh")
 
 
-def test_from_env_requires_credentials(monkeypatch):
-    for key in ("LIGHTER_ACCOUNT_INDEX", "LIGHTER_API_KEY_INDEX", "LIGHTER_API_PRIVATE_KEY"):
+def test_from_env_requires_profile_specific_credentials(monkeypatch):
+    # Even when RH LIGHTER_* keys exist, mainnet (`lighter`) must reject missing LIGHTER_MAIN_*.
+    for key in ("LIGHTER_MAIN_ACCOUNT_INDEX", "LIGHTER_MAIN_KEY_INDEX",
+                "LIGHTER_MAIN_API_PRIVATE_KEY"):
         monkeypatch.delenv(key, raising=False)
-    with pytest.raises(RuntimeError, match="LIGHTER_ACCOUNT_INDEX"):
+    monkeypatch.setenv("LIGHTER_ACCOUNT_INDEX", "47768")
+    monkeypatch.setenv("LIGHTER_API_KEY_INDEX", "4")
+    monkeypatch.setenv("LIGHTER_API_PRIVATE_KEY", "0xrh")
+    with pytest.raises(RuntimeError, match="LIGHTER_MAIN_ACCOUNT_INDEX"):
         LighterHedgeVenue.from_env(None)
+
+    with pytest.raises(RuntimeError, match="unknown Lighter profile"):
+        LighterHedgeVenue.from_env(None, profile="unknown")
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -865,16 +885,16 @@ def test_load_uses_recorded_sndk_orderbook_fixture_and_rejects_inactive_market()
 
 
 def test_from_env_rejects_non_integer_indices_and_accepts_explicit_env():
-    with pytest.raises(RuntimeError, match="LIGHTER_ACCOUNT_INDEX"):
+    with pytest.raises(RuntimeError, match="LIGHTER_MAIN_ACCOUNT_INDEX"):
         LighterHedgeVenue.from_env(
             object(), "SNDK",
-            env={"LIGHTER_ACCOUNT_INDEX": "abc", "LIGHTER_API_KEY_INDEX": "4",
-                 "LIGHTER_API_PRIVATE_KEY": "0x1"})
+            env={"LIGHTER_MAIN_ACCOUNT_INDEX": "abc", "LIGHTER_MAIN_KEY_INDEX": "4",
+                 "LIGHTER_MAIN_API_PRIVATE_KEY": "0x1"})
 
     v = LighterHedgeVenue.from_env(
         object(), "SNDK",
-        env={"LIGHTER_ACCOUNT_INDEX": " 7 ", "LIGHTER_API_KEY_INDEX": " 4 ",
-             "LIGHTER_API_PRIVATE_KEY": " 0xabc "})
+        env={"LIGHTER_MAIN_ACCOUNT_INDEX": " 7 ", "LIGHTER_MAIN_KEY_INDEX": " 4 ",
+             "LIGHTER_MAIN_API_PRIVATE_KEY": " 0xabc "})
     assert (v.base.conf.lighter_creds.account_index,
             v.base.conf.lighter_creds.api_key_index,
             v.base.conf.lighter_creds.api_private_key) == (7, 4, "0xabc")
@@ -933,3 +953,20 @@ def test_position_and_margin_raise_rate_limited_on_json_23000_from_real_account_
         asyncio.run(adapter.position(MARKET))
     with pytest.raises(RateLimited):
         asyncio.run(adapter.margin_ratio())
+
+
+def test_recorded_empty_mainnet_account_fixtures_map_cleanly():
+    orders_payload = json.loads(
+        (FIXTURES / "lighter-account-orders-empty-2026-11-20.json").read_text()
+    )
+    trades_payload = json.loads(
+        (FIXTURES / "lighter-account-trades-empty-2026-11-20.json").read_text()
+    )
+    v, base = venue()
+    base.result = {"status": "timeout", "filled_base": 0.0, "avg_px": None,
+                   "err": None, "unresolved": True}
+    asyncio.run(v.place(req("h-empty")))
+    base.responses["/api/v1/accountOrders"] = orders_payload
+    base.responses["/api/v1/trades"] = trades_payload
+    assert asyncio.run(v.query_order("h-empty")) is None
+    assert asyncio.run(v.fetch_fills(MARKET, "ts:1794000000000")) == ([], "ts:1794000000000")
