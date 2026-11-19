@@ -43,6 +43,7 @@ class Hedger:
         self._seq = len(ledger.events("intent"))
         self._cursor = ledger.last_cursor(venue.name, market)
         self._pending: Optional[_Sent] = None  # IOC sent, outcome not booked yet
+        self._late: Optional[str] = None  # coid already logged as fill_late
         self._wait_book_after: Optional[float] = None  # book ts of the last short IOC
         self.errors = 0  # consecutive place transport failures (risk: N_err)
 
@@ -85,9 +86,13 @@ class Hedger:
             return False
         step = self.venue.meta(self.market).qty_step
         # the venue reports an order terminal before its trades are listed (live Lighter):
-        # clearing now would resend the diff; past the window reconcile owns the gap
-        if self.ledger.filled(self.venue.name, coid) < st.filled_qty - step / 2 \
-                and self.clock() < deadline:
+        # never clear before the fill is booked, or the diff is resent and a late fill
+        # double-counts against reconcile; a fill that never lists stays unhedged -> risk L2/L3
+        booked = self.ledger.filled(self.venue.name, coid)
+        if booked < st.filled_qty - step / 2:
+            if self.clock() >= deadline and self._late != coid:
+                self._late = coid
+                self._log("fill_late", coid, filled=st.filled_qty, booked=booked)
             return False
         self._log("order_final", coid, state=st.state, filled=st.filled_qty)
         short = st.filled_qty < qty - step / 2

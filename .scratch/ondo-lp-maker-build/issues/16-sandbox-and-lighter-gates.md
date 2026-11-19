@@ -54,7 +54,7 @@
 
 - SNDK（market_id=139）1 拆 8 拆股中、`status=inactive`，改用 ETH（market 0，最小名义 $10）代跑：配置副本 `.scratch/gate16/maker.eth.yaml`（仅 `hedge.market: ETH`）。主网账户 769904，抵押 $13。
 - **首跑 FAIL，暴露真实缺陷**：Lighter 订单先报终态，`/api/v1/trades` 几秒后才列出成交。`Hedger._settle` 见终态即清 pending，账本未入账 → 实盘核心下一步会按原差额**重复对冲**，之后对账补记 + 迟到成交还会双记。门工具同一竞态：开仓成交未入账，平仓腿下了 0 数量 reduce-only IOC，Lighter 竟把整仓平掉。
-- 修复：`Hedger._settle` 终态后须账本按该 coid 入账量追上 `filled_qty` 才结案（窗口 `unknown_window_sec` 内；超窗交给对账）；`live_gate._settle` 循环拉成交直到入账；门工具未入账时按场所持仓平仓而非下 0 单；`LighterHedgeVenue.place` 拒绝 qty ≤ 0。新增 `SimVenue.taker_rest_delay` 及两条回归测试；全量 342 passed。
+- 修复：`Hedger._settle` 终态后须账本按该 coid 入账量追上 `filled_qty` 才结案（code-review 后改为不设超时：超窗只记 `fill_late`，绝不重发；成交始终不到则未对冲敞口走 risk L2/L3）；`live_gate._settle` 循环拉成交直到入账；门工具未入账时按场所持仓平仓而非下 0 单；`LighterHedgeVenue.place` 拒绝 qty ≤ 0。新增 `SimVenue.taker_rest_delay` 及两条回归测试；全量 342 passed。
 - 复跑：6 项全 PASS（开 0.0057 @1763.22 → 平 0.0057 @1760.56，残余 0，账本 = 场所），账本 `logs/live-gate-lighter-min-20261119T204438Z.db`。两次往返合计成本约 $0.0025，账户已平。
 - 仍未做：Ondo 沙盒四项（缺沙盒 key）。
 

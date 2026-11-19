@@ -133,3 +133,21 @@ def test_terminal_order_waits_for_its_lagging_fill_instead_of_resending():
     sim.now = 3.0
     run(h.step(0.5))
     assert len(sends(led)) == 1 and held(led) == 0.5 and not h.has_unknown
+
+
+def test_a_fill_listed_after_the_window_is_still_waited_for_never_resent():
+    sim, led, h = setup()                            # unknown_window_sec = 10
+    sim.taker_rest_delay = 25.0
+    run(h.step(0.5))
+    for t in (11.0, 12.0):                           # past the window, fill still unlisted
+        sim.now = t
+        sim.set_top("SNDK", bid=999.9, ask=1000.1, notional=1e6, ts=t)
+        run(h.step(0.5))
+    assert len(sends(led)) == 1 and held(led) == 0.0 and h.has_unknown
+    assert len(led.events("fill_late")) == 1 and not led.events("order_final")
+    assert led.inflight("SNDK", "lighter") == 0.5    # still counted as exposure in flight
+    sim.now = 25.0
+    run(h.step(0.5))
+    assert len(sends(led)) == 1 and held(led) == 0.5 and not h.has_unknown
+    (final,) = led.events("order_final")
+    assert final["filled"] == 0.5
