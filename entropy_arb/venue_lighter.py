@@ -13,12 +13,14 @@ hides that behind the same result shape the HL venue returns:
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import json
 import logging
 import math
+import re
 import time
 from collections import OrderedDict
-from typing import Optional
+from typing import Any, Callable, Optional
 
 import aiohttp
 
@@ -38,20 +40,79 @@ AUTH_REFRESH_SEC = 8 * 60
 REST_TIMEOUT = 10.0
 
 
+def is_rate_limited(*, exc: Optional[BaseException] = None,
+                    code: Optional[int] = None, msg: str = "") -> bool:
+    if getattr(exc, "status", None) == 429 or code in (429, 23000):
+        return True
+    text = f"{exc or ''} {msg}"
+    lower = text.lower()
+    return ("(429)" in text or "status=429" in lower or "code=429" in lower
+            or "code=23000" in lower or "rate limit" in lower
+            or "too many requests" in lower)
+
+
+def _sec(ts: float) -> Optional[float]:
+    return (ts / 1000.0 if ts > 1e12 else ts) if ts > 0 else None
+
+
+def _parse_ts(val: Any) -> Optional[float]:
+    if val is None or val == "":
+        return None
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return _sec(float(val))
+    text = str(val).strip()
+    if text.isdigit():
+        return _sec(float(text))
+    try:
+        clean = text.replace("Z", "+00:00")
+        clean = re.sub(r"\.(\d{6})\d+", r".\1", clean)
+        return dt.datetime.fromisoformat(clean).timestamp()
+    except ValueError:
+        return None
+
+
+def _notif_ts(notif: dict) -> Optional[float]:
+    content = notif.get("content")
+    if isinstance(content, dict):
+        ts = _parse_ts(content.get("timestamp"))
+        if ts is not None:
+            return ts
+    for key in ("created_at", "updated_at"):
+        ts = _parse_ts(notif.get(key))
+        if ts is not None:
+            return ts
+    return None
+
+
 class AccountOrdersFeed:
-    """Authenticated stream of our own order updates (settlement channel)."""
+    """Authenticated stream of our own order updates and account notifications."""
 
     def __init__(self, name: str, ws_url: str, market_id: int,
-                 account_index: int, signer) -> None:
+                 account_index: int, signer: Any,
+                 notify: Optional[Callable[[], None]] = None,
+                 clock: Callable[[], float] = time.time) -> None:
         self.name = name
         self.ws_url = ws_url
         self.market_id = market_id
         self.account_index = account_index
         self.signer = signer
+        self.notify = notify
+        self.clock = clock
+        self._started_at = clock()
         self.ready = asyncio.Event()
         self.down_since: Optional[float] = None
+        self.liquidating = False
         self._pending: dict[int, asyncio.Future] = {}
         self._terminal: OrderedDict[int, dict] = OrderedDict()
+
+    def _mark_down(self) -> None:
+        if self.down_since is None:
+            self.down_since = self.clock()
+
+    def _trip_liquidation(self) -> None:
+        self.liquidating = True
+        if self.notify is not None:
+            self.notify()
 
     def watch(self, coi: int) -> asyncio.Future:
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
@@ -78,6 +139,8 @@ class AccountOrdersFeed:
         for lst in (msg.get("orders") or {}).values():
             for o in lst or []:
                 status = str(o.get("status", ""))
+                if "liquidation" in status.lower():
+                    self._trip_liquidation()
                 if status in OPEN_STATUSES:
                     continue
                 try:
@@ -90,15 +153,28 @@ class AccountOrdersFeed:
                                     "filled_quote": fq,
                                     "avg_px": (fq / fb) if fb > 0 else None})
 
+    def _handle_notifications(self, msg: dict, *, snapshot: bool) -> None:
+        for notif in msg.get("notifs") or []:
+            if not isinstance(notif, dict):
+                continue
+            if str(notif.get("kind") or "").lower() != "liquidation":
+                continue
+            if snapshot:
+                ts = _notif_ts(notif)
+                if ts is None or ts < self._started_at:
+                    continue
+            log.warning("[%s] liquidation notification received: %s", self.name, notif.get("id"))
+            self._trip_liquidation()
+
     async def run(self, stop: asyncio.Event) -> None:
         backoff = 1.0
         while not stop.is_set():
-            self.down_since = time.time()  # down until account_orders subscribes
+            self._mark_down()  # preserve the earliest drop timestamp until resubscribed
             try:
                 auth, err = self.signer.create_auth_token_with_expiry()
                 if err is not None:
                     raise RuntimeError(f"auth token: {err}")
-                connected_at = time.time()
+                connected_at = self.clock()
                 async with ws_connect(self.ws_url, max_size=2**23, open_timeout=10,
                                       ping_interval=15, ping_timeout=15) as ws:
                     async for raw in ws:
@@ -111,17 +187,21 @@ class AccountOrdersFeed:
                                 self.down_since = None
                             self.ready.set()
                             self._handle_orders(msg)
+                        elif t in ("subscribed/notification", "update/notification"):
+                            self._handle_notifications(
+                                msg, snapshot=(t == "subscribed/notification"))
                         elif t == "connected":
-                            await ws.send(json.dumps({
-                                "type": "subscribe",
-                                "channel": f"account_orders/{self.market_id}/"
-                                           f"{self.account_index}",
-                                "auth": auth}))
+                            for channel in (
+                                f"account_orders/{self.market_id}/{self.account_index}",
+                                f"notification/{self.account_index}",
+                            ):
+                                await ws.send(json.dumps({
+                                    "type": "subscribe", "channel": channel, "auth": auth}))
                         elif t == "ping":
                             await ws.send(json.dumps({"type": "pong"}))
                         if stop.is_set():
                             break
-                        if (time.time() - connected_at > AUTH_REFRESH_SEC
+                        if (self.clock() - connected_at > AUTH_REFRESH_SEC
                                 and not self._pending):
                             log.info("[%s] refreshing account ws auth", self.name)
                             break
@@ -131,14 +211,14 @@ class AccountOrdersFeed:
                 log.warning("[%s] account ws error: %s — retry in %.0fs",
                             self.name, e, backoff)
                 self.ready.clear()
-                self.down_since = time.time()
+                self._mark_down()
                 if stop.is_set():
                     break
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 30.0)
                 continue
             self.ready.clear()
-            self.down_since = time.time()
+            self._mark_down()
 
 
 class LighterVenue:
@@ -169,7 +249,7 @@ class LighterVenue:
         self.size_decimals = 4
         self.min_base = 0.0
         self.min_quote = 10.0
-        self.signer = None
+        self.signer: Any = None
         self.orders_feed: Optional[AccountOrdersFeed] = None
         self.book_feed: Optional[LighterBookFeed] = None
         self._coi = int(time.time() * 1000)
@@ -209,7 +289,8 @@ class LighterVenue:
 
     def init_signer(self) -> None:
         c = self.conf.lighter_creds
-        assert c is not None and c.complete, f"[{self.name}] missing credentials"
+        assert (c is not None and c.account_index is not None and c.api_key_index is not None
+                and c.api_private_key), f"[{self.name}] missing credentials"
         try:
             from lighter import SignerClient
         except ImportError as e:
@@ -235,9 +316,12 @@ class LighterVenue:
         tasks = [asyncio.create_task(self.book_feed.run(stop),
                                      name=f"book-{self.key}")]
         if live:
+            c = self.conf.lighter_creds
+            assert c is not None and c.account_index is not None, \
+                f"[{self.name}] missing account_index"
             self.orders_feed = AccountOrdersFeed(
                 self.name, self.profile.ws_url, self.market_id,
-                self.conf.lighter_creds.account_index, self.signer)
+                c.account_index, self.signer, notify=notify)
             tasks.append(asyncio.create_task(self.orders_feed.run(stop),
                                              name=f"acct-{self.key}"))
         return tasks
@@ -282,7 +366,8 @@ class LighterVenue:
         assert self.signer is not None
         from lighter import SignerClient
         coi = client_order_index if client_order_index is not None else self._next_coi()
-        fut = self.orders_feed.watch(coi) if self.orders_feed else None
+        feed = self.orders_feed
+        fut = feed.watch(coi) if feed is not None else None
         base_amount = int(round(qty * 10 ** self.size_decimals))
         price = int(round(limit_px * 10 ** self.price_decimals))
         try:
@@ -298,23 +383,24 @@ class LighterVenue:
                 order_expiry=SignerClient.DEFAULT_IOC_EXPIRY,
             )
         except Exception as e:
-            if fut is not None:
-                self.orders_feed.unwatch(coi)
+            if feed is not None:
+                feed.unwatch(coi)
             msg = f"{type(e).__name__}: {e}"
-            if getattr(e, "status", None) == 429 or "(429)" in str(e):
+            if is_rate_limited(exc=e, msg=msg):
                 msg = "RATE_LIMITED: " + msg
             return {"status": "send-failed", "filled_base": 0.0, "avg_px": None,
                     "err": msg, "unresolved": False}
-        if err is not None or (getattr(resp, "code", 200) or 200) != 200:
-            if fut is not None:
-                self.orders_feed.unwatch(coi)
+        code = getattr(resp, "code", 200) or 200
+        if err is not None or code != 200:
+            if feed is not None:
+                feed.unwatch(coi)
             msg = str(err) if err is not None else \
                 f"tx rejected code={resp.code} msg={getattr(resp, 'message', None)}"
-            if "rate limit" in msg.lower():
+            if is_rate_limited(code=code, msg=msg):
                 msg = "RATE_LIMITED: " + msg
             return {"status": "send-failed", "filled_base": 0.0, "avg_px": None,
                     "err": msg, "unresolved": False}
-        if fut is None:
+        if feed is None or fut is None:
             return {"status": "sent-unconfirmed", "filled_base": 0.0,
                     "avg_px": None, "err": None, "unresolved": True}
         try:
@@ -322,7 +408,7 @@ class LighterVenue:
             return {"status": info["status"], "filled_base": info["filled_base"],
                     "avg_px": info.get("avg_px"), "err": None, "unresolved": False}
         except asyncio.TimeoutError:
-            self.orders_feed.unwatch(coi)
+            feed.unwatch(coi)
             log.warning("[%s] no settle confirmation for coi %d in %.1fs",
                         self.name, coi, self.settle_timeout)
             return {"status": "timeout", "filled_base": 0.0, "avg_px": None,
@@ -337,6 +423,9 @@ class LighterVenue:
         data = await self._get("/api/v1/account",
                                params={"by": "index",
                                        "value": str(c.account_index)})
+        code = int(data.get("code", 200) or 200)
+        if code != 200:
+            raise RuntimeError(f"[{self.name}] account REST code={code} msg={data.get('message')}")
         for acct in data.get("accounts") or []:
             return acct
         return None

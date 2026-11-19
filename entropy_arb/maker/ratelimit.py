@@ -55,6 +55,12 @@ class RateLimitedVenue:
         self._timer = None
         self._dispatch()
 
+    def _pause(self, name: str) -> None:
+        # shortcut: ticket 06 escalates repeated failures; the live loop bounds retries
+        self._paused_until = self._last = time.monotonic() + self.pause_sec
+        self._tokens = 0.0  # nothing accrues during the pause
+        self._log("rate_limited", venue=self.name, call=name, pause_sec=self.pause_sec)
+
     async def _call(self, prio: int, name: str, fn: Callable[[], Awaitable[Any]],
                     retry: bool = True) -> Any:
         self._seq += 1
@@ -66,17 +72,18 @@ class RateLimitedVenue:
             self._dispatch()
             await fut
             try:
-                return await fn()
+                res = await fn()
             except RateLimited:
-                # shortcut: ticket 06 escalates repeated failures; the live loop bounds retries
-                self._paused_until = self._last = time.monotonic() + self.pause_sec
-                self._tokens = 0.0  # nothing accrues during the pause
-                self._log("rate_limited", venue=self.name, call=name, pause_sec=self.pause_sec)
+                self._pause(name)
                 if not retry:
                     return RATE_LIMITED
                 attempts += 1
                 if self.max_retries is not None and attempts > self.max_retries:
                     raise  # let the caller (the live loop) see the venue is not answering
+            else:
+                if not retry and res == RATE_LIMITED:
+                    self._pause(name)
+                return res
 
     # ---- venue contract ----
     def meta(self, market: str) -> MarketMeta:

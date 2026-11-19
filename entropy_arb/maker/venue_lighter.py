@@ -16,12 +16,13 @@ import asyncio
 import dataclasses
 import os
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, NoReturn, Optional, Tuple
 
+from entropy_arb.book import OrderBook
 from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, OPEN, RATE_LIMITED, TERMINAL,
                                      UNKNOWN, Fill, MarketMeta, OrderRequest, OrderStatus,
-                                     VenueError)
-from entropy_arb.venue_lighter import AccountOrdersFeed, LighterVenue, OPEN_STATUSES
+                                     RateLimited, VenueError)
+from entropy_arb.venue_lighter import LighterVenue, OPEN_STATUSES, is_rate_limited
 
 
 def _status(raw: str, filled: float, qty: float, step: float) -> str:
@@ -39,29 +40,35 @@ class LighterHedgeVenue:
 
     @classmethod
     def from_env(cls, session: Any, market: str = "SNDK", *, profile: str = "lighter",
-                 name: str = "lighter", settle_timeout_sec: float = 10.0
-                 ) -> "LighterHedgeVenue":
+                 name: str = "lighter", settle_timeout_sec: float = 10.0,
+                 env: Optional[Mapping[str, str]] = None) -> "LighterHedgeVenue":
         """Build the adapter from `.env` (spec: live entry and the ticket-16 gate).
 
         The recorded profile's WS URL carries `?readonly=true` for data
         collection; the authenticated account-orders stream needs plain `/stream`.
         """
-        env = os.environ
+        e = os.environ if env is None else env
         keys = ("LIGHTER_ACCOUNT_INDEX", "LIGHTER_API_KEY_INDEX", "LIGHTER_API_PRIVATE_KEY")
-        missing = [key for key in keys if not env.get(key)]
+        vals = {key: (e.get(key) or "").strip() for key in keys}
+        missing = [key for key in keys if not vals[key]]
         if missing:
             raise RuntimeError("missing " + " / ".join(missing))
+        try:
+            account_index = int(vals["LIGHTER_ACCOUNT_INDEX"])
+            key_index = int(vals["LIGHTER_API_KEY_INDEX"])
+        except ValueError as exc:
+            raise RuntimeError(f"invalid LIGHTER_ACCOUNT_INDEX / LIGHTER_API_KEY_INDEX: {exc}") from exc
         from entropy_arb.config import LIGHTER_PROFILES, LighterCreds, VenueConf
         from entropy_arb.venue_lighter import LighterVenue
 
         recorded = LIGHTER_PROFILES[profile]
         # data collection appends ?readonly=true; the authenticated stream needs /stream
         live_profile = dataclasses.replace(recorded, ws_url=recorded.ws_url.split("?")[0])
-        account_index, key_index, secret = (env[k] for k in keys)
         conf = VenueConf(key="hedge", kind="lighter", label="LIGHTER", symbol=market,
                          fee_bps=0.0, cap_usd=0.0, orders_per_min=60,
                          lighter_profile=live_profile,
-                         lighter_creds=LighterCreds(int(account_index), int(key_index), secret))
+                         lighter_creds=LighterCreds(account_index, key_index,
+                                                    vals["LIGHTER_API_PRIVATE_KEY"]))
         return cls(LighterVenue(conf, session, settle_timeout_sec), market, name=name)
 
     def __init__(self, base: LighterVenue, market: str = "SNDK", *, name: str = "lighter",
@@ -85,6 +92,9 @@ class LighterHedgeVenue:
         """Book and account streams; `notify` is only a wake-up hint for the live loop."""
         return self.base.start_tasks(stop, notify or (lambda: None), live=True)
 
+    async def close(self) -> None:
+        await self.base.close()
+
     # ---- venue contract ----
     def meta(self, market: str) -> MarketMeta:
         b = self.base
@@ -93,7 +103,7 @@ class LighterHedgeVenue:
                           price_tick=10 ** -b.price_decimals,
                           min_qty=b.min_base)
 
-    def book(self, market: str):
+    def book(self, market: str) -> OrderBook:
         return self.base.book
 
     def px_round(self, px: float, round_up: bool) -> float:
@@ -111,12 +121,15 @@ class LighterHedgeVenue:
                 is_buy=req.side == "buy", qty=req.qty, limit_px=req.px,
                 reduce_only=req.reduce_only, client_order_index=coi)
         except Exception as e:
-            raise VenueError(f"lighter place: {e}") from e
+            try:
+                self._raise_call_error("place", e)
+            except RateLimited:
+                return RATE_LIMITED
         err = str(result.get("err") or "")
         status = str(result.get("status") or "")
         if "liquidation" in err.lower() or "liquidation" in status.lower():
             self._liquidating = True
-        if err.startswith("RATE_LIMITED"):
+        if err.startswith("RATE_LIMITED") or is_rate_limited(msg=err):
             return RATE_LIMITED
         if status == "send-failed":
             raise VenueError(err or "lighter send-failed")
@@ -139,72 +152,95 @@ class LighterHedgeVenue:
         order = await self._order(coi)
         if order is None:
             return None
-        filled = float(order.get("filled_base_amount") or 0)
-        step = self.meta(self.market).qty_step
-        raw_status = str(order.get("status") or "")
-        if "liquidation" in raw_status:
-            self._liquidating = True
-        status = _status(raw_status, filled,
-                         float(order.get("initial_base_amount") or 0), step)
-        st = OrderStatus(coid, status, filled)
-        if status in TERMINAL:
-            self._results[coid] = st
-        return st
+        return self._parse_order_status(coid, order)
 
     async def cancel(self, coid: str) -> bool:
+        cached = self._results.get(coid)
+        if cached and cached.state in TERMINAL:
+            return True
         coi = self._cois.get(coid)
         if coi is None:
             return False
         order = await self._order(coi)
         if order is None:
             return True
-        _tx, resp, err = await self.base.signer.cancel_order(
-            self.base.market_id, int(order["order_index"]))
-        if err is not None or (getattr(resp, "code", 200) or 200) != 200:
-            raise VenueError(f"lighter cancel: {err or resp}")
+        if self._parse_order_status(coid, order).state in TERMINAL:
+            return True
+        signer = self._require_signer()
+        try:
+            _tx, resp, err = await signer.cancel_order(
+                self.base.market_id, int(order["order_index"]))
+        except Exception as e:
+            self._raise_call_error("cancel", e)
+        self._check_tx_resp("cancel", resp, err)
         return True
 
     async def cancel_all(self, market: str) -> None:
         from lighter import SignerClient
-        _tx, resp, err = await self.base.signer.cancel_all_orders(
-            SignerClient.CANCEL_ALL_TIF_IMMEDIATE, int(self.clock() * 1000),
-            cancel_all_market_index=self.base.market_id)
-        if err is not None or (getattr(resp, "code", 200) or 200) != 200:
-            raise VenueError(f"lighter cancel_all: {err or resp}")
+        signer = self._require_signer()
+        try:
+            # Lighter's Go signer requires timestamp_ms=0 with CANCEL_ALL_TIF_IMMEDIATE.
+            _tx, resp, err = await signer.cancel_all_orders(
+                SignerClient.CANCEL_ALL_TIF_IMMEDIATE, 0,
+                cancel_all_market_index=self.base.market_id)
+        except Exception as e:
+            self._raise_call_error("cancel_all", e)
+        self._check_tx_resp("cancel_all", resp, err)
 
     async def fetch_fills(self, market: str,
                           cursor: Optional[str]) -> Tuple[List[Fill], Optional[str]]:
         if cursor is None:
             return [], f"ts:{int(self.clock() * 1000) - 1000}"
-        start = int(cursor[3:]) if cursor.startswith("ts:") else None
+        if not cursor.startswith("ts:"):
+            raise VenueError(f"lighter fetch_fills: invalid cursor {cursor!r}")
+        start = int(cursor[3:])
         base = {"market_id": self.base.market_id, "market_type": "perp",
                 "account_index": self._account_index, "sort_by": "timestamp",
                 "sort_dir": "desc", "limit": 100}
-        if start is not None:
-            base["from"] = start
         raws: List[Dict[str, Any]] = []
-        page_cursor: Optional[str] = cursor if cursor and not cursor.startswith("ts:") else None
-        for _ in range(20):  # bounded walk through pages newer than the cursor
+        page_cursor: Optional[str] = None
+        reached_start = False
+        for _ in range(20):  # bounded walk through desc pages newer than the cursor
             params = dict(base)
             if page_cursor:
                 params["cursor"] = page_cursor
             data = await self._get_auth("/api/v1/trades", params)
             page = data.get("trades") or []
-            raws += page
-            page_cursor = data.get("next_cursor")
-            if not page_cursor or not page:
+            if not page:
+                reached_start = True
                 break
+            for t in page:
+                ts_ms = int(t.get("timestamp") or 0)
+                if ts_ms < start:
+                    reached_start = True
+                    break
+                raws.append(t)
+            page_cursor = data.get("next_cursor")
+            if reached_start or not page_cursor:
+                break
+        if not reached_start and page_cursor:
+            raise VenueError("lighter fetch_fills: exceeded page limit before cursor")
         ours = [t for t in raws if self._ours(t)]
+        for t in ours:
+            if str(t.get("type") or "").lower() == "liquidation":
+                self._liquidating = True
+        ours.reverse()  # chronological order (oldest -> newest)
         fills = [self._fill(t) for t in ours]
         last = max((int(t["timestamp"]) for t in ours if t.get("timestamp")), default=None)
         next_cursor = f"ts:{last - 1}" if last is not None else cursor
         return fills, next_cursor
 
     async def position(self, market: str) -> float:
-        return await self.base.fetch_position()
+        try:
+            return await self.base.fetch_position()
+        except Exception as e:
+            self._raise_call_error("position", e)
 
     async def margin_ratio(self) -> float:
-        account = await self.base.fetch_equity()
+        try:
+            account = await self.base.fetch_equity()
+        except Exception as e:
+            self._raise_call_error("margin_ratio", e)
         if not account:
             return 1.0  # unreadable equity must not look healthy
         eq, free = account
@@ -218,7 +254,7 @@ class LighterHedgeVenue:
         return min(downs) if downs else None
 
     def in_liquidation(self) -> bool:
-        return self._liquidating
+        return self._liquidating or bool(self.base.orders_feed and self.base.orders_feed.liquidating)
 
     # ---- Lighter REST helpers ----
     @property
@@ -228,10 +264,48 @@ class LighterHedgeVenue:
             raise VenueError("lighter account index missing")
         return int(c.account_index)
 
-    async def _auth(self) -> str:
+    def _require_signer(self) -> Any:
         if self.base.signer is None:
             raise VenueError("lighter signer not initialized")
-        auth, err = self.base.signer.create_auth_token_with_expiry()
+        return self.base.signer
+
+    def _raise_call_error(self, op: str, exc: Exception) -> NoReturn:
+        if isinstance(exc, (RateLimited, VenueError)):
+            raise exc
+        if "liquidation" in str(exc).lower():
+            self._liquidating = True
+        if is_rate_limited(exc=exc):
+            raise RateLimited("lighter") from exc
+        raise VenueError(f"lighter {op}: {exc}") from exc
+
+    def _check_tx_resp(self, op: str, resp: Any, err: Any) -> None:
+        code = int(getattr(resp, "code", 200) or 200)
+        if err is None and code == 200:
+            return
+        msg = str(err) if err is not None else \
+            f"code={code} msg={getattr(resp, 'message', None)}"
+        if "liquidation" in msg.lower():
+            self._liquidating = True
+        if is_rate_limited(code=code, msg=msg):
+            raise RateLimited("lighter")
+        raise VenueError(f"lighter {op}: {msg}")
+
+    def _parse_order_status(self, coid: str, order: Dict[str, Any]) -> OrderStatus:
+        filled = float(order.get("filled_base_amount") or 0)
+        step = self.meta(self.market).qty_step
+        raw_status = str(order.get("status") or "")
+        if "liquidation" in raw_status.lower():
+            self._liquidating = True
+        status = _status(raw_status, filled,
+                         float(order.get("initial_base_amount") or 0), step)
+        st = OrderStatus(coid, status, filled)
+        if status in TERMINAL:
+            self._results[coid] = st
+        return st
+
+    async def _auth(self) -> str:
+        signer = self._require_signer()
+        auth, err = signer.create_auth_token_with_expiry()
         if err is not None:
             raise VenueError(f"lighter auth: {err}")
         return auth
@@ -240,12 +314,14 @@ class LighterHedgeVenue:
         try:
             data = await self.base._get(path, params=params,
                                         headers={"Authorization": await self._auth()})
-        except VenueError:
-            raise
         except Exception as e:
-            raise VenueError(f"lighter REST {path}: {e}") from e
-        if int(data.get("code", 200) or 200) != 200:
-            raise VenueError(f"lighter REST {path}: {data.get('message') or data.get('code')}")
+            self._raise_call_error(f"REST {path}", e)
+        code = int(data.get("code", 200) or 200)
+        if code != 200:
+            msg = str(data.get("message") or code)
+            if is_rate_limited(code=code, msg=msg):
+                raise RateLimited("lighter")
+            raise VenueError(f"lighter REST {path}: {msg}")
         return data
 
     async def _order(self, coi: int) -> Optional[Dict[str, Any]]:
@@ -265,13 +341,16 @@ class LighterHedgeVenue:
         acct = self._account_index
         ask = int(raw.get("ask_account_id", -1)) == acct
         side = "sell" if ask else "buy"
-        client = raw.get("ask_client_id_str" if ask else "bid_client_id_str") or \
-            raw.get("trade_id_str")
-        core = self._by_coi.get(int(client)) if str(client).isdigit() else None
+        raw_client = raw.get("ask_client_id_str" if ask else "bid_client_id_str")
+        if raw_client in (None, "", "0", 0):
+            raw_client = raw.get("ask_client_id" if ask else "bid_client_id")
+        client_str = str(raw_client) if raw_client not in (None, "", "0", 0) else ""
+        core = self._by_coi.get(int(client_str)) if client_str.isdigit() else None
+        fill_id = str(raw.get("trade_id_str") or raw["trade_id"])
         maker = bool(raw.get("is_maker_ask")) if ask else not bool(raw.get("is_maker_ask"))
         rate = float(raw.get("maker_fee" if maker else "taker_fee") or 0)
         usd = float(raw.get("usd_amount") or 0) or \
             float(raw.get("size") or 0) * float(raw.get("price") or 0)
-        return Fill(str(raw.get("trade_id_str") or raw["trade_id"]), str(core or client),
+        return Fill(fill_id, str(core or client_str or fill_id),
                     self.market, side, float(raw["price"]), float(raw["size"]),
                     int(raw["timestamp"]) / 1000.0, usd * rate / 1e6)

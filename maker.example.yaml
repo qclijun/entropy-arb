@@ -44,7 +44,7 @@ loss:                      # spec 6.3: exit-marked P&L; rewards are never netted
   hedge_exit_bps: 5        # Lighter taker 0 + hedge slip 5 to flatten the hedge leg
 rate_limit:                # live adapters only; the replay calls the simulator directly
   ondo_per_sec: 30         # spec: 30/s, tune on real 429s
-  lighter_per_sec: 10      # placeholder until the Lighter adapter (ticket 13)
+  lighter_per_sec: 10      # Lighter Standard 60/min (1/s), Plus 24k weighted/min (trades=200w, accountOrders=100w); tune down for live
   pause_sec: 5             # pause the whole venue after a 429
 sim:                       # simulated venue market metadata
   qty_step: 0.001

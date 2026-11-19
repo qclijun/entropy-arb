@@ -45,15 +45,20 @@ class LighterBookFeed:
     """zkLighter order book for one market over one connection."""
 
     def __init__(self, name: str, ws_url: str, market_id: int, book: OrderBook,
-                 notify: Callable[[], None]) -> None:
+                 notify: Callable[[], None], clock: Callable[[], float] = time.time) -> None:
         self.name = name
         self.ws_url = ws_url
         self.market_id = market_id
         self.book = book
         self.notify = notify
+        self.clock = clock
         self.down_since: Optional[float] = None
         self._nonce: Optional[int] = None
         self._synced = False
+
+    def _mark_down(self) -> None:
+        if self.down_since is None:
+            self.down_since = self.clock()
 
     async def _subscribe(self, ws) -> None:
         await ws.send(json.dumps({"type": "subscribe",
@@ -82,6 +87,7 @@ class LighterBookFeed:
                         self.name, prev, begin)
             self._nonce = None
             self._synced = False
+            self._mark_down()
             self.book.clear()
             self.notify()
             await ws.send(json.dumps({"type": "unsubscribe",
@@ -96,7 +102,7 @@ class LighterBookFeed:
     async def run(self, stop: asyncio.Event) -> None:
         backoff = 1.0
         while not stop.is_set():
-            self.down_since = time.time()  # down until a snapshot arrives
+            self._mark_down()  # preserve the earliest drop timestamp until a snapshot arrives
             try:
                 async with ws_connect(self.ws_url, max_size=2**23, open_timeout=10,
                                       ping_interval=15, ping_timeout=15) as ws:
@@ -124,7 +130,7 @@ class LighterBookFeed:
             except Exception as e:
                 log.warning("[%s] ws error: %s — reconnect in %.0fs",
                             self.name, e, backoff)
-                self.down_since = time.time()
+            self._mark_down()
             self.book.ready = False
             self.notify()
             if stop.is_set():

@@ -96,6 +96,28 @@ def test_rate_limited_order_is_not_resent_with_a_stale_price():
     assert asyncio.run(main()) == RATE_LIMITED and calls == ["place:q1"]
 
 
+def test_rate_limited_place_return_value_also_pauses_venue_and_logs():
+    sim = make_sim()
+    events = []
+
+    async def return_rl(_req):
+        return RATE_LIMITED
+
+    sim.place = return_rl
+
+    async def main():
+        v = RateLimitedVenue(sim, per_sec=20.0, pause_sec=0.1,
+                             log=lambda kind, **d: events.append((kind, d)))
+        res = await v.place(hedge("h1"))
+        t0 = time.monotonic()
+        pos = await v.position("SNDK")
+        return res, pos, time.monotonic() - t0
+
+    res, pos, elapsed = asyncio.run(main())
+    assert res == RATE_LIMITED and pos == 0.0 and elapsed >= 0.09
+    assert events == [("rate_limited", {"venue": "ondo", "call": "place", "pause_sec": 0.1})]
+
+
 def test_budget_below_one_per_second_still_dispatches():
     sim = make_sim()
 

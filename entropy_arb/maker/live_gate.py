@@ -396,9 +396,12 @@ async def _live(gate: str, cfg: Dict[str, Any], ledger: Ledger) -> List[Check]:
             venue = LighterHedgeVenue.from_env(session, cfg["hedge"]["market"])
         except RuntimeError as exc:
             raise SystemExit(str(exc)) from exc
-        await venue.load()
-        venue.init_signer()
-        return await lighter_round_trip(venue, ledger, cfg)
+        try:
+            await venue.load()
+            venue.init_signer()
+            return await lighter_round_trip(venue, ledger, cfg)
+        finally:
+            await venue.close()
 
 
 def _default_ledger(gate: str) -> str:
