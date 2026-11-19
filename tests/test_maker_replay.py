@@ -1,12 +1,16 @@
 """End to end: replay Ondo depth + trades and the Lighter book through the core."""
 import asyncio
+import csv
+import gzip
 import os
 import sys
+
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from entropy_arb.maker.ledger import Ledger  # noqa: E402
-from entropy_arb.maker.replay import replay  # noqa: E402
+from entropy_arb.maker.replay import load_hedge_book, replay  # noqa: E402
 from entropy_arb.maker.venue import Fill  # noqa: E402
 
 CFG = {
@@ -187,3 +191,43 @@ def test_fault_hook_runs_once_at_its_timestamp():
     assert seen == [10.0]
     assert any(e["trigger"] == "push_down" and e["active"]
                for e in led.events("risk_level"))
+
+
+def test_load_hedge_book_supports_legacy_sampler_and_xbooks(tmp_path):
+    legacy = tmp_path / "minutes-lighter-SNDK.csv"
+    with legacy.open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["minute_ts", "time_utc", "entropy_bid", "entropy_ask", "hedge_bid", "hedge_ask"])
+        w.writerow([1000, "2026-11-18T00:00:00Z", 10, 11, 100.1, 100.3])
+        w.writerow([1060, "2026-11-18T00:01:00Z", 10, 11, 101.0, 101.2])
+    assert load_hedge_book(str(legacy), 1060.0, 1120.0) == [(1060.0, 100.1, 100.3)]
+
+    sampler = tmp_path / "lighter-book-SNDK.csv"
+    with sampler.open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["ts", "time_utc", "symbol", "bid", "ask"])
+        w.writerow([1000, "2026-11-18T00:00:00+00:00", "SNDK", 99.8, 100.0])
+        w.writerow([1010, "2026-11-18T00:00:10+00:00", "SNDK", 100.5, 100.2])  # crossed -> skip
+        w.writerow([1060, "2026-11-18T00:01:00+00:00", "SNDK", 99.9, 100.1])
+    assert load_hedge_book(str(sampler), 1000.0, 1060.0) == [(1000.0, 99.8, 100.0)]
+
+    # xbooks directory: 2026-11-18 gzipped, 2026-11-19 plain text
+    # 2026-11-18T23:59:50Z = 1795046390; 2026-11-19T00:00:10Z = 1795046410
+    xroot = tmp_path / "xbooks"
+    (xroot / "2026-11-18").mkdir(parents=True)
+    (xroot / "2026-11-19").mkdir(parents=True)
+    with gzip.open(xroot / "2026-11-18" / "lighter.SNDK.csv.gz", "wt") as f:
+        f.write("ts,age_ms,bids,asks\n")
+        f.write("1795046380,-1,,\n")  # down -> skip
+        f.write("1795046390,45,833.8:1.5|833.7:5,834.0:2.0|834.1:5\n")
+    with (xroot / "2026-11-19" / "lighter.SNDK.csv").open("w") as f:
+        f.write("ts,age_ms,bids,asks\n")
+        f.write("1795046400,20,834.5:1.0,\n")  # empty asks -> skip
+        f.write("1795046410,30,834.1:1.0,834.3:2.0\n")
+        f.write("1795046420,30,834.2:1.0,834.4:2.0\n")
+
+    with pytest.raises(ValueError, match="market_id"):
+        load_hedge_book(str(xroot), 1795046380.0, 1795046420.0)
+
+    got = load_hedge_book(str(xroot), 1795046380.0, 1795046420.0, market_id="lighter.SNDK")
+    assert got == [(1795046390.0, 833.8, 834.0), (1795046410.0, 834.1, 834.3)]

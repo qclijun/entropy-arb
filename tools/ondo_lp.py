@@ -20,28 +20,38 @@ import bisect
 import csv
 import datetime as dt
 import json
+import os
 import statistics as st
 import sys
 import time
 import urllib.parse
 import urllib.request
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 API = 'https://api.ondoperps.xyz/v1/perps'
+LIGHTER_API = 'https://mainnet.zklighter.elliot.ai/api/v1'
 # Liquidity-pool eligible perps for the week of 2026-11-03 (official post 2026-11-04)
 MARKETS = ('US500 US100 DRAM SOXL MU TSLA NVDA SPCX INTC META AMD COIN MSTR SNDK CRCL '
            'XAU XAG WTI BTC ETH').split()
 EDGES = (1, 2, 3, 4, 5, 10, 25)  # bin upper edges in bps from mid
 COLS = ['time_utc', 'market', 'mid', 'spread_bps'] + [
     f'{side}_{lo}_{hi}' for side in ('bid', 'ask') for lo, hi in zip((0,) + EDGES, EDGES)]
+TRADE_COLS = ['ts', 'price', 'notional', 'aggressor', 'id']
+HEDGE_COLS = ['ts', 'time_utc', 'symbol', 'bid', 'ask']
+
+
+def get_json(url, params=None):
+    if params:
+        url = f'{url}?{urllib.parse.urlencode(params)}'
+    req = urllib.request.Request(url, headers={'User-Agent': 'curl/8'})  # default UA gets 403
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.load(r)
 
 
 def get(path, params=None):
-    url = f'{API}{path}?{urllib.parse.urlencode(params or {})}'
-    req = urllib.request.Request(url, headers={'User-Agent': 'curl/8'})  # default UA gets 403
-    with urllib.request.urlopen(req, timeout=20) as r:
-        d = json.load(r)
+    d = get_json(f'{API}{path}', params)
     if not d.get('success'):
         raise RuntimeError(f'{path}: {d}')
     return d
@@ -85,18 +95,76 @@ def sample(args):
             time.sleep(60 - time.time() % 60)
 
 
-def pull_trades(market, days):
-    rows, cursor, stop = [], '', time.time() - days * 86400
+def pull_trades_with_id(market, days=None, *, since_ts=None):
+    """Fetch public trades with fill ids, stopping once `since_ts` (or `days` ago) is reached."""
+    stop = since_ts if since_ts is not None else time.time() - (7 if days is None else days) * 86400
+    rows, cursor = [], ''
     while True:
         d = get('/trades', {'market': market, 'limit': 1000} | ({'cursor': cursor} if cursor else {}))
         for t in d['result']:
             ts = dt.datetime.fromisoformat(t['time'][:26].rstrip('Z') + '+00:00').timestamp()
-            rows.append((ts, float(t['price']), float(t['cost']), t['aggressor_side']))
+            rows.append((ts, float(t['price']), float(t['cost']),
+                         t['aggressor_side'], str(t.get('id', ''))))
         cursor = d['pageInfo']['nextCursor']
         if not cursor or not d['result'] or rows[-1][0] < stop:
             break
         time.sleep(0.2)
     return sorted(r for r in rows if r[0] >= stop)
+
+
+def pull_trades(market, days):
+    return [(ts, px, cost, side)
+            for ts, px, cost, side, _ in pull_trades_with_id(market, days)]
+
+
+def read_trades_csv(path):
+    """Read legacy 4-col or incremental 5-col trade CSV into 5-tuples."""
+    rows = []
+    with open(path, newline='') as f:
+        for r in csv.DictReader(f):
+            rows.append((float(r['ts']), float(r['price']), float(r['notional']),
+                         r['aggressor'], str(r.get('id') or '')))
+    return rows
+
+
+def write_trades_csv(path, rows):
+    """Write 5-col trade rows atomically so interrupted syncs never truncate the file."""
+    dst = Path(path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_suffix(dst.suffix + '.tmp')
+    with tmp.open('w', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(TRADE_COLS)
+        w.writerows(rows)
+    os.replace(tmp, dst)
+
+
+def merge_trades(existing, incoming):
+    """Deduplicate by trade id and upgrade matching legacy 4-col rows without ids."""
+    def _fp(row):
+        return (round(row[0], 6), round(row[1], 8), round(row[2], 8), row[3])
+
+    by_id = {}
+    legacy_counts = Counter()
+    for row in existing:
+        if row[4]:
+            by_id[row[4]] = row
+        else:
+            legacy_counts[_fp(row)] += 1
+    for row in incoming:
+        if row[4]:
+            by_id[row[4]] = row
+        else:
+            legacy_counts[_fp(row)] = max(legacy_counts[_fp(row)], 1)
+    for row in by_id.values():
+        fp = _fp(row)
+        if legacy_counts.get(fp, 0) > 0:
+            legacy_counts[fp] -= 1
+    merged = list(by_id.values())
+    for fp, n in legacy_counts.items():
+        if n > 0:
+            merged.extend((fp[0], fp[1], fp[2], fp[3], '') for _ in range(n))
+    return sorted(merged, key=lambda r: (r[0], r[4], r[1], r[2], r[3]))
 
 
 def mid_proxy(trades, stale=120):
@@ -196,11 +264,82 @@ def fills(args):
           'weekly totals = reward + cost columns')
 
 
-def dump_trades(args):
-    with open(args.out, 'w', newline='') as f:
+def dump_trades(args, *, fetcher=None):
+    pull = fetcher or pull_trades_with_id
+    out_path = Path(args.out)
+    existing = read_trades_csv(out_path) if getattr(args, 'incremental', False) and out_path.exists() else []
+    if existing:
+        since_ts = max(r[0] for r in existing) - getattr(args, 'overlap_sec', 300.0)
+        incoming = pull(args.market, getattr(args, 'days', None), since_ts=since_ts)
+        rows = merge_trades(existing, incoming)
+    else:
+        rows = merge_trades([], pull(args.market, args.days))
+    write_trades_csv(out_path, rows)
+
+
+def find_lighter_market_id(payload, symbol):
+    """Return active perp market_id for `symbol`, or None while inactive/split-paused."""
+    for b in payload.get('order_books') or []:
+        if b.get('symbol') == symbol and b.get('market_type', 'perp') == 'perp' and b.get('status') == 'active':
+            return int(b['market_id'])
+    return None
+
+
+def parse_lighter_top(payload):
+    """Extract (best_bid, best_ask) from Lighter orderBookOrders payload, or None if invalid."""
+    bids = [
+        float(o['price']) for o in payload.get('bids') or []
+        if float(o['price']) > 0 and float(o.get('remaining_base_amount', o.get('size', 1))) > 0
+    ]
+    asks = [
+        float(o['price']) for o in payload.get('asks') or []
+        if float(o['price']) > 0 and float(o.get('remaining_base_amount', o.get('size', 1))) > 0
+    ]
+    if not bids or not asks:
+        return None
+    bid, ask = max(bids), min(asks)
+    if ask < bid:
+        return None
+    return bid, ask
+
+
+def hedge_sample(args, *, fetch_markets=None, fetch_book=None):
+    """Sample Lighter top-of-book periodically via public REST; skips inactive/empty books."""
+    base_url = getattr(args, 'base_url', LIGHTER_API).rstrip('/')
+    markets_fn = fetch_markets or (lambda: get_json(f'{base_url}/orderBooks'))
+    book_fn = fetch_book or (lambda mid: get_json(f'{base_url}/orderBookOrders', {'market_id': mid, 'limit': 20}))
+    path = Path(args.out)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    need_header = not path.exists() or path.stat().st_size == 0
+    interval = max(1, int(getattr(args, 'interval', 60)))
+    market_id, rounds = None, 0
+    with path.open('a', newline='') as f:
         w = csv.writer(f)
-        w.writerow(['ts', 'price', 'notional', 'aggressor'])
-        w.writerows(pull_trades(args.market, args.days))
+        if need_header:
+            w.writerow(HEDGE_COLS)
+            f.flush()
+        while True:
+            now = dt.datetime.now(dt.UTC).replace(microsecond=0)
+            try:
+                if market_id is None or rounds % 10 == 0:
+                    market_id = find_lighter_market_id(markets_fn(), args.symbol)
+                if market_id is None:
+                    print(f'{now.isoformat()} {args.symbol} inactive or missing', file=sys.stderr, flush=True)
+                else:
+                    top = parse_lighter_top(book_fn(market_id))
+                    if top is None:
+                        print(f'{now.isoformat()} {args.symbol} empty or crossed book', file=sys.stderr, flush=True)
+                    else:
+                        w.writerow([int(now.timestamp()), now.isoformat(), args.symbol,
+                                    f'{top[0]:.6g}', f'{top[1]:.6g}'])
+                        f.flush()
+            except Exception as exc:
+                market_id = None
+                print(f'{now.isoformat()} {args.symbol} error: {exc}', file=sys.stderr, flush=True)
+            rounds += 1
+            if args.once:
+                return
+            time.sleep(interval - time.time() % interval)
 
 
 def main():
@@ -234,7 +373,17 @@ def main():
     t.add_argument('--market', default='SNDK-USD.P')
     t.add_argument('--days', type=float, default=7)
     t.add_argument('--out', default=str(ROOT / 'logs/ondo-trades-SNDK.csv'))
+    t.add_argument('--incremental', action='store_true',
+                   help='append from max existing ts minus overlap instead of overwriting')
+    t.add_argument('--overlap-sec', type=float, default=300.0)
     t.set_defaults(func=dump_trades)
+    h = sub.add_parser('hedge-sample', help='record Lighter top-of-book once a minute')
+    h.add_argument('--symbol', default='SNDK')
+    h.add_argument('--out', default=str(ROOT / 'logs/lighter-book-SNDK.csv'))
+    h.add_argument('--interval', type=int, default=60)
+    h.add_argument('--once', action='store_true')
+    h.add_argument('--base-url', default=LIGHTER_API)
+    h.set_defaults(func=hedge_sample)
     args = p.parse_args()
     args.func(args)
 

@@ -23,7 +23,7 @@ import json
 import sys
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from entropy_arb.maker.config import load_maker_config
 from entropy_arb.maker.core import Core
@@ -31,7 +31,7 @@ from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.replay import (DepthRow, Fault, HedgeTop, Step, Trade, _ts, core_level,
                                       load_depth, load_hedge_book, load_trades, replay)
 from entropy_arb.maker.sim import SimVenue
-from entropy_arb.maker.window import ET, Weekend, weekend_for
+from entropy_arb.maker.window import CASH_CLOSE, CASH_OPEN, ET, OPEN, Weekend, weekend_for
 
 
 BINS = ("0_1", "1_2", "2_3", "3_4", "4_5", "5_10", "10_25")
@@ -87,10 +87,11 @@ def _gate_cfg(cfg: Dict[str, Any]) -> Dict[str, Any]:
 def load_tape(cfg: Dict[str, Any]) -> Tape:
     symbol = cfg["maker"]["market"].removesuffix("-USD.P")
     r = cfg["replay"]
+    hmarket = f"lighter.{cfg['hedge']['market']}"
     return Tape(sorted(load_depth(r["depth_csv"], symbol, 0.0, float("inf")),
                        key=lambda x: x[0]),
                 sorted(load_trades(r["trades_csv"], 0.0, float("inf")), key=lambda x: x[0]),
-                sorted(load_hedge_book(r["hedge_book_csv"], 0.0, float("inf")),
+                sorted(load_hedge_book(r["hedge_book_csv"], 0.0, float("inf"), market_id=hmarket),
                        key=lambda x: x[0]))
 
 
@@ -460,21 +461,206 @@ def coverage(tape: Tape, weekend: Weekend, buffer_sec: float) -> Tuple[bool, str
     return depth_ok and hedge_ok and trades_ok, what
 
 
+def _at_et(day: dt.date, t: dt.time) -> float:
+    return dt.datetime.combine(day, t, ET).timestamp()
+
+
+def find_gaps(times: Iterable[float], lo: float, hi: float,
+              max_gap_sec: float = MAX_DEPTH_GAP_SEC) -> List[Tuple[float, float]]:
+    """Return [start, end] intervals within [lo, hi] that lack samples longer than `max_gap_sec`."""
+    if hi <= lo:
+        return []
+    inside = sorted(t for t in times if lo <= t <= hi)
+    if not inside:
+        return [(lo, hi)] if (hi - lo) > max_gap_sec else []
+    gaps: List[Tuple[float, float]] = []
+    if inside[0] - lo > max_gap_sec:
+        gaps.append((lo, inside[0]))
+    for a, b in zip(inside, inside[1:]):
+        if b - a > max_gap_sec:
+            gaps.append((a, b))
+    if hi - inside[-1] > max_gap_sec:
+        gaps.append((inside[-1], hi))
+    return gaps
+
+
+def _fmt_gaps(gaps: List[Tuple[float, float]]) -> List[Dict[str, Any]]:
+    return [{"start": a, "end": b, "start_et": _et(a), "end_et": _et(b),
+             "minutes": round((b - a) / 60.0, 1)} for a, b in gaps]
+
+
+def tape_coverage_report(tape: Tape, window_cfg: Mapping[str, Any],
+                         *, max_gap_sec: float = MAX_DEPTH_GAP_SEC,
+                         now_ts: Optional[float] = None) -> Dict[str, Any]:
+    """Summarize weekend gate readiness and weekday (RTH + offhours) coverage and gaps."""
+    depth_ts = [t for t, _ in tape.depth]
+    trade_ts = [t for t, _, _, _ in tape.trades]
+    hedge_ts = [t for t, _, _ in tape.hedge]
+    all_ts = depth_ts + trade_ts + hedge_ts
+    if not all_ts:
+        return {"span": None, "weekends": [], "weekdays": [], "full_weekends": []}
+
+    min_ts = min(all_ts)
+    cutoff = max(all_ts) if now_ts is None else now_ts
+    buf = float(window_cfg["t_end_buffer_sec"])
+
+    weekends: List[Dict[str, Any]] = []
+    wk = weekend_for(min_ts, window_cfg)
+    while wk.open_ts <= max(max(all_ts), cutoff):
+        full, summary = coverage(tape, wk, buf)
+        switch = wk.close_ts + buf
+        d_hi = min(switch, cutoff)
+        h_hi = min(wk.cash_close_ts, cutoff)
+        d_gaps = _fmt_gaps(find_gaps(depth_ts, wk.open_ts, d_hi, max_gap_sec))
+        h_gaps = _fmt_gaps(find_gaps(hedge_ts, wk.open_ts, h_hi, max_gap_sec))
+        weekends.append({
+            "label": f"{_et(wk.open_ts)} -> {_et(wk.cash_close_ts)}",
+            "trading_day": wk.trading_day.isoformat(),
+            "open_ts": wk.open_ts,
+            "close_ts": wk.close_ts,
+            "switch_ts": switch,
+            "cash_close_ts": wk.cash_close_ts,
+            "full": full,
+            "coverage_summary": summary,
+            "depth_rows": sum(wk.open_ts <= t <= switch for t in depth_ts),
+            "hedge_rows": sum(wk.open_ts <= t <= wk.cash_close_ts for t in hedge_ts),
+            "trade_rows": sum(wk.open_ts <= t <= wk.cash_close_ts for t in trade_ts),
+            "depth_gaps": d_gaps,
+            "hedge_gaps": h_gaps,
+        })
+        wk = weekend_for(wk.cash_close_ts + 1.0, window_cfg)
+
+    holidays = set(window_cfg.get("holidays") or ())
+    min_day = dt.datetime.fromtimestamp(min_ts, ET).date()
+    max_day = dt.datetime.fromtimestamp(cutoff, ET).date()
+    weekdays: List[Dict[str, Any]] = []
+    cur = min_day
+    while cur <= max_day:
+        if cur.weekday() < 5:
+            day_start = _at_et(cur, dt.time(0, 0))
+            full_end = (_at_et(cur, OPEN) if cur.weekday() == 4
+                        else _at_et(cur + dt.timedelta(days=1), dt.time(0, 0)))
+            day_end = min(full_end, cutoff)
+            if day_end > max(day_start, min_ts):
+                rth_lo, rth_hi = _at_et(cur, CASH_OPEN), _at_et(cur, CASH_CLOSE)
+                rth_cap = min(rth_hi, day_end)
+                d_rth = len({int(t // 60) for t in depth_ts
+                             if day_start <= t < rth_cap and rth_lo <= t})
+                d_off = len({int(t // 60) for t in depth_ts
+                             if day_start <= t < day_end and not (rth_lo <= t < rth_hi)})
+                h_rth = len({int(t // 60) for t in hedge_ts
+                             if day_start <= t < rth_cap and rth_lo <= t})
+                h_off = len({int(t // 60) for t in hedge_ts
+                             if day_start <= t < day_end and not (rth_lo <= t < rth_hi)})
+                d_gaps = _fmt_gaps(find_gaps(depth_ts, day_start, day_end, max_gap_sec))
+                h_gaps = _fmt_gaps(find_gaps(hedge_ts, day_start, day_end, max_gap_sec))
+                weekdays.append({
+                    "date": cur.isoformat(),
+                    "holiday": cur.isoformat() in holidays,
+                    "rth_depth_min": d_rth,
+                    "offhours_depth_min": d_off,
+                    "rth_hedge_min": h_rth,
+                    "offhours_hedge_min": h_off,
+                    "trade_rows": sum(day_start <= t < day_end for t in trade_ts),
+                    "depth_gaps": d_gaps,
+                    "hedge_gaps": h_gaps,
+                    "complete": day_end >= full_end and not d_gaps and not h_gaps,
+                })
+        cur += dt.timedelta(days=1)
+
+    return {
+        "span": {"start": min_ts, "end": max(all_ts), "cutoff": cutoff,
+                 "start_et": _et(min_ts), "end_et": _et(max(all_ts))},
+        "weekends": weekends,
+        "full_weekends": [w["label"] for w in weekends if w["full"]],
+        "weekdays": weekdays,
+    }
+
+
+def format_coverage_report(report: Mapping[str, Any]) -> str:
+    span = report.get("span")
+    if not span:
+        return "coverage: empty tape"
+    lines = [f"span: {span['start_et']} -> {span['end_et']}"]
+    lines.append(f"weekends ({len(report['full_weekends'])}/{len(report['weekends'])} full):")
+    for w in report["weekends"]:
+        tag = "FULL" if w["full"] else "PARTIAL"
+        lines.append(
+            f"  [{tag:7s}] {w['label']} | depth {w['depth_rows']} ({len(w['depth_gaps'])} gaps), "
+            f"hedge {w['hedge_rows']} ({len(w['hedge_gaps'])} gaps), trades {w['trade_rows']} "
+            f"| {w['coverage_summary']}"
+        )
+        for kind, key in (("depth gap", "depth_gaps"), ("hedge gap", "hedge_gaps")):
+            for g in w[key][:5]:
+                lines.append(f"      {kind}: {g['start_et']} -> {g['end_et']} ({g['minutes']} min)")
+    lines.append(f"weekdays ({len(report['weekdays'])} ET days):")
+    for d in report["weekdays"]:
+        tag = "OK" if d["complete"] else "GAP"
+        hol = " [HOLIDAY]" if d["holiday"] else ""
+        lines.append(
+            f"  [{tag:3s}] {d['date']}{hol} | depth RTH {d['rth_depth_min']}m / off {d['offhours_depth_min']}m "
+            f"| hedge RTH {d['rth_hedge_min']}m / off {d['offhours_hedge_min']}m "
+            f"| trades {d['trade_rows']} | gaps d={len(d['depth_gaps'])} h={len(d['hedge_gaps'])}"
+        )
+    return "\n".join(lines)
+
+
+def pick_weekend(tape: Tape, window_cfg: Mapping[str, Any], mode: str = "auto") -> Weekend:
+    if not tape.depth:
+        raise SystemExit("no depth rows in tape")
+    first_ts = min(t for t, _ in tape.depth)
+    if mode == "first":
+        return weekend_for(first_ts, window_cfg)
+    weekends = tape_coverage_report(tape, window_cfg)["weekends"]
+    if mode == "latest" and weekends:
+        return weekend_for(weekends[-1]["open_ts"], window_cfg)
+    full = [w for w in weekends if w["full"]]
+    if full:
+        return weekend_for(full[-1]["open_ts"], window_cfg)
+    return weekend_for(first_ts, window_cfg)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", default="maker.example.yaml")
-    p.add_argument("--start", help="ISO timestamp; default: first depth row")
+    p.add_argument("--depth", help="override replay.depth_csv")
+    p.add_argument("--trades", help="override replay.trades_csv")
+    p.add_argument("--hedge-book", help="override replay.hedge_book_csv (file or xbooks dir)")
+    p.add_argument("--start", help="ISO timestamp; default: selected by --weekend")
     p.add_argument("--end", help="ISO timestamp; default: the weekend's cash close + 1 h")
+    p.add_argument("--weekend", choices=("auto", "first", "latest"), default="auto",
+                   help="weekend selection when --start is omitted (auto=latest full, else first)")
+    p.add_argument("--coverage", action="store_true",
+                   help="print weekend and weekday coverage/gap diagnostics and exit")
+    p.add_argument("--require-full", action="store_true",
+                   help="with --coverage, exit non-zero unless at least one full weekend exists")
     p.add_argument("--only", help="comma-separated scenario names")
-    p.add_argument("--json", help="write per-scenario metrics here")
+    p.add_argument("--json", help="write per-scenario metrics (or coverage report) here")
     p.add_argument("--allow-partial", action="store_true",
                    help="run even when the tape does not cover the whole weekend")
     a = p.parse_args()
     cfg, _ = load_maker_config(a.config)
+    for flag, key in ((a.depth, "depth_csv"), (a.trades, "trades_csv"),
+                      (a.hedge_book, "hedge_book_csv")):
+        if flag:
+            cfg["replay"][key] = flag
     tape = load_tape(cfg)
-    start = _ts(a.start) if a.start else min(t for t, _ in tape.depth)
-    weekend = weekend_for(start, cfg["window"])
+    if a.coverage:
+        rep = tape_coverage_report(tape, cfg["window"], now_ts=dt.datetime.now(dt.UTC).timestamp())
+        print(format_coverage_report(rep))
+        if a.json:
+            with open(a.json, "w") as f:
+                json.dump(rep, f, indent=2, default=str)
+        if a.require_full and not rep["full_weekends"]:
+            sys.exit("no full weekend coverage found")
+        return
+    if a.start:
+        start = _ts(a.start)
+        weekend = weekend_for(start, cfg["window"])
+    else:
+        weekend = pick_weekend(tape, cfg["window"], a.weekend)
+        start = max(min(t for t, _ in tape.depth), weekend.open_ts - 600.0)
     last = max([t for t, _ in tape.depth] + [t for t, _, _ in tape.hedge])
     end = _ts(a.end) if a.end else min(weekend.cash_close_ts + 3600.0, last)
     full, what = coverage(tape, weekend, cfg["window"]["t_end_buffer_sec"])

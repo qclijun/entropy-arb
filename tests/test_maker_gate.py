@@ -6,10 +6,11 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from entropy_arb.maker.gate import (Run, Tape, _check_reject, _check_sunday,  # noqa: E402
-                                    coverage, integrity)
+                                    coverage, find_gaps, integrity, load_tape,
+                                    pick_weekend, tape_coverage_report)
 from entropy_arb.maker.ledger import Ledger  # noqa: E402
 from entropy_arb.maker.replay import Step  # noqa: E402
-from entropy_arb.maker.window import Weekend  # noqa: E402
+from entropy_arb.maker.window import ET, Weekend  # noqa: E402
 
 DAY = datetime.date(2026, 11, 9)
 WK = Weekend(open_ts=0.0, close_ts=1000.0, check_ts=1900.0, sunday_ts=900.0,
@@ -83,3 +84,113 @@ def test_reject_check_keeps_the_other_side_quoting():
     assert _check_reject(Run("x", "", CFG, led, good, [], WK)) == []
     bad = [step(10.0), step(110.0, asks=1)]
     assert any("other side" in f for f in _check_reject(Run("x", "", CFG, led, bad, [], WK)))
+
+
+def _et_ts(y, m, d, hh=0, mm=0):
+    return datetime.datetime(y, m, d, hh, mm, tzinfo=ET).timestamp()
+
+
+def test_find_gaps_detects_edge_internal_and_empty_gaps():
+    assert find_gaps([350.0, 600.0, 1000.0], 0.0, 1400.0, 300.0) == [
+        (0.0, 350.0),
+        (600.0, 1000.0),
+        (1000.0, 1400.0),
+    ]
+    assert find_gaps([], 0.0, 600.0, 300.0) == [(0.0, 600.0)]
+    assert find_gaps([], 0.0, 200.0, 300.0) == []
+
+
+def test_tape_coverage_report_splits_weekends_and_weekdays_with_rth_and_gaps():
+    wcfg = {
+        "start_offset_sec": 300.0,
+        "t_end_buffer_sec": 1800.0,
+        "t_unwind_deadline_et": "15:30",
+        "holidays": [],
+    }
+    # Span: Thu 2026-11-12 00:00 ET -> Tue 2026-11-17 12:00 ET (ongoing Tue at now_ts=12:00)
+    t_start = _et_ts(2026, 11, 12, 0, 0)
+    t_now = _et_ts(2026, 11, 17, 12, 0)
+    # 1-minute samples, dropping 10 min on Thu RTH (10:01..10:10) to force one weekday gap
+    gap_lo, gap_hi = _et_ts(2026, 11, 12, 10, 0), _et_ts(2026, 11, 12, 10, 11)
+    times = [float(t) for t in range(int(t_start), int(t_now) + 1, 60)
+             if not (gap_lo < t < gap_hi)]
+    tape = Tape(
+        depth=[(t, {}) for t in times],
+        trades=[
+            (t_start, 100.0, 10.0, "buy"),
+            (_et_ts(2026, 11, 13, 20, 5), 100.0, 10.0, "buy"),
+            (_et_ts(2026, 11, 16, 16, 0), 100.0, 10.0, "sell"),
+            (t_now, 100.0, 10.0, "sell"),
+        ],
+        hedge=[(t, 99.9, 100.1) for t in times],
+    )
+    rep = tape_coverage_report(tape, wcfg, max_gap_sec=300.0, now_ts=t_now)
+    assert len(rep["weekends"]) == 1
+    assert rep["weekends"][0]["full"] is True
+    assert rep["weekends"][0]["depth_gaps"] == []
+
+    by_day = {d["date"]: d for d in rep["weekdays"]}
+    assert list(by_day) == ["2026-11-12", "2026-11-13", "2026-11-16", "2026-11-17"]
+    # Fri 2026-11-13 ends at 20:00 ET (20:00+ belongs to weekend): 390 RTH min, 810 offhours min
+    assert by_day["2026-11-13"]["rth_depth_min"] == 390
+    assert by_day["2026-11-13"]["offhours_depth_min"] == 810
+    assert by_day["2026-11-13"]["complete"] is True
+    # Thu 2026-11-12 records the 11-min RTH gap
+    assert len(by_day["2026-11-12"]["depth_gaps"]) == 1
+    assert by_day["2026-11-12"]["depth_gaps"][0]["minutes"] == 11.0
+    # Ongoing Tue 2026-11-17 stops at now_ts=12:00 ET without flagging future hours as gaps
+    assert by_day["2026-11-17"]["depth_gaps"] == []
+    assert by_day["2026-11-17"]["rth_depth_min"] == 150  # 09:30..11:59 ET
+
+
+def test_pick_weekend_prefers_latest_full_and_falls_back_to_first_partial():
+    wcfg = {
+        "start_offset_sec": 300.0,
+        "t_end_buffer_sec": 1800.0,
+        "t_unwind_deadline_et": "15:30",
+        "holidays": [],
+    }
+    # Weekend 1 (Fri 11-06 20:00 ET): partial (only Sun 05:51..Mon 16:00)
+    p_lo, p_hi = _et_ts(2026, 11, 8, 5, 51), _et_ts(2026, 11, 9, 16, 0)
+    # Weekend 2 (Fri 11-13 20:00 ET): full
+    f_lo, f_hi = _et_ts(2026, 11, 13, 20, 5), _et_ts(2026, 11, 16, 16, 0)
+    partial_times = [float(t) for t in range(int(p_lo), int(p_hi) + 1, 60)]
+    full_times = [float(t) for t in range(int(f_lo), int(f_hi) + 1, 60)]
+
+    partial_only = Tape(
+        depth=[(t, {}) for t in partial_times],
+        trades=[(p_lo, 100.0, 10.0, "buy"), (p_hi, 100.0, 10.0, "sell")],
+        hedge=[(t, 99.9, 100.1) for t in partial_times],
+    )
+    assert pick_weekend(partial_only, wcfg, "auto").trading_day == datetime.date(2026, 11, 9)
+
+    both = Tape(
+        depth=[(t, {}) for t in partial_times + full_times],
+        trades=[
+            (p_lo, 100.0, 10.0, "buy"),
+            (p_hi, 100.0, 10.0, "sell"),
+            (f_lo, 100.0, 10.0, "buy"),
+            (f_hi, 100.0, 10.0, "sell"),
+        ],
+        hedge=[(t, 99.9, 100.1) for t in partial_times + full_times],
+    )
+    assert pick_weekend(both, wcfg, "auto").trading_day == datetime.date(2026, 11, 16)
+    assert pick_weekend(both, wcfg, "first").trading_day == datetime.date(2026, 11, 9)
+    assert pick_weekend(both, wcfg, "latest").trading_day == datetime.date(2026, 11, 16)
+
+
+def test_load_tape_passes_lighter_market_id_for_xbooks_dir(tmp_path):
+    depth_csv = tmp_path / "depth.csv"
+    depth_csv.write_text("time_utc,market,mid,spread_bps,bid_0_1,bid_1_2,bid_2_3,bid_3_4,bid_4_5,bid_5_10,bid_10_25,ask_0_1,ask_1_2,ask_2_3,ask_3_4,ask_4_5,ask_5_10,ask_10_25\n")
+    trades_csv = tmp_path / "trades.csv"
+    trades_csv.write_text("ts,price,notional,aggressor\n")
+    xdir = tmp_path / "xbooks"
+    (xdir / "2026-11-18").mkdir(parents=True)
+    (xdir / "2026-11-18" / "lighter.SNDK.csv").write_text("ts,age_ms,bids,asks\n1795000000,10,100.0:1.0,100.2:1.0\n")
+    cfg = {
+        "maker": {"market": "SNDK-USD.P"},
+        "hedge": {"market": "SNDK"},
+        "replay": {"depth_csv": str(depth_csv), "trades_csv": str(trades_csv), "hedge_book_csv": str(xdir)},
+    }
+    tape = load_tape(cfg)
+    assert tape.hedge == [(1795000000.0, 100.0, 100.2)]

@@ -1,12 +1,18 @@
 """Ondo LP research tool: depth binning, mid proxy, and maker fill simulation."""
+import argparse
 import csv
 import datetime as dt
 import os
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 
-from ondo_lp import COLS, band_depth, bin_book, mid_proxy, simulate  # noqa: E402
+from entropy_arb.maker.replay import load_trades  # noqa: E402
+from ondo_lp import (COLS, HEDGE_COLS, TRADE_COLS, band_depth, bin_book,  # noqa: E402
+                     dump_trades, find_lighter_market_id, hedge_sample,
+                     merge_trades, mid_proxy, parse_lighter_top,
+                     read_trades_csv, simulate, write_trades_csv)
 
 
 def test_bin_book_bins_by_distance_and_drops_far_levels():
@@ -50,3 +56,119 @@ def test_band_depth_limits_to_the_requested_window(tmp_path):
     weekday = band_depth(path, "SNDK", start=dt.datetime(2026, 11, 10, tzinfo=dt.UTC).timestamp(),
                          end=dt.datetime(2026, 11, 11, tzinfo=dt.UTC).timestamp())
     assert weekday[False][1] == 1 and weekday[True][1] == 0
+
+
+def test_merge_trades_upgrades_legacy_rows_and_preserves_distinct_ids():
+    existing = [
+        (100.0, 780.0, 50.0, "buy", ""),
+        (105.0, 781.0, 20.0, "sell", ""),
+        (105.0, 781.0, 20.0, "sell", ""),  # two identical legacy rows at same ts
+    ]
+    incoming = [
+        (105.0, 781.0, 20.0, "sell", "id-a"),
+        (105.0, 781.0, 20.0, "sell", "id-b"),
+        (105.0, 781.0, 20.0, "sell", "id-a"),  # duplicate id must collapse
+        (110.0, 782.0, 30.0, "buy", "id-c"),
+    ]
+    merged = merge_trades(existing, incoming)
+    assert [(r[0], r[4]) for r in merged] == [
+        (100.0, ""),
+        (105.0, "id-a"),
+        (105.0, "id-b"),
+        (110.0, "id-c"),
+    ]
+
+
+def test_dump_trades_incremental_extends_legacy_csv_atomically(tmp_path):
+    path = tmp_path / "ondo-trades-SNDK.csv"
+    with path.open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["ts", "price", "notional", "aggressor"])
+        w.writerow([1000.0, 780.5, 100.0, "buy"])
+        w.writerow([1200.0, 781.0, 200.0, "sell"])
+
+    calls = []
+
+    def fake_pull(market, days=None, *, since_ts=None):
+        calls.append((market, days, since_ts))
+        return [
+            (1200.0, 781.0, 200.0, "sell", "fill-1200"),
+            (1250.0, 781.5, 150.0, "buy", "fill-1250"),
+        ]
+
+    args = argparse.Namespace(
+        market="SNDK-USD.P", days=7, out=str(path), incremental=True, overlap_sec=300.0
+    )
+    dump_trades(args, fetcher=fake_pull)
+    assert calls == [("SNDK-USD.P", 7, 900.0)]
+    rows = read_trades_csv(path)
+    assert rows == [
+        (1000.0, 780.5, 100.0, "buy", ""),
+        (1200.0, 781.0, 200.0, "sell", "fill-1200"),
+        (1250.0, 781.5, 150.0, "buy", "fill-1250"),
+    ]
+    assert list(csv.reader(path.open()))[0] == TRADE_COLS
+    assert load_trades(str(path), 0.0, 2000.0) == [
+        (1000.0, 780.5, 100.0, "buy"),
+        (1200.0, 781.0, 200.0, "sell"),
+        (1250.0, 781.5, 150.0, "buy"),
+    ]
+    assert not path.with_suffix(".csv.tmp").exists()
+    # Direct write_trades_csv round-trip check
+    write_trades_csv(path, rows[:1])
+    assert read_trades_csv(path) == rows[:1]
+
+
+def test_find_lighter_market_id_requires_active_perp():
+    payload = {
+        "order_books": [
+            {"symbol": "SNDK/USDG", "market_id": 2071, "market_type": "spot", "status": "active"},
+            {"symbol": "SNDK", "market_id": 139, "market_type": "perp", "status": "inactive"},
+            {"symbol": "BTC", "market_id": 1, "market_type": "perp", "status": "active"},
+        ]
+    }
+    assert find_lighter_market_id(payload, "SNDK") is None
+    assert find_lighter_market_id(payload, "BTC") == 1
+
+
+def test_parse_lighter_top_extracts_best_positive_non_crossed_quotes():
+    assert parse_lighter_top({
+        "bids": [
+            {"price": "100.5", "remaining_base_amount": "0"},
+            {"price": "100.1", "remaining_base_amount": "2.0"},
+            {"price": "99.9", "remaining_base_amount": "5.0"},
+        ],
+        "asks": [
+            {"price": "100.2", "remaining_base_amount": "0"},
+            {"price": "100.3", "remaining_base_amount": "1.5"},
+            {"price": "100.6", "remaining_base_amount": "4.0"},
+        ],
+    }) == (100.1, 100.3)
+    # Crossed or one-sided books must be rejected
+    assert parse_lighter_top({
+        "bids": [{"price": "100.4", "remaining_base_amount": "1"}],
+        "asks": [{"price": "100.3", "remaining_base_amount": "1"}],
+    }) is None
+    assert parse_lighter_top({"bids": [], "asks": [{"price": "100.3", "remaining_base_amount": "1"}]}) is None
+
+
+def test_hedge_sample_writes_valid_book_and_skips_inactive_without_dirty_rows(tmp_path):
+    out = tmp_path / "lighter-book-SNDK.csv"
+    markets_inactive = {"order_books": [{"symbol": "SNDK", "market_id": 139, "market_type": "perp", "status": "inactive"}]}
+    markets_active = {"order_books": [{"symbol": "SNDK", "market_id": 139, "market_type": "perp", "status": "active"}]}
+    book_payload = {
+        "bids": [{"price": "98.5", "remaining_base_amount": "1.2"}],
+        "asks": [{"price": "98.7", "remaining_base_amount": "1.4"}],
+    }
+    args = argparse.Namespace(symbol="SNDK", out=str(out), interval=60, once=True, base_url="https://example.invalid")
+
+    # Inactive market writes only header (or no data row) and exits cleanly
+    hedge_sample(args, fetch_markets=lambda: markets_inactive, fetch_book=lambda _mid: book_payload)
+    lines = list(csv.reader(out.open()))
+    assert lines == [HEDGE_COLS]
+
+    # Active market appends one valid top-of-book row
+    hedge_sample(args, fetch_markets=lambda: markets_active, fetch_book=lambda _mid: book_payload)
+    lines = list(csv.reader(out.open()))
+    assert len(lines) == 2 and lines[1][2] == "SNDK" and float(lines[1][3]) == 98.5 and float(lines[1][4]) == 98.7
+    assert int(lines[1][0]) > 0 and lines[1][1].endswith("+00:00")

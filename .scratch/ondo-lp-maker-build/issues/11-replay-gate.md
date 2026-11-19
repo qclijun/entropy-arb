@@ -25,3 +25,14 @@
 - **数据缺口**：深度从周日 05:51 ET 开始，缺周五 20:00–周六；`coverage()` 现在要求深度覆盖到周日 20:00 切换、窗口内最大深度间隔 ≤ 5 分钟，工具默认拒绝“完整周末”声明，本次用 `--allow-partial` 跑通。待采样服务积累完整周末深度后去掉该参数重跑，再请用户审定参数。
 - 场景细节：`post-only-reject` 只拒买侧，断言另一侧继续挂单；`hedge-fail` 先建立一笔已对冲腿，再让第二笔 Ondo 成交的对冲失败，验证 L3 目标量匹配非零 Lighter 腿；`sunday-check` 跑到 20:00，并要求 19:45 后每一步两腿都在死区内；`coverage()` 拒绝有长间隔的假完整周末。
 - 测试：`tests/test_maker_gate.py`（不变量/覆盖）、`test_maker_sim.py`（注入拒单/成交）、`test_maker_replay.py`（故障钩子）。全量 185 passed + 19 subtests。
+
+## 24/7 采集与覆盖诊断备注（2026-11-19）
+
+- **三路 24/7 保活（覆盖周末 + 工作日）**：
+  - Ondo 20 市场分钟深度：重启并 `enable` `ondo-depth-sampler.service`（写 `logs/ondo-depth.csv`）；
+  - Lighter Core SNDK 分钟顶档盘口：`tools/ondo_lp.py hedge-sample --symbol SNDK`（新增 `ondo-lighter-sampler.service`，写 `logs/lighter-book-SNDK.csv`；拆股停盘 `inactive` 时跳过并自动轮询复牌）；
+  - Ondo SNDK 公开成交增量同步：`tools/ondo_lp.py trades --market SNDK-USD.P --incremental`（新增 `ondo-trades-sync.{service,timer}` 每小时运行，按成交 `id` 去重合并并保留历史 4 列数据，已从 11-12 回填至 `2026-11-18 20:36 ET` / 214,390 行）。
+- **多源加载与覆盖诊断**：
+  - `entropy_arb/maker/replay.py` 的 `load_hedge_book` 已兼容旧 `minutes-lighter-*.csv`、`lighter-book-*.csv` 与 `logs/xbooks/` 目录。
+  - `entropy_arb/maker/gate.py` 新增 `--coverage`（输出周末是否完整及工作日 RTH/盘外分钟数与 >5m 断档）、`--require-full`、`--weekend {auto,first,latest}` 及 `--depth` / `--trades` / `--hedge-book` 覆盖选项；不修改 `maker.example.yaml`。
+- **当前状态**：`gate.py --allow-partial` 7/7 场景仍 PASS；因 Sandisk 1 拆 8 拆股（Lighter `SNDK` 当前 `inactive`，Ondo 今晚 20:00 ET 暂停至明早复牌），预计 **2026-11-23 16:00 ET（北京时间 11-24 05:00）** 攒齐首个完整周末三路数据，届时跑 `--hedge-book logs/lighter-book-SNDK.csv`（去掉 `--allow-partial`）完成最终验收并审定参数。

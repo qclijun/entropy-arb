@@ -22,9 +22,11 @@ import csv
 import datetime as dt
 import json
 import sys
+from pathlib import Path
 from typing import (Any, Awaitable, Callable, Dict, Iterable, List, Mapping,
                     NamedTuple, Optional, Tuple)
 
+from entropy_arb.cross import store as cross_store
 from entropy_arb.maker.config import load_maker_config
 from entropy_arb.maker.core import Core, record_run
 from entropy_arb.maker.ledger import Ledger
@@ -184,11 +186,54 @@ def load_trades(path: str, start: float, end: float) -> List[Trade]:
                 for r in csv.DictReader(f) if start <= (t := float(r["ts"])) < end]
 
 
-def load_hedge_book(path: str, start: float, end: float) -> List[HedgeTop]:
-    """Recorder minute rows; a minute's closing touch is usable only once it ends."""
-    with open(path) as f:
-        return [(t, float(r["hedge_bid"]), float(r["hedge_ask"])) for r in csv.DictReader(f)
-                if start <= (t := float(r["minute_ts"]) + 60) < end]
+def load_hedge_book(path: str, start: float, end: float,
+                    *, market_id: Optional[str] = None) -> List[HedgeTop]:
+    """Load hedge top-of-book from legacy minutes CSV, hedge-sample CSV, or an xbooks dir."""
+    src = Path(path)
+    if src.is_dir():
+        if not market_id:
+            raise ValueError("market_id is required when loading hedge book from an xbooks directory")
+        min_day = dt.datetime.fromtimestamp(start, dt.timezone.utc).strftime("%Y-%m-%d") if start > 0 else None
+        max_day = (dt.datetime.fromtimestamp(max(0.0, end - 1e-6), dt.timezone.utc).strftime("%Y-%m-%d")
+                   if end < float("inf") else None)
+        out: List[HedgeTop] = []
+        for sub in sorted(src.iterdir()):
+            if not sub.is_dir() or len(sub.name) != 10 or sub.name[4] != "-" or sub.name[7] != "-":
+                continue
+            if (min_day and sub.name < min_day) or (max_day and sub.name > max_day):
+                continue
+            for ts, age_ms, bids_s, asks_s in cross_store.read(src, sub.name, market_id):
+                if age_ms < 0 or not bids_s or not asks_s:
+                    continue
+                t = float(ts)
+                if not (start <= t < end):
+                    continue
+                bid = float(bids_s.split("|", 1)[0].split(":", 1)[0])
+                ask = float(asks_s.split("|", 1)[0].split(":", 1)[0])
+                if bid > 0 and ask >= bid:
+                    out.append((t, bid, ask))
+        return out
+
+    with src.open() as f:
+        reader = csv.DictReader(f)
+        fields = set(reader.fieldnames or ())
+        if "minute_ts" in fields:
+            # Recorder minute rows; a minute's closing touch is usable only once it ends.
+            return [(t, float(r["hedge_bid"]), float(r["hedge_ask"])) for r in reader
+                    if start <= (t := float(r["minute_ts"]) + 60) < end]
+        out = []
+        for r in reader:
+            t = float(r["ts"]) if r.get("ts") else _ts(r["time_utc"])
+            if not (start <= t < end):
+                continue
+            bid_s = r.get("bid") if "bid" in r else r.get("hedge_bid")
+            ask_s = r.get("ask") if "ask" in r else r.get("hedge_ask")
+            if not bid_s or not ask_s:
+                continue
+            bid, ask = float(bid_s), float(ask_s)
+            if bid > 0 and ask >= bid:
+                out.append((t, bid, ask))
+        return out
 
 
 def main() -> None:
@@ -203,7 +248,8 @@ def main() -> None:
     symbol = cfg["maker"]["market"].removesuffix("-USD.P")
     depth = load_depth(r["depth_csv"], symbol, start, end)
     trades = load_trades(r["trades_csv"], start, end)
-    hedge_book = load_hedge_book(r["hedge_book_csv"], start - 120, end)  # book ready at start
+    hedge_book = load_hedge_book(r["hedge_book_csv"], start - 120, end,
+                                 market_id=f"lighter.{cfg['hedge']['market']}")  # book ready at start
     ledger = Ledger(cfg["maker"]["ledger"])
     weekend = weekend_for(start, cfg["window"])
     with open(r["schedule_json"]) as f:
