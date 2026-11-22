@@ -8,6 +8,10 @@ plus record/aliases.yaml and are re-checked every `--rediscover` seconds.
 
     .venv/bin/python tools/xcollect.py               # collect until stopped
     .venv/bin/python tools/xcollect.py --discover    # print the universe and exit
+
+Add `--symbols FILE` to record only a subset. Each Lighter/Arcus book
+subscription is a continuous stream, so the market count — not `--interval` —
+is what the monthly data quota pays for.
 """
 from __future__ import annotations
 
@@ -32,10 +36,18 @@ log = logging.getLogger("xcollect")
 FRESH_MS = 5000
 
 
-async def universe(session: aiohttp.ClientSession) -> tuple[list[Market], dict, list[Market]]:
+def load_symbols(path: Path) -> set[str]:
+    """Canonical symbols from a one-per-line allowlist ('#' comments, blanks ignored)."""
+    names = {line.split("#", 1)[0].strip().upper()
+             for line in Path(path).read_text().splitlines()}
+    return {n for n in names if n}
+
+
+async def universe(session: aiohttp.ClientSession,
+                   only: set[str] | None = None) -> tuple[list[Market], dict, list[Market]]:
     """(markets worth recording, their groups, every listing found)."""
     found = await venues.discover(session)
-    by_symbol = groups(found, load_aliases())   # re-read: aliases can change while running
+    by_symbol = groups(found, load_aliases(), only)   # re-read: aliases can change while running
     return [m for ms in by_symbol.values() for m in ms], by_symbol, found
 
 
@@ -91,7 +103,7 @@ async def sample(session, markets: list[Market], feed_of: dict, args, stop: asyn
         if time.time() >= recheck:
             recheck = time.time() + args.rediscover
             try:
-                fresh, _, _ = await universe(session)
+                fresh, _, _ = await universe(session, args.only)
             except Exception as e:      # keep what we have; a venue's API blip is not a delisting
                 log.warning("rediscovery failed, keeping the current universe: %r", e)
                 continue
@@ -107,15 +119,16 @@ async def collect(args) -> None:
     async with aiohttp.ClientSession() as session:
         while not stop.is_set():
             try:
-                markets, by_symbol, _ = await universe(session)
+                markets, by_symbol, _ = await universe(session, args.only)
             except Exception as e:
                 # shortcut: one venue's API being down blocks startup, switch to
                 # per-venue degradation if that ever lasts longer than a blip.
                 log.warning("discovery failed, retrying in 30s: %r", e)
                 await asyncio.wait([asyncio.create_task(stop.wait())], timeout=30)
                 continue
-            log.info("recording %d markets, %d symbols, %d pairs", len(markets), len(by_symbol),
-                     sum(len(pairs(ms)) for ms in by_symbol.values()))
+            log.info("recording %d markets, %d symbols, %d pairs%s", len(markets), len(by_symbol),
+                     sum(len(pairs(ms)) for ms in by_symbol.values()),
+                     f" (filtered to {len(args.only)} symbols)" if args.only else "")
             feed_of = venues.feeds_for(markets)
             running = [asyncio.create_task(f.run()) for f in set(feed_of.values())]
             try:
@@ -134,14 +147,24 @@ def main() -> None:
                     help="keep levels until a side holds this much notional")
     ap.add_argument("--max-levels", type=int, default=venues.LEVELS)
     ap.add_argument("--rediscover", type=int, default=3600, help="seconds between universe checks")
+    ap.add_argument("--symbols", type=Path, default=None,
+                    help="only record these canonical symbols (one per line, '#' comments); "
+                         "each lighter/arcus subscription costs quota, so this is the traffic dial")
     ap.add_argument("--discover", action="store_true", help="print the universe and exit")
     args = ap.parse_args()
+    args.only = None
+    if args.symbols is not None:
+        if not args.symbols.is_file():
+            ap.error(f"--symbols file not found: {args.symbols}")
+        args.only = load_symbols(args.symbols)
+        if not args.only:
+            ap.error(f"--symbols file is empty: {args.symbols}")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     if args.discover:
         async def show() -> None:
             async with aiohttp.ClientSession() as session:
-                print_universe(*await universe(session))
+                print_universe(*await universe(session, args.only))
         asyncio.run(show())
         return
 

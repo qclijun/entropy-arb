@@ -164,3 +164,13 @@ def test_after_a_stop_waits_for_the_spread_to_come_back_before_entering_again():
     first, second = replay(path)
     assert first.reason == "stop" and second.reason == "revert" and second.pnl_bps > 20
     assert second.t_in > 1000 + 10 * 86                        # not while still out at 70
+
+
+def test_groups_only_filters_to_the_allowlist():
+    ms = [Market("hl-io", "NVDA", "io:NVDA"), Market("hl-xyz", "NVDA", "xyz:NVDA"),
+          Market("arcus", "AAVE", "AAVE-USD"), Market("hl", "AAVE", "AAVE")]
+    assert list(groups(ms, ALIASES, {"nvda"})) == ["NVDA"]              # case-insensitive
+    assert list(groups(ms, ALIASES, {"NVDA", "AAVE"})) == ["AAVE", "NVDA"]
+    assert list(groups(ms, ALIASES, {"DOGE"})) == []                     # allowlist excludes all
+    assert list(groups(ms, ALIASES, None)) == ["AAVE", "NVDA"]           # None keeps everything
+    assert list(groups(ms, ALIASES, set())) == []                        # empty set != None

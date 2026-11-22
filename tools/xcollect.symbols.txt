@@ -1,0 +1,40 @@
+# xcollect symbol allowlist — 只采集这些 canonical symbol。
+#
+# 为什么需要它：Lighter / Arcus 的盘口是**持续推送**的 WebSocket 流，每个订阅都在
+# 24/7 烧流量。实测（2026-11-20）全量 533 个市场 ≈ 94.6 GB/天，其中
+# lighter 38.7 + arcus 27.5 + lighter-rh 15.1 ≈ 81 GB/天。--interval / --depth-usd
+# 只影响落盘，不影响下载量；**市场数量才是配额旋钮**。
+#
+# 本清单：按 2026-11-20 记录量（盘口更新频率）排序取前 30 个多场所符号。
+# 预估 ≈ 17 GB/天（95 个市场）。加减一行就线性加减流量。
+# 用法: .venv/bin/python tools/xcollect.py --symbols tools/xcollect.symbols.txt
+ANSEM
+USELESS
+CASHCAT
+PONS
+OPENAI
+LIT
+SHEIN
+AAVE
+SKY
+ZRO
+SKR
+BIO
+XTEN
+LINK
+STABLE
+ZEC
+MEGA
+APEX
+MRNA
+CRCL
+ZORA
+STBL
+XMR
+TAO
+BOT
+UNI
+WLD
+ANT
+XPL
+SUI

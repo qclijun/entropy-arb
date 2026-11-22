@@ -42,13 +42,20 @@ def canon(venue: str, base: str, aliases: dict[str, str]) -> str:
     return "1000" + kilo.group(1) if kilo else name
 
 
-def groups(markets: list[Market], aliases: dict[str, str]) -> dict[str, list[Market]]:
-    """Canonical symbol -> its listings, for symbols listed on two or more venues."""
+def groups(markets: list[Market], aliases: dict[str, str],
+           only: Optional[set[str]] = None) -> dict[str, list[Market]]:
+    """Canonical symbol -> its listings, for symbols listed on two or more venues.
+
+    `only` restricts the result to those canonical symbols (case-insensitive);
+    None keeps every multi-venue symbol. Filtering here rather than after the
+    fact keeps discovery, the pair count and the live feeds on one universe.
+    """
+    keep = None if only is None else {s.strip().upper() for s in only if s.strip()}
     by: dict[str, list[Market]] = defaultdict(list)
     for m in markets:
         by[canon(m.venue, m.base, aliases)].append(m)
     return {name: sorted(ms, key=lambda m: m.id) for name, ms in sorted(by.items())
-            if len({m.venue for m in ms}) > 1}
+            if len({m.venue for m in ms}) > 1 and (keep is None or name.upper() in keep)}
 
 
 def pairs(listings: list[Market]) -> list[tuple[Market, Market]]:
