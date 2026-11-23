@@ -174,3 +174,27 @@ def test_groups_only_filters_to_the_allowlist():
     assert list(groups(ms, ALIASES, {"DOGE"})) == []                     # allowlist excludes all
     assert list(groups(ms, ALIASES, None)) == ["AAVE", "NVDA"]           # None keeps everything
     assert list(groups(ms, ALIASES, set())) == []                        # empty set != None
+
+
+def test_discover_with_an_allowlist_keeps_the_alias_check_and_warns_on_misses(monkeypatch, capsys,
+                                                                              caplog):
+    import asyncio
+    import os
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+    import xcollect
+    found = [Market("hl-io", "NVDA", "io:NVDA"), Market("hl-xyz", "NVDA", "xyz:NVDA"),
+             Market("arcus", "AAVE", "AAVE-USD"), Market("hl", "AAVE", "AAVE"),
+             Market("hl", "DOGE", "DOGE")]
+
+    async def discover(_session):
+        return found
+    monkeypatch.setattr(xcollect.venues, "discover", discover)
+    monkeypatch.setattr(xcollect, "load_aliases", lambda: ALIASES)
+    with caplog.at_level("WARNING", logger="xcollect"):
+        result = asyncio.run(xcollect.universe(None, {"NVDA", "NVDQ"}))
+    assert caplog.messages == ["--symbols entries matching no multi-venue symbol: NVDQ"]
+    xcollect.print_universe(*result)
+    out = capsys.readouterr().out
+    assert "recording 1 of 2 symbols" in out
+    assert out.strip().endswith("DOGE")              # AAVE is cut by --symbols, not alone

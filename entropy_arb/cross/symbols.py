@@ -46,7 +46,8 @@ def groups(markets: list[Market], aliases: dict[str, str],
            only: Optional[set[str]] = None) -> dict[str, list[Market]]:
     """Canonical symbol -> its listings, for symbols listed on two or more venues.
 
-    `only` restricts the result to those canonical symbols (case-insensitive);
+    `only` restricts the result to those canonical symbols, case-insensitive but
+    after aliases (write `1000PEPE`, not HL's `kPEPE`);
     None keeps every multi-venue symbol. Filtering here rather than after the
     fact keeps discovery, the pair count and the live feeds on one universe.
     """
