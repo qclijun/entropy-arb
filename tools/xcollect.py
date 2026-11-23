@@ -48,17 +48,23 @@ async def universe(session: aiohttp.ClientSession,
     """(markets worth recording, their groups, every listing found)."""
     found = await venues.discover(session)
     by_symbol = groups(found, load_aliases(), only)   # re-read: aliases can change while running
+    missing = sorted((only or set()) - set(by_symbol))
+    if missing:  # a typo or a one-venue symbol would otherwise drop out silently
+        log.warning("--symbols entries matching no multi-venue symbol: %s", " ".join(missing))
     return [m for ms in by_symbol.values() for m in ms], by_symbol, found
 
 
 def print_universe(markets: list[Market], by_symbol: dict, found: list[Market]) -> None:
+    aliases = load_aliases()
+    multi = groups(found, aliases)  # unfiltered: the alias check must not see the --symbols cut
     listed, kept = Counter(m.venue for m in found), Counter(m.venue for m in markets)
-    print(f"{len(by_symbol)} symbols on 2+ venues, {len(markets)} markets, "
+    paired = Counter(m.venue for ms in multi.values() for m in ms)
+    print(f"recording {len(by_symbol)} of {len(multi)} symbols on 2+ venues, {len(markets)} markets, "
           f"{sum(len(pairs(ms)) for ms in by_symbol.values())} pairs")
     for venue in sorted(listed):
-        print(f"  {venue:12s} {kept[venue]:4d} of {listed[venue]:4d} listings have a counterpart")
-    aliases = load_aliases()
-    alone = sorted({canon(m.venue, m.base, aliases) for m in found} - set(by_symbol))
+        print(f"  {venue:12s} {kept[venue]:4d} recorded, {paired[venue]:4d} of {listed[venue]:4d} "
+              f"listings have a counterpart")
+    alone = sorted({canon(m.venue, m.base, aliases) for m in found} - set(multi))
     print(f"\n{len(alone)} symbols on one venue only (a missing alias would be here):")
     print("  " + " ".join(alone))
 
@@ -116,7 +122,7 @@ async def collect(args) -> None:
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(trust_env=True) as session:
         while not stop.is_set():
             try:
                 markets, by_symbol, _ = await universe(session, args.only)
@@ -128,7 +134,7 @@ async def collect(args) -> None:
                 continue
             log.info("recording %d markets, %d symbols, %d pairs%s", len(markets), len(by_symbol),
                      sum(len(pairs(ms)) for ms in by_symbol.values()),
-                     f" (filtered to {len(args.only)} symbols)" if args.only else "")
+                     f" (--symbols lists {len(args.only)})" if args.only else "")
             feed_of = venues.feeds_for(markets)
             running = [asyncio.create_task(f.run()) for f in set(feed_of.values())]
             try:
@@ -163,7 +169,7 @@ def main() -> None:
 
     if args.discover:
         async def show() -> None:
-            async with aiohttp.ClientSession() as session:
+            async with aiohttp.ClientSession(trust_env=True) as session:
                 print_universe(*await universe(session, args.only))
         asyncio.run(show())
         return
