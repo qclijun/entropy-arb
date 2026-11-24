@@ -14,3 +14,7 @@
 - [ ] 残余在容差内；差异有解释
 
 ## 实现备注
+
+## Comments
+
+- 2026-11-24（来自 [09](09-account-readonly-verify.md)）：开始前先给 Arcus index 0 入金；本票首笔签名交易顺带验证 RH chain ID 466324、Arcus 5% 折扣是否作用于 SPY 费表（看实收 taker 费），并记录两所活动资格。

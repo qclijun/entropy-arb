@@ -25,6 +25,7 @@ Label: wayfinder:map
 - [合约准入补证](issues/08-admission-backfill.md)：乘数两端为 1；公司行动机制相反（Arcus 改数量、Lighter delist+按 mark 结算且不预告），Arcus 股息不付现金；RH 的 SPY 无价格带、funding 端点单位未文档化。事件窗口规则转[决策票](../spy-maker-hedge/issues/12-decide-corporate-action-window.md)。
 - [决定公司行动与结算事件窗口的开仓规则](../spy-maker-hedge/issues/12-decide-corporate-action-window.md)（决策图）：已关闭，门禁实现出票 [13](issues/13-corporate-action-gate.md)。
 
+- [账户侧只读核验](issues/09-account-readonly-verify.md)：两所签名就绪（Arcus key 绑 index 0、RH 47768）；SPY 费率 Arcus L0 0/2.25 bps、RH 0/0；两所均 cross；资金未到位，chain ID 与活动资格转 10。
 ## Not yet specified
 
 - 加成窗口的真实时段与计分口径对开仓时段的约束，等[采样票](../spy-maker-hedge/issues/11-task-spy-depth-sampling.md)与补证结果再定，可能新增一张「窗口与参数落盘」票。

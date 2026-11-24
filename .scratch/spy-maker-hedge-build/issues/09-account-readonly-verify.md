@@ -8,12 +8,12 @@
 
 **Blocked by:** 无（需要用户授权只读凭证或在场的配合）
 
-**Status:** todo
+**Status:** done
 
-- [ ] 档位、费率、资格逐项记录（含核实时点）
-- [ ] 账户 index 与端点、环境标识核对一致
-- [ ] 余额与保证金模式记录，两所互不抵扣
-- [ ] 全程未下单、未划转
+- [x] 档位、费率、资格逐项记录（含核实时点）；活动资格两所都无只读接口，转 10
+- [x] 账户 index 与端点、环境标识核对一致；RH chain ID 只读不可验，转 10 首笔签名交易
+- [x] 余额与保证金模式记录，两所互不抵扣
+- [x] 全程未下单、未划转
 
 ## 实现备注
 
@@ -35,3 +35,38 @@
 **顺带发现的风险**
 
 - `ondo-maker.service` 用 `EnvironmentFile=<repo>/.env`，而 `.env` 的 `LIGHTER_*` 已经换成 RH 账户。若重新 `enable/start`，Ondo（Core + SNDK）会拿 RH 的账户索引用 Core 的 URL，必然失败或错配。恢复 Ondo 前需要把 Core 凭证放回它自己的 env 文件。
+
+- 2026-11-24 06:2x UTC 复核（凭证取自仓库 `.env`，新增 `ARCUS_API_*`、`LIGHTER_MAIN_*`）。只用 GET 与本地计算；未下单、未划转、未打印密钥。11-16 的三个阻塞项里，前两项已解除，资金仍未到位。
+
+**Arcus（mainnet `api.arcus.xyz`）**
+
+| 项 | 结果 |
+|---|---|
+| 访问白名单 | 已解除：`/v1/positions`、`/v1/rateLimit` 等对配置地址返回 200（11-16 为 403） |
+| API key | `entropy-arb`，ACTIVE，绑定 `accountIndex` 0（`allSubaccounts=false`），有效期至 2027-05-14；与 `.env` 的 `ARCUS_API_PUBLIC_KEY` 一致；本地由 `ARCUS_API_PRIVATE_KEY`（32 字节种子）推导的 Ed25519 公钥与之相同 |
+| 同地址另一 key | `Arcus Web API - …`（网页端生成，`allSubaccounts=true`）；本策略不用 |
+| 子账户 | `.env` 为 index 0；`/v1/account` 返回 404 “no activity yet”，即尚未入金、子账户未生成 |
+| 余额 / 划转记录 | 0；`accountTransferUpdates` 0 条；无现货抵押 |
+| 费率档位 | `tradingFeeTier.level` 0，`feeDiscountPpm` 50000（5% 折扣，未核实是否作用于 SPY 自定义费表） |
+| SPY（市场 23）费表 | `hasCustomSchedule=true`；L0 maker 0 / taker 225 ppm（2.25 bps），与 07 票口径一致；L5 起 maker 返佣（−20 ppm） |
+| 保证金模式 | SPY-USD `CROSS`，leverage 50（市场默认，未设置覆盖） |
+| 限频 | order 池 cap 20000、cancel 池 cap 40000，当前均为 0 用量 |
+| 资金路径 | 链上存入 BridgeVault，结算为 USDG（[deposit-onchain](https://docs.arcus.xyz/guides/deposit-onchain.md)）；内部划转只限同钱包子账户之间 |
+
+**Lighter RH（`api.rh.lighter.xyz`，config chain ID 466324）**
+
+| 项 | 结果 |
+|---|---|
+| 账户 | index 47768，l1 地址与 `.env` 一致，`account_type` 0，`status` 0（11-16 为 1；字段语义未文档化） |
+| API key | key index 已注册，服务端公钥与 `LIGHTER_PUBLIC_KEY` 一致；`SignerClient.check_client()` 通过，`create_auth_token_with_expiry()` 成功 |
+| 签名只读 | `accountLimits` 200：`user_tier` standard，maker/taker fee tick 0，`volume_quota_remaining` 1000 |
+| SPY（市场 26） | `active`；maker 0 / taker 0；最小 0.01 股或 $10；默认 IMF 50%、最低 2% |
+| 余额 / 持仓 | USDG 抵押 9.981，可用 9.981，无持仓、无挂单 |
+| chain ID | 只读接口不暴露（`/info` 只返回合约地址）；签名交易才会验证，转 10 |
+
+**结论与转交**
+
+- 两所都已具备签名条件，账户、端点和 key 对应一致；两所保证金各自独立，互不抵扣。
+- **资金未到位**：Arcus 0、RH 9.98 USDG；07 票定的机制验证每侧 $2k。10 票的最小单门只需每侧 ≥ $10–20，但要先给 Arcus index 0 入金。
+- 转 10：RH chain ID（首笔签名交易）、两所活动/积分资格（无只读接口）、Arcus 5% 折扣是否作用于 SPY 自定义费表（看首笔 taker 成交的实收费）。
+- 11-16 提到的 Ondo env 风险已消除：`config.py` 的 `LIGHTER_ENV_KEYS` 已把 Core 映射到 `LIGHTER_MAIN_*`、RH 映射到 `LIGHTER_*`。`~/.config/entropy-arb/spy.env` 是 11-16 的旧副本，现在没用了，可以删。
