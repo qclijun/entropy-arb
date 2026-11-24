@@ -23,12 +23,12 @@ Label: wayfinder:map
 <!-- 本图记录执行结果，不放决策；已关闭票的答案留在票内，这里只放一行链接与产出摘要。 -->
 
 - [合约准入补证](issues/08-admission-backfill.md)：乘数两端为 1；公司行动机制相反（Arcus 改数量、Lighter delist+按 mark 结算且不预告），Arcus 股息不付现金；RH 的 SPY 无价格带、funding 端点单位未文档化。事件窗口规则转[决策票](../spy-maker-hedge/issues/12-decide-corporate-action-window.md)。
+- [决定公司行动与结算事件窗口的开仓规则](../spy-maker-hedge/issues/12-decide-corporate-action-window.md)（决策图）：已关闭，门禁实现出票 [13](issues/13-corporate-action-gate.md)。
 
 ## Not yet specified
 
 - 加成窗口的真实时段与计分口径对开仓时段的约束，等[采样票](../spy-maker-hedge/issues/11-task-spy-depth-sampling.md)与补证结果再定，可能新增一张「窗口与参数落盘」票。
 - RH 逐笔对冲与 60 笔/分限频冲突时的 backoff 与排队数值：07 已定优先级顺序，具体取值等回放门（07 票）内定，不单独出票。
-- 公司行动/结算窗口的门禁实现：等[决定公司行动与结算事件窗口的开仓规则](../spy-maker-hedge/issues/12-decide-corporate-action-window.md)关闭后再出票。
 - 机制验证之后是否要周报自动化与调参工具：终点不含扩规模，等机制验证结果再判断。
 
 ## Out of scope
