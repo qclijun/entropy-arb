@@ -4,6 +4,9 @@ maker:
   instance: sndk1          # part of every clientOrderId
   market: SNDK-USD.P
   ledger: logs/maker-replay.db
+capital:
+  side_usd: 3200            # per-venue capital; size/cap/unhedged/loss USD below are written for base_usd
+  base_usd: 3200           # and scale by side_usd / base_usd (spec: ~$8k per venue for a $15k cap)
 quote:                     # spec section 5 / 8; mechanism-validation sizes
   size_usd: 2000
   pos_cap_usd: 6000

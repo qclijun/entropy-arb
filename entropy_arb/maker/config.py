@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from typing import Any, Dict, Tuple
 
@@ -13,6 +14,8 @@ from entropy_arb.maker.window import CASH_CLOSE, CASH_OPEN, CHECK_BEFORE_SWITCH_
 
 SCHEMA: Dict[str, Any] = {
     "maker": {"instance": str, "market": str, "ledger": str},
+    # side_usd = capital per venue; the USD amounts below are written for base_usd
+    "capital": {"side_usd": float, "base_usd": float},
     "quote": {"size_usd": float, "pos_cap_usd": float, "d_target_bps": float, "d_cap_bps": float,
               "d_min_bps": float, "d_max_bps": float, "ahead_depth_min_usd": float,
               "t_stale_book_sec": float},
@@ -37,6 +40,10 @@ SCHEMA: Dict[str, Any] = {
     "replay": {"depth_csv": str, "trades_csv": str, "hedge_book_csv": str, "schedule_json": str},
 }
 
+# Amounts that scale with our capital; bps, seconds, ratios and market-side USD
+# (ahead depth, incentive budget, sim book) do not.
+CAPITAL_SCALED = (("quote", "size_usd"), ("quote", "pos_cap_usd"), ("risk", "unhedged_alarm_usd"),
+                  ("risk", "weekly_loss_usd"), ("risk", "total_loss_usd"))
 
 
 def _require(node: Dict[str, Any], schema: Dict[str, Any], path: str = "") -> None:
@@ -71,6 +78,19 @@ def load_maker_config(path: str) -> Tuple[Dict[str, Any], str]:
     if w["t_end_buffer_sec"] <= CHECK_BEFORE_SWITCH_SEC:
         raise ConfigError("window.t_end_buffer_sec must close before the Sunday check "
                           f"(> {CHECK_BEFORE_SWITCH_SEC})")
+    cap = raw["capital"]
+    if not all(math.isfinite(v) and v > 0 for v in (cap["side_usd"], cap["base_usd"])):
+        raise ConfigError(f"capital.side_usd and capital.base_usd must be finite and > 0, got {cap!r}")
+    scale = cap["side_usd"] / cap["base_usd"]
+    for section, key in CAPITAL_SCALED:
+        raw[section][key] = raw[section][key] * scale
+    # 2x leaves room for flooring size/px to qty_step, which can drop a quote below the minimum.
+    # shortcut: checks the sim minimums with no price; add a runner preflight against live
+    # MarketMeta (min_notional, hedge min_qty * px) if a live minimum ever exceeds the sim one.
+    floor = 2 * max(raw["sim"]["min_notional_usd"], raw["sim_hedge"]["min_notional_usd"])
+    if raw["quote"]["size_usd"] < floor:
+        raise ConfigError(f"quote.size_usd scaled to {raw['quote']['size_usd']:g} by capital is "
+                          f"below 2x the venue min_notional_usd ({floor:g})")
     digest = hashlib.sha256(json.dumps(raw, sort_keys=True).encode()).hexdigest()
     cfg_dir = os.path.dirname(os.path.abspath(path))
     for section, key in (("maker", "ledger"), ("replay", "depth_csv"), ("replay", "trades_csv"),

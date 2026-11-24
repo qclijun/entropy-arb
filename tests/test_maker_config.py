@@ -13,6 +13,7 @@ from entropy_arb.maker.config import load_maker_config  # noqa: E402
 
 GOOD = """
 maker: {instance: t1, market: SNDK-USD.P, ledger: logs/maker.db}
+capital: {side_usd: 3200, base_usd: 3200}
 quote: {size_usd: 2000, pos_cap_usd: 6000, d_target_bps: 3, d_cap_bps: 4.5, d_min_bps: 2,
         d_max_bps: 4, ahead_depth_min_usd: 1000, t_stale_book_sec: 5}
 lifecycle: {t_min_rest_sec: 5, min_reprice_bps: 0.5, n_reject: 3, t_backoff_sec: 60,
@@ -71,3 +72,26 @@ def test_unwind_deadline_must_be_hh_mm_inside_the_cash_session():
         with pytest.raises(ConfigError, match="t_unwind_deadline_et"):
             load_maker_config(write(GOOD.replace('t_unwind_deadline_et: "15:30"',
                                                  f't_unwind_deadline_et: "{bad}"')))
+
+
+def test_capital_scales_every_usd_amount_by_side_over_base():
+    cfg, _ = load_maker_config(write(GOOD.replace("side_usd: 3200", "side_usd: 800")))
+    assert (cfg["quote"]["size_usd"], cfg["quote"]["pos_cap_usd"]) == (500, 1500)
+    assert (cfg["risk"]["unhedged_alarm_usd"], cfg["risk"]["weekly_loss_usd"],
+            cfg["risk"]["total_loss_usd"]) == (250, 10, 75)
+    assert cfg["risk"]["margin_l2"] == 0.6 and cfg["quote"]["d_target_bps"] == 3  # ratios untouched
+    assert cfg["quote"]["ahead_depth_min_usd"] == 1000  # market depth, not our capital
+
+
+@pytest.mark.parametrize("old, new", [("side_usd: 3200", "side_usd: 0"),
+                                      ("base_usd: 3200", "base_usd: -1"),
+                                      ("side_usd: 3200", "side_usd: .inf")])
+def test_capital_must_be_positive(old, new):
+    with pytest.raises(ConfigError, match="capital"):
+        load_maker_config(write(GOOD.replace(old, new)))
+
+
+def test_capital_too_small_for_the_venue_minimum_is_rejected():
+    load_maker_config(write(GOOD.replace("side_usd: 3200", "side_usd: 32")))  # size $20 = 2x $10 min
+    with pytest.raises(ConfigError, match="min_notional_usd"):  # size $19.375 leaves no rounding room
+        load_maker_config(write(GOOD.replace("side_usd: 3200", "side_usd: 31")))

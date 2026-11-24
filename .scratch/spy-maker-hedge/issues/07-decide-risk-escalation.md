@@ -28,6 +28,8 @@ Blocked by: 01, 02, 04, 06, 10
 - 2026-11-15 用户调用 implement 推进本票；依赖 01/02/04/06/10 均已 resolved。推荐值以 [Ondo 开发规格](../../../docs/strategies/ondo-lp-maker-spec.md) 6.3 风控为基线，按 SPY 规则调整。
 - 第一轮 Q1–Q5（风控级别、动作优先级、规模、采样后定的参数、告警与人工介入）、第二轮 Q6–Q13（预算金额与恢复、未对冲阈值、06 交来的数值、保证金、行情与连接、持有到期收尾、时段不重叠）用户全部采纳推荐答案。未连接账户、未改交易代码。
 
+- 2026-11-24 用户修订：每侧资金不写死，走配置 `capital.side_usd`。本票的美元金额（`size_usd`、`pos_cap_usd`、未对冲告警、日/活动预算，以及采样后定的 `max_opening_wear_usd`）视为在 `capital.base_usd` = $1,000 下写的值，加载时按 `side_usd / base_usd` 同比缩放；bps、秒数和 `margin_l2` 这类比例不缩放。缩放后开仓量低于场所最小名义时拒绝加载。共享加载器已实现（`entropy_arb/maker/config.py` 的 `CAPITAL_SCALED`）。
+
 ## Answer
 
 所有数值是**机制验证阶段**的初值，不构成实盘授权；[合约准入](10-decide-contract-admission.md)的必要 UNKNOWN 解决前仍只允许观察或模拟。
