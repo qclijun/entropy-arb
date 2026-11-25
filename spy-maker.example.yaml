@@ -47,6 +47,10 @@ loss:
   arcus_maker_fee_bps: 0      # Arcus SPY L0 maker
   arcus_exit_bps: 2.25        # Arcus SPY L0 taker exit
   hedge_exit_bps: 0           # Lighter RH Standard taker
+rate_limit:
+  arcus_per_sec: 10
+  rh_per_sec: 1.0             # Lighter RH Standard 60 req/min sendTx
+  pause_sec: 5
 sim:                          # Arcus SPY-USD metadata
   qty_step: 0.001
   min_qty: 0.001
@@ -56,6 +60,7 @@ hedge:
   market: SPY
   slip_bps: 5
   push_confirm_sec: 5
+  unknown_settle_sec: 5
   unwind_slip_bps: 15
 sim_hedge:                    # Lighter RH SPY metadata
   qty_step: 0.01

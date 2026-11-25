@@ -30,6 +30,7 @@ Label: wayfinder:map
 - [交易批次视图与序号锚点重放](issues/02-batch-view.md)：新增纯函数 `derive_batch_view` 与 `BatchViewTracker`（排序、跨批拆费、RH/资金费归属、退出四条件、锚点回退与 N 轮校验），接入 `Core` 重启恢复 `first_fill_ts`，`test_spy_*.py` 与 `test_maker_*.py` 306 passed，Ondo 行为未变。
 - [SPY 策略、仅减仓门禁与核心配置化](issues/03-strategy-gate-config.md)：实现 `strategy_spy.decide` `close_qty`/`open_qty` 拆分、4 笔保守磨损与双侧独立预算预留、`RiskGate` `REDUCE_ONLY` 级别与持仓/未知单门禁、`Core` 乘数/对账容差/台北日界与活动恢复/7 级限速/`BoostWindow` 可配置化；`test_spy_*.py` 与 `test_maker_*.py` 316 passed, 1 skipped，`mypy` 0 errors，Ondo 测试未改全绿。
 - [Arcus 适配层与场所契约测试套件](issues/04-arcus-adapter-contract-tests.md)：实现 `entropy_arb/maker/venue_arcus.py`（Ed25519 Scheme 1/2 签名、200/202/UNKNOWN 下单分类、202 非终态撤单、`clientId` 映射与历史回退、微秒分页重叠去重、WS `sequenceNumber` 去重与 `dead-man` 心跳，禁用改单）及共享四适配层契约套件 `tests/test_venue_contract.py`；`test_venue_contract.py` + `test_spy_*.py` + `test_maker_*.py` 346 passed, 1 skipped，`mypy` 0 errors，Ondo/Lighter/Sim 未修改。
+- [RH 对冲器定案改造（LOST 先对账）](issues/05-hedge-lost-reconcile.md)：`Hedger` 在 IOC 判 LOST 后先查 RH 仓位、落 `reconcile_adjust`（`source=hedge_lost`、`coid`、`deviation`）再放行发单；部分成交等新盘口按新差额重发；按真实仓位动态 reduce-only；`LighterHedgeVenue.from_rh_env`（RH base URL/WS/chain ID 覆盖，60 笔/分）；SPY 配置新增 `rate_limit` 与 `hedge.unknown_settle_sec`；全量 434 passed, 1 skipped，Ondo/Lighter 测试未改。
 ## Not yet specified
 
 - 加成窗口的真实时段与计分口径对开仓时段的约束，等[采样票](../spy-maker-hedge/issues/11-task-spy-depth-sampling.md)与补证结果再定，可能新增一张「窗口与参数落盘」票。

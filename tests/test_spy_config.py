@@ -25,8 +25,9 @@ risk: {t_cool_sec: 60, arcus_push_gap_sec: 10, hedge_push_gap_sec: 5, n_err: 3,
        t_force_sec: 120, daily_loss_limit_usd: 20, campaign_loss_limit_usd: 150,
        max_opening_wear_usd: 2.0, max_batch_hold_sec: 900}
 loss: {arcus_maker_fee_bps: 0, arcus_exit_bps: 2.25, hedge_exit_bps: 0}
+rate_limit: {arcus_per_sec: 10, rh_per_sec: 1.0, pause_sec: 5}
 sim: {qty_step: 0.001, min_qty: 0.001, min_notional_usd: 5, price_tick: 0.01}
-hedge: {market: SPY, slip_bps: 5, push_confirm_sec: 5, unwind_slip_bps: 15}
+hedge: {market: SPY, slip_bps: 5, push_confirm_sec: 5, unknown_settle_sec: 5, unwind_slip_bps: 15}
 sim_hedge: {qty_step: 0.01, min_qty: 0.01, min_notional_usd: 10, price_tick: 0.01}
 replay: {depth_csv: logs/spy-depth.csv, trades_csv: logs/spy-trades.csv}
 """
@@ -82,3 +83,13 @@ def test_spy_capital_too_small_for_venue_minimum_is_rejected():
     load_spy_config(write(GOOD.replace("side_usd: 1000", "side_usd: 10")))   # size $20 = 2x $10 min
     with pytest.raises(ConfigError, match="min_notional_usd"):
         load_spy_config(write(GOOD.replace("side_usd: 1000", "side_usd: 9")))
+
+
+@pytest.mark.parametrize("old, new, match", [
+    ("unknown_settle_sec: 5", "unknown_settle_sec: 0", "unknown_settle_sec"),
+    ("rh_per_sec: 1.0", "rh_per_sec: 0", "rh_per_sec"),
+    ("pause_sec: 5", "pause_sec: -1", "pause_sec"),
+])
+def test_spy_hedge_and_rate_limit_validation(old, new, match):
+    with pytest.raises(ConfigError, match=match):
+        load_spy_config(write(GOOD.replace(old, new)))

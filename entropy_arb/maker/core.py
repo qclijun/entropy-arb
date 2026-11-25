@@ -107,8 +107,13 @@ class Core:
         instance = cfg["maker"]["instance"]
         self.lifecycle = Lifecycle(venue, ledger, self.market, instance, clock, cfg["lifecycle"],
                                    order_chain=order_chain)
-        self.hedger = Hedger(hedge_venue, ledger, cfg["hedge"]["market"], instance, clock,
-                             cfg["hedge"]["slip_bps"], cfg["lifecycle"]["unknown_window_sec"])
+        hedge_unknown_sec = float(cfg["hedge"].get("unknown_settle_sec", cfg["lifecycle"]["unknown_window_sec"]))
+        self.hedger = Hedger(
+            hedge_venue, ledger, cfg["hedge"]["market"], instance, clock,
+            cfg["hedge"]["slip_bps"], hedge_unknown_sec,
+            reconcile_on_lost=self._reduce_only_mode,
+            dynamic_reduce_only=self._reduce_only_mode,
+        )
         self.unwinder = Hedger(venue, ledger, self.market, instance, clock,
                                cfg["hedge"]["unwind_slip_bps"], cfg["lifecycle"]["unknown_window_sec"],
                                reduce_only=True, tag="unwind", pull_fills=self._pull_fills)
@@ -239,8 +244,8 @@ class Core:
                 continue
             del self._pending_deviation[venue.name]
             self.ledger.append("reconcile_adjust", ts=now, market=market, venue=venue.name,
-                               side="buy" if dev > 0 else "sell", qty=abs(dev),
-                               booked=booked, venue_position=held)
+                               source="periodic_reconcile", side="buy" if dev > 0 else "sell",
+                               qty=abs(dev), deviation=dev, booked=booked, venue_position=held)
             self.ledger.append("alert", ts=now, market=market, venue=venue.name,
                                reason="reconcile_adjust", deviation=dev)
             adjusted = True

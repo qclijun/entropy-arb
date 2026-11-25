@@ -19,8 +19,8 @@ from typing import Any, Awaitable, Callable, NamedTuple, Optional
 
 from entropy_arb.book import floor_step
 from entropy_arb.maker.ledger import Ledger
-from entropy_arb.maker.venue import (LOST, RATE_LIMITED, TERMINAL, UNKNOWN, OrderRequest, Venue,
-                                     VenueError, coid_part)
+from entropy_arb.maker.venue import (LOST, RATE_LIMITED, TERMINAL, UNKNOWN, OrderRequest,
+                                     RateLimited, Venue, VenueError, coid_part)
 
 
 class _Sent(NamedTuple):
@@ -34,15 +34,20 @@ class Hedger:
     def __init__(self, venue: Venue, ledger: Ledger, market: str, instance: str,
                  clock: Callable[[], float], slip_bps: float, unknown_window_sec: float,
                  reduce_only: bool = False, tag: str = "hedge",
-                 pull_fills: Optional[Callable[[], Awaitable[None]]] = None) -> None:
+                 pull_fills: Optional[Callable[[], Awaitable[None]]] = None,
+                 reconcile_on_lost: bool = False,
+                 dynamic_reduce_only: bool = False) -> None:
         self.venue, self.ledger, self.market = venue, ledger, market
         self.instance, self.clock, self.slip_bps = instance, clock, slip_bps
         self.unknown_window_sec = unknown_window_sec
         self.reduce_only, self.tag = reduce_only, tag
+        self.reconcile_on_lost = reconcile_on_lost
+        self.dynamic_reduce_only = dynamic_reduce_only
         self._pull = pull_fills or self.sync_fills  # the passive venue's fills go through the core
         self._seq = len(ledger.events("intent"))
         self._cursor = ledger.last_cursor(venue.name, market)
         self._pending: Optional[_Sent] = None  # IOC sent, outcome not booked yet
+        self._lost_reconcile_coid: Optional[str] = None  # LOST IOC awaiting position reconcile
         self._late: Optional[str] = None  # coid already logged as fill_late
         self._wait_book_after: Optional[float] = None  # book ts of the last short IOC
         self.errors = 0  # consecutive place transport failures (risk: N_err)
@@ -53,8 +58,8 @@ class Hedger:
 
     @property
     def has_unknown(self) -> bool:
-        """An IOC is out whose outcome is not booked yet."""
-        return self._pending is not None
+        """An IOC is out whose outcome is not booked yet, or LOST awaits position reconcile."""
+        return self._pending is not None or self._lost_reconcile_coid is not None
 
     @property
     def tradable(self) -> bool:
@@ -72,6 +77,29 @@ class Hedger:
             self.ledger.save_cursor(self.clock(), self.venue.name, self.market, cursor)
             self._cursor = cursor
 
+    async def _reconcile_after_lost(self) -> bool:
+        """Reconcile venue position after a LOST IOC before allowing replacement hedges."""
+        coid = self._lost_reconcile_coid
+        assert coid is not None
+        try:  # step() already pulled fills this tick
+            held = await self.venue.position(self.market)
+        except RateLimited:
+            return False
+        except VenueError as e:
+            self.errors += 1
+            self._log("venue_error", coid, call="position", error=str(e))
+            return False
+        self.errors = 0
+        booked = self.ledger.inventory(self.market, self.venue.name)
+        dev = held - booked
+        self.ledger.append(
+            "reconcile_adjust", ts=self.clock(), market=self.market, venue=self.venue.name,
+            coid=coid, source="hedge_lost", side="buy" if dev >= 0 else "sell",
+            qty=abs(dev), deviation=dev, booked=booked, venue_position=held,
+        )
+        self._lost_reconcile_coid = None
+        return True
+
     async def _settle(self) -> bool:
         """Book the pending IOC's outcome; False while the venue cannot say."""
         assert self._pending
@@ -81,6 +109,9 @@ class Hedger:
         if st is None and self.clock() >= deadline:
             self._log("order_final", coid, state=LOST, filled=0.0)
             self._pending = None
+            if self.reconcile_on_lost:
+                self._lost_reconcile_coid = coid
+                return await self._reconcile_after_lost()
             return True
         if st is None or st.state not in TERMINAL:
             return False
@@ -103,6 +134,8 @@ class Hedger:
     async def step(self, target: float, **note: Any) -> None:
         """Move this venue's booked position toward `target`; `note` is logged on the intent."""
         await self._pull()
+        if self._lost_reconcile_coid is not None and not await self._reconcile_after_lost():
+            return
         if self._pending and not await self._settle():
             return
         book, meta = self.venue.book(self.market), self.venue.meta(self.market)
@@ -110,21 +143,29 @@ class Hedger:
         if mid is None or (self._wait_book_after is not None
                            and book.last_update_ts <= self._wait_book_after):
             return
-        diff = target - self.ledger.inventory(self.market, self.venue.name)
+        booked = self.ledger.inventory(self.market, self.venue.name)
+        diff = target - booked
         qty = floor_step(abs(diff), meta.qty_step)
         if qty < meta.min_qty or qty * mid < meta.min_notional:
             return  # inside the dead zone; accumulates into the next fill
         side = "buy" if diff > 0 else "sell"
+        half_step = meta.qty_step / 2
+        order_reduce_only = self.reduce_only or (
+            self.dynamic_reduce_only and (
+                (booked < -half_step and side == "buy" and qty <= abs(booked) + half_step)
+                or (booked > half_step and side == "sell" and qty <= booked + half_step)
+            )
+        )
         # round toward mid so the limit never exceeds the slip cap
         px = meta.round_px(mid * (1 + (1 if side == "buy" else -1) * self.slip_bps / 1e4),
                            up=side != "buy")
         self._seq += 1
         coid = f"{self.instance}-{coid_part(self.market)}-{self.tag}-{self._seq}"
         self._log("intent", coid, action="place", side=side, px=px, qty=qty, ioc=True,
-                  reduce_only=self.reduce_only, mid=mid, **note)  # mid: weekly slippage
+                  reduce_only=order_reduce_only, mid=mid, **note)  # mid: weekly slippage
         try:
             result = await self.venue.place(OrderRequest(coid, self.market, side, px, qty,
-                                                         post_only=False, reduce_only=self.reduce_only))
+                                                         post_only=False, reduce_only=order_reduce_only))
             self.errors = 0
         except VenueError as e:  # it may have reached the venue: treat as unknown
             self.errors += 1

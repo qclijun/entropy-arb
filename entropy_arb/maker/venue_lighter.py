@@ -25,6 +25,18 @@ from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, OPEN, RATE_LIMI
 from entropy_arb.venue_lighter import LighterVenue, OPEN_STATUSES, is_rate_limited
 
 
+RH_STANDARD_ORDERS_PER_MIN = 60
+
+
+def _ws_from_http(base_url: str) -> str:
+    clean = base_url.rstrip("/")
+    if clean.startswith("https://"):
+        return "wss://" + clean[len("https://"):] + "/stream"
+    if clean.startswith("http://"):
+        return "ws://" + clean[len("http://"):] + "/stream"
+    raise RuntimeError(f"unsupported Lighter base_url scheme: {base_url!r}")
+
+
 def _status(raw: str, filled: float, qty: float, step: float) -> str:
     if raw == "filled":
         return FILLED
@@ -41,7 +53,11 @@ class LighterHedgeVenue:
     @classmethod
     def from_env(cls, session: Any, market: str = "SNDK", *, profile: str = "lighter",
                  name: str = "lighter", settle_timeout_sec: float = 10.0,
-                 env: Optional[Mapping[str, str]] = None) -> "LighterHedgeVenue":
+                 env: Optional[Mapping[str, str]] = None,
+                 base_url: Optional[str] = None,
+                 ws_url: Optional[str] = None,
+                 chain_id: Optional[int] = None,
+                 orders_per_min: int = RH_STANDARD_ORDERS_PER_MIN) -> "LighterHedgeVenue":
         """Build the adapter from `.env` (spec: live entry and the ticket-16 gate).
 
         The recorded profile's WS URL carries `?readonly=true` for data
@@ -52,6 +68,8 @@ class LighterHedgeVenue:
 
         if profile not in LIGHTER_PROFILES or profile not in LIGHTER_ENV_KEYS:
             raise RuntimeError(f"unknown Lighter profile {profile!r}")
+        if orders_per_min <= 0:
+            raise RuntimeError(f"invalid Lighter orders_per_min: {orders_per_min}")
         e = os.environ if env is None else env
         acct_key, key_idx_key, secret_key = LIGHTER_ENV_KEYS[profile]
         keys = (acct_key, key_idx_key, secret_key)
@@ -66,13 +84,51 @@ class LighterHedgeVenue:
             raise RuntimeError(f"invalid {acct_key} / {key_idx_key}: {exc}") from exc
 
         recorded = LIGHTER_PROFILES[profile]
-        # data collection appends ?readonly=true; the authenticated stream needs /stream
-        live_profile = dataclasses.replace(recorded, ws_url=recorded.ws_url.split("?")[0])
-        conf = VenueConf(key="hedge", kind="lighter", label="LIGHTER", symbol=market,
-                         fee_bps=0.0, cap_usd=0.0, orders_per_min=60,
+        rh = profile == "lighter-rh"
+        env_api, env_ws, env_chain = ((e.get(k) or "").strip() if rh else "" for k in
+                                      ("LIGHTER_RH_BASE_URL", "LIGHTER_RH_WS_URL", "LIGHTER_RH_CHAIN_ID"))
+        eff_api = (base_url or env_api or recorded.api_url).strip()
+        if ws_url or env_ws:
+            eff_ws = (ws_url or env_ws).strip()
+        elif base_url or env_api:
+            eff_ws = _ws_from_http(eff_api)
+        else:
+            # data collection appends ?readonly=true; the authenticated stream needs /stream
+            eff_ws = recorded.ws_url
+        eff_ws = eff_ws.split("?")[0]
+
+        eff_chain = chain_id
+        if eff_chain is None and env_chain:
+            try:
+                eff_chain = int(env_chain)
+            except ValueError as exc:
+                raise RuntimeError(f"invalid LIGHTER_RH_CHAIN_ID: {exc}") from exc
+        if eff_chain is None:
+            eff_chain = recorded.chain_id
+        if eff_chain <= 0:
+            raise RuntimeError(f"invalid Lighter chain_id: {eff_chain}")
+
+        live_profile = dataclasses.replace(recorded, api_url=eff_api, ws_url=eff_ws, chain_id=eff_chain)
+        label = "RH" if profile == "lighter-rh" else "LIGHTER"
+        conf = VenueConf(key="hedge", kind="lighter", label=label, symbol=market,
+                         fee_bps=0.0, cap_usd=0.0, orders_per_min=orders_per_min,
                          lighter_profile=live_profile,
                          lighter_creds=LighterCreds(account_index, key_index, vals[secret_key]))
         return cls(LighterVenue(conf, session, settle_timeout_sec), market, name=name)
+
+    @classmethod
+    def from_rh_env(cls, session: Any, market: str = "SPY", *, name: str = "lighter-rh",
+                    settle_timeout_sec: float = 10.0, env: Optional[Mapping[str, str]] = None,
+                    base_url: Optional[str] = None, ws_url: Optional[str] = None,
+                    chain_id: Optional[int] = None,
+                    orders_per_min: int = RH_STANDARD_ORDERS_PER_MIN) -> "LighterHedgeVenue":
+        """Build the Robinhood Lighter hedge adapter (60 req/min Standard tier, independent chain/keys)."""
+        return cls.from_env(
+            session, market, profile="lighter-rh", name=name,
+            settle_timeout_sec=settle_timeout_sec, env=env,
+            base_url=base_url, ws_url=ws_url, chain_id=chain_id,
+            orders_per_min=orders_per_min,
+        )
 
     def __init__(self, base: LighterVenue, market: str = "SNDK", *, name: str = "lighter",
                  clock: Callable[[], float] = time.time) -> None:

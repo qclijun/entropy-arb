@@ -60,9 +60,10 @@ SPY_SCHEMA: Dict[str, Any] = {
              "t_force_sec": float, "daily_loss_limit_usd": float, "campaign_loss_limit_usd": float,
              "max_opening_wear_usd": float, "max_batch_hold_sec": float},
     "loss": {"arcus_maker_fee_bps": float, "arcus_exit_bps": float, "hedge_exit_bps": float},
+    "rate_limit": {"arcus_per_sec": float, "rh_per_sec": float, "pause_sec": float},
     "sim": {"qty_step": float, "min_qty": float, "min_notional_usd": float, "price_tick": float},
     "hedge": {"market": str, "slip_bps": float, "push_confirm_sec": float,
-              "unwind_slip_bps": float},
+              "unknown_settle_sec": float, "unwind_slip_bps": float},
     "sim_hedge": {"qty_step": float, "min_qty": float, "min_notional_usd": float,
                   "price_tick": float},
     "replay": {"depth_csv": str, "trades_csv": str},
@@ -145,6 +146,13 @@ def load_spy_config(path: str) -> Tuple[Dict[str, Any], str]:
         raw = yaml.safe_load(f) or {}
     _validate(raw, SPY_SCHEMA)
     _require(raw, SPY_SCHEMA)
+    if raw["hedge"]["unknown_settle_sec"] <= 0 or not math.isfinite(raw["hedge"]["unknown_settle_sec"]):
+        raise ConfigError("hedge.unknown_settle_sec must be positive")
+    rl = raw["rate_limit"]
+    if not all(math.isfinite(rl[k]) and rl[k] > 0 for k in ("arcus_per_sec", "rh_per_sec")):
+        raise ConfigError("rate_limit.arcus_per_sec and rate_limit.rh_per_sec must be finite and > 0")
+    if not math.isfinite(rl["pause_sec"]) or rl["pause_sec"] < 0:
+        raise ConfigError("rate_limit.pause_sec must be finite and >= 0")
     return _apply_capital_and_paths(
         raw, path, SPY_CAPITAL_SCALED,
         (("maker", "ledger"), ("replay", "depth_csv"), ("replay", "trades_csv")),
