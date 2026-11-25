@@ -22,11 +22,11 @@ from entropy_arb.book import OrderBook
 from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, OPEN, RATE_LIMITED, TERMINAL,
                                      UNKNOWN, Fill, MarketMeta, OrderRequest, OrderStatus,
                                      RateLimited, VenueError)
+from entropy_arb.maker.corporate import SETTLEMENT  # Lighter trade type == our coid tag
 from entropy_arb.venue_lighter import LighterVenue, OPEN_STATUSES, is_rate_limited
 
 
 RH_STANDARD_ORDERS_PER_MIN = 60
-SETTLEMENT = "market-settlement"  # Lighter trade type when a delisted market settles at mark
 
 
 def _ws_from_http(base_url: str) -> str:
@@ -423,9 +423,10 @@ class LighterHedgeVenue:
         client_str = str(raw_client) if raw_client not in (None, "", "0", 0) else ""
         core = self._by_coi.get(int(client_str)) if client_str.isdigit() else None
         fill_id = str(raw.get("trade_id_str") or raw["trade_id"])
-        if str(raw.get("type") or "").lower() == SETTLEMENT:  # delist at mark, no fee
-            return Fill(fill_id, str(core or client_str or SETTLEMENT), self.market, side,
-                        float(raw["price"]), float(raw["size"]), int(raw["timestamp"]) / 1000.0, 0.0)
+        if str(raw.get("type") or "").lower() == SETTLEMENT:
+            # delist at mark, no fee; the fixed coid is how the core spots it (cross-event)
+            return Fill(fill_id, SETTLEMENT, self.market, side, float(raw["price"]),
+                        float(raw["size"]), int(raw["timestamp"]) / 1000.0, 0.0)
         maker = bool(raw.get("is_maker_ask")) if ask else not bool(raw.get("is_maker_ask"))
         rate = float(raw.get("maker_fee" if maker else "taker_fee") or 0)
         usd = float(raw.get("usd_amount") or 0) or \

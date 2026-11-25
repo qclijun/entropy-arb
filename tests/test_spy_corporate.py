@@ -360,6 +360,21 @@ def test_rh_adapter_tags_settlement_fill_and_reports_status():
     assert asyncio.run(v.market_status()) == "market-settlement"
 
 
+def test_rh_settlement_fill_is_tagged_even_when_the_order_is_known():
+    """The fixed tag wins over the mapped core coid: the core spots settlements by coid."""
+    sys.path.insert(0, os.path.dirname(__file__))
+    from test_maker_lighter_hedge import ACCOUNT, MARKET, venue
+    v, base = venue()
+    v._by_coi[7] = "core-resting-7"
+    base.responses["/api/v1/trades"] = {"code": 200, "trades": [{
+        "trade_id": 10, "trade_id_str": "settle-2", "type": "market-settlement",
+        "market_id": 139, "size": "0.5", "price": "701", "usd_amount": "350.5",
+        "taker_fee": "100", "ask_account_id": 999, "bid_account_id": ACCOUNT,
+        "client_order_id_str": "7", "is_maker_ask": False, "timestamp": 1794000001000}]}
+    fills, _ = asyncio.run(v.fetch_fills(MARKET, "ts:1794000000000"))
+    assert [f.coid for f in fills] == ["market-settlement"]
+
+
 def test_arcus_adapter_reads_corporate_actions_for_its_market():
     sys.path.insert(0, os.path.dirname(__file__))
     from test_spy_venue_arcus import make_venue

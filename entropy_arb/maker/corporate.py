@@ -22,6 +22,7 @@ from typing import Any, Awaitable, Callable, Dict, FrozenSet, List, Mapping, Opt
 from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
+SETTLEMENT = "market-settlement"  # coid of an RH fill booked when a delisted market settles
 CASH_DIVIDEND = "CASH_DIVIDEND"
 VALUE_TYPES = frozenset({"SPLIT", "REVERSE_SPLIT", "STOCK_DIVIDEND"})
 TYPES = VALUE_TYPES | {CASH_DIVIDEND}

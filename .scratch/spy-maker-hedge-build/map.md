@@ -33,11 +33,14 @@ Label: wayfinder:map
 - [RH 对冲器定案改造（LOST 先对账）](issues/05-hedge-lost-reconcile.md)：`Hedger` 在 IOC 判 LOST 后先查 RH 仓位、落 `reconcile_adjust`（`source=hedge_lost`、`coid`、`deviation`）再放行发单；部分成交等新盘口按新差额重发；按真实仓位动态 reduce-only；`LighterHedgeVenue.from_rh_env`（RH base URL/WS/chain ID 覆盖，60 笔/分）；SPY 配置新增 `rate_limit` 与 `hedge.unknown_settle_sec`；全量 434 passed, 1 skipped，Ondo/Lighter 测试未改。
 - [采样参数定稿与配置落盘](issues/06-params-and-config.md)：六项采样值并入 SPY 配置并带 `provenance`；`decide` 对任一为空拒绝开仓；`boost_window` 配置段（未核实即关闭）；`unattributed_loss_usd` 入资金缩放。**加成窗口真实时段未核实**（Arcus 公开文档无活动页），待人工补。469 passed。
 - [公司行动与结算事件窗口门禁](issues/13-corporate-action-gate.md)：`corporate.py` 读 Arcus `corporateActions` 与 RH 市场状态；日历缺失、过期或无效即不开仓；除息前一交易日 09:30 至除息日 10:00 ET 禁开，拆股类事件禁开到人工复核；窗口起点复用持有到期收尾；持仓中跨事件锁存 L3 `corporate_event`，对冲冻结，Arcus 减到 RH 剩余腿；RH 结算按 mark、0 费入账，Arcus 拆股记 `reconcile_adjust`（无 PnL）。494 passed。
+- [模拟回放门（第一道门）](issues/07-replay-gate.md)：新增 `entropy_arb/maker/spy_gate.py`（`Harness` 每步核账本/挂单/批次/上限不变量，`SimVenue` 两所 + 场景注入成交与故障），一条命令 42 项（39 场景 + 3 单点检查）覆盖全量/分笔/重复/乱序/锚点回退/反向/撤单竞态、13 类故障与三种公司行动、风控级别迁移与恢复路径、磨损与改价门、动作优先级；RH 限频定值 `rh_per_sec` 1.0、`pause_sec` 5 s（需求峰值 58/分）；顺带修 RH 结算成交标记为 `market-settlement` 供核心锁 L3（含重启补拉路径）。497 passed，报告 `assets/replay-gate-2026-11-25.md`，**参数报告待用户签字**。
+
 ## Not yet specified
 
 - 加成窗口的真实时段与计分口径对开仓时段的约束，等[采样票](../spy-maker-hedge/issues/11-task-spy-depth-sampling.md)与补证结果再定，可能新增一张「窗口与参数落盘」票。
 - RH 逐笔对冲与 60 笔/分限频冲突时的 backoff 与排队数值：07 已定优先级顺序，具体取值等回放门（07 票）内定，不单独出票。
 - 机制验证之后是否要周报自动化与调参工具：终点不含扩规模，等机制验证结果再判断。
+
 
 ## Out of scope
 

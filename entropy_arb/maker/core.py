@@ -57,7 +57,7 @@ from entropy_arb.maker.loss import Leg, Loss, LossTracker
 from entropy_arb.maker.risk import HALT, L1, L2, L3, NAMES, Change, Observation, RiskGate
 from entropy_arb.maker.strategy import Desired, Snapshot, book_stale, decide, decide_unwind
 from entropy_arb.maker.venue import Fill, Venue, VenueError
-from entropy_arb.maker.corporate import CorporateWatch
+from entropy_arb.maker.corporate import SETTLEMENT, CorporateWatch
 from entropy_arb.maker.window import BoostWindow, Weekend
 
 
@@ -106,6 +106,7 @@ class Core:
         self.boost_window = boost_window
         self.corporate = corporate  # SPY: no calendar -> no opening
         self._corp_block: Optional[str] = None  # last logged opening block
+        self._hedge_pulled = False  # the corporate check already pulled RH fills this step
         self._passive_mult = float(cfg["core"].get("passive_multiplier", 1.0))
         self._hedge_mult = float(cfg["core"].get("hedge_multiplier", 1.0))
         instance = cfg["maker"]["instance"]
@@ -357,7 +358,8 @@ class Core:
         hedge_target: Optional[float] = -exposure * (self._passive_mult / self._hedge_mult)
         if self._corporate_tripped:
             hedge_target = None  # the RH leg is settling or gone: book only, never re-hedge it
-        await self.hedger.step(hedge_target, **note)
+        await self.hedger.step(hedge_target, sync=not self._hedge_pulled, **note)
+        self._hedge_pulled = False
         pos = self.ledger.inventory(self.market, self.venue.name)
         if self.batch_tracker is not None:
             self.batch_view = self.batch_tracker.with_order_state(self._order_state())
@@ -509,9 +511,22 @@ class Core:
                 >= self.venue.meta(self.market).qty_step / 2
                 or abs(self._hedge_pos()) >= self.hedge_venue.meta(self.hedger.market).qty_step / 2)
 
+    def _settled_this_batch(self) -> bool:
+        """A settlement fill stamped inside the current batch (it may predate this step)."""
+        first = self.batch_view.first_fill_ts if self.batch_view is not None else None
+        if first is None:
+            return False
+        return any(e.get("venue") == self.hedge_venue.name
+                   and e.get("market") == self.hedger.market
+                   and e.get("coid") == SETTLEMENT
+                   and float(e["ts"]) >= first - 1e-6
+                   for e in self.ledger.events("fill"))
+
     async def _corporate_check(self, now: float) -> None:
         """Refresh the calendar, rescale Arcus splits, latch L3 on a cross-event."""
         assert self.corporate is not None
+        await self.hedger.sync_fills()  # a settlement fill must be seen before the hedger acts
+        self._hedge_pulled = True
         await self.corporate.refresh(now)
         reason = None
         for a in self.corporate.new_splits(now):
@@ -531,6 +546,10 @@ class Core:
                                deviation=delta, booked=pos, venue_position=pos * a.ratio,
                                hedge_market=self.hedger.market)
         reason = self.corporate.cross_event(self._held()) or reason
+        if reason is None and self._held() and self._settled_this_batch():
+            # RH settled under us; the status poll lags, and after a restart the fill is
+            # already booked by the startup pull, so the fill itself is what we look for.
+            reason = "rh_settlement_fill"
         if reason is not None and not self._corporate_tripped:
             await self._report([self.gate.trip("corporate_event", 1.0, 0.0, now)])
             self.ledger.append("corporate_event", ts=now, market=self.market, reason=reason,
