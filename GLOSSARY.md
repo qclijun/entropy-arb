@@ -90,3 +90,47 @@ _避免混称_：挂单上限、总仓位上限、持仓上限
 
 **持仓上限**：被动挂单场所的净持仓按名义额计的上限，无论是否已对冲；按最坏情况计，即加仓一侧仍可能成交的挂单也算在内。达到即停止在加仓一侧挂单，减仓一侧照常。它约束的是对冲后仍需逐步平掉的头寸规模，与只看未对冲部分的库存上限不同。
 _避免混称_：库存上限、总仓位上限、挂单上限
+
+## 机会扫描（Opportunity Scanner）
+
+以下词条来自原 `CONTEXT.md`：只读发现与评估价差机会的术语，与上面的执行/对冲词条分开。
+
+**Opportunity Scanner**:
+A read-only, continuously refreshed view of price-difference opportunities across the eligible market universe. It discovers and ranks opportunities but never executes trades.
+_Avoid_: Screener, trading engine, auto-trader
+
+**Entropy-Anchored Pair**:
+The same perpetual contract represented by Entropy on one side and exactly one supported hedge venue on the other.
+_Avoid_: Venue pair, cross pair
+
+**Common Contract**:
+A perpetual contract listed on Entropy and a supported hedge venue whose normalized identity and available contract metadata establish that both listings represent the same underlying exposure.
+_Avoid_: Shared symbol, matching ticker
+
+**Eligible Market Universe**:
+The automatically discovered common contracts that remain after configured inclusion and exclusion filters are applied.
+_Avoid_: Symbol list, scan list
+
+**Raw Spread**:
+The price difference implied by the best opposing quotes of an Entropy-anchored pair, before fees and order-book depth are accounted for.
+_Avoid_: Profit, edge
+
+**Executable Net Edge**:
+The estimated return available at the scan notional after order-book depth and fees on both legs are accounted for. It excludes quote-basis risk unless the quote assets have been normalized explicitly.
+_Avoid_: Spread, guaranteed profit
+
+**Scan Notional**:
+The configured USD-sized amount used consistently to estimate executable net edge across the eligible market universe.
+_Avoid_: Order size, quantity
+
+**Quote-Basis Risk**:
+The unaccounted value difference between the quote assets of an Entropy-anchored pair, such as USDC and USDG.
+_Avoid_: Trading fee, spread
+
+**Trading Direction**:
+One of the two ways to cross an Entropy-anchored pair: buy on Entropy and sell on the hedge venue, or buy on the hedge venue and sell on Entropy.
+_Avoid_: Side, route
+
+**Rankable Opportunity**:
+An Entropy-anchored pair with confirmed contract equivalence, fresh order books, and enough depth on both legs to fill the scan notional. Its better trading direction determines its position in the opportunity scanner.
+_Avoid_: Candidate, partial fill

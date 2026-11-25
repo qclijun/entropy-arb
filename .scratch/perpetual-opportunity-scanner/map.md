@@ -8,7 +8,7 @@ Produce an implementation-ready specification for a read-only, continuously refr
 
 ## Notes
 
-- Domain language lives in [`CONTEXT.md`](../../../CONTEXT.md); every session must consult and maintain it with the `domain-modeling` skill.
+- Domain language lives in [`GLOSSARY.md`](../../../GLOSSARY.md); every session must consult and maintain it with the `domain-modeling` skill.
 - Use `grilling` for product decisions, `research` for external venue facts, `prototype` for terminal interaction, and `codebase-design` for module seams.
 - The scanner is Entropy-anchored, public-data-only, and strictly separate from trade execution.
 - The agreed baseline uses one configurable USD scan notional, taker fees on both legs, complete-depth fills, a one-second terminal refresh, startup-only market discovery, and exact include/exclude filters.
