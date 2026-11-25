@@ -50,6 +50,7 @@ class Snapshot:
     now: float
     position: float      # passive-venue net position booked from REST, base units
     resting: Desired = field(default_factory=Desired)  # our live orders: price, remaining
+    chain_remaining: Optional[Mapping[str, float]] = None
 
 
 def _others(levels: Dict[float, float], ours: Optional[Quote]) -> Dict[float, float]:

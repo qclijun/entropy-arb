@@ -46,6 +46,8 @@ class SimVenue:
         self._rejects = 0  # this many next post-only placements are rejected
         self.taker_rest_delay = 0.0  # taker fills reach REST after this (live Lighter lags)
         self._reject_side: Optional[str] = None
+        self._cancel_pending_polls: int = 0
+        self._canceling: Dict[str, int] = {}
         self.margin = 0.0                       # injectable account state
         self.down_since: Optional[float] = None
         self.liquidating = False
@@ -54,7 +56,7 @@ class SimVenue:
         r = o.req
         o.filled += q
         self._pos[r.market] += q if r.side == "buy" else -q
-        f = Fill(f"{self.name}-{len(self._fills) + 1}", r.coid, r.market, r.side, px, q, self.now)
+        f = Fill(f"{r.coid}:{len(self._fills) + 1}", r.coid, r.market, r.side, px, q, self.now)
         self._fills.append((self.now + rest_delay, f))
         if push:
             for cb in self._subs:
@@ -141,11 +143,15 @@ class SimVenue:
                     coid: str = "injected") -> None:
         """Book a fill as if a resting order filled; `coid` need not own a live order."""
         self._pos[market] += qty if side == "buy" else -qty
-        f = Fill(f"{self.name}-injected-{len(self._fills) + 1}", coid, market, side, px, qty,
+        f = Fill(f"{coid}:{len(self._fills) + 1}", coid, market, side, px, qty,
                  self.now)
         self._fills.append((self.now, f))
         for cb in self._subs:
             cb(f)
+
+    def inject_cancel_pending(self, polls: int) -> None:
+        """Require `polls` query_order() calls before cancel() reaches CANCELED."""
+        self._cancel_pending_polls = polls
 
     def inject_rate_limit(self, calls: int) -> None:
         """The next `calls` async contract calls raise RateLimited."""
@@ -235,7 +241,10 @@ class SimVenue:
         self._fail()
         o = self._orders.get(coid)
         if o and o.state == OPEN:
-            o.state = CANCELED
+            if self._cancel_pending_polls > 0:
+                self._canceling[coid] = self._cancel_pending_polls
+            else:
+                o.state = CANCELED
         return o is not None
 
     async def cancel_all(self, market: str) -> None:
@@ -244,10 +253,16 @@ class SimVenue:
         for o in self._orders.values():
             if o.state == OPEN and o.req.market == market:
                 o.state = CANCELED
+                self._canceling.pop(o.req.coid, None)
 
     async def query_order(self, coid: str) -> Optional[OrderStatus]:
         self._gate()
         o = self._orders.get(coid)
+        if o and o.state == OPEN and coid in self._canceling:
+            self._canceling[coid] -= 1
+            if self._canceling[coid] <= 0:
+                del self._canceling[coid]
+                o.state = CANCELED
         return OrderStatus(coid, o.state, o.filled) if o else None
 
     async def fetch_fills(self, market: str, cursor: Optional[str]) -> Tuple[List[Fill], Optional[str]]:

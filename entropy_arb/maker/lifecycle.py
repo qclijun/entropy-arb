@@ -18,16 +18,45 @@ the side places nothing and its full remaining counts toward worst-case risk.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
+from entropy_arb.book import floor_step
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.strategy import Desired, Quote
-from entropy_arb.maker.venue import (ACCEPTED, FILLED, LOST, OPEN, RATE_LIMITED, REJECTED,
+from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, LOST, OPEN, RATE_LIMITED, REJECTED,
                                      TERMINAL, UNKNOWN, Fill, OrderRequest, Venue, VenueError,
                                      coid_part)
 
 LIVE, PARTIAL, CANCEL_PENDING = "live", "partial", "cancel_pending"
+
+
+@dataclass
+class _Chain:
+    batch_id: str
+    target_qty: float
+    ledger_fills: Dict[str, float] = field(default_factory=dict)
+    venue_fills: Dict[str, float] = field(default_factory=dict)
+    first_fill_ts: Optional[float] = None
+    closed: bool = False
+
+    @property
+    def filled(self) -> float:
+        coids = set(self.ledger_fills) | set(self.venue_fills)
+        return sum(max(self.ledger_fills.get(k, 0.0), self.venue_fills.get(k, 0.0)) for k in coids)
+
+    def record_fill(self, coid: str, qty: float, ts: float) -> None:
+        self.ledger_fills[coid] = self.ledger_fills.get(coid, 0.0) + qty
+        self.first_fill_ts = ts if self.first_fill_ts is None else min(self.first_fill_ts, ts)
+
+    def record_venue_filled(self, coid: str, filled_qty: float) -> None:
+        self.venue_fills[coid] = max(self.venue_fills.get(coid, 0.0), filled_qty)
+
+    def remaining(self, step: float) -> float:
+        return 0.0 if self.closed else floor_step(max(0.0, self.target_qty - self.filled), step)
+
+    def is_complete(self, half_step: float) -> bool:
+        return self.target_qty - self.filled < half_step
 
 
 @dataclass
@@ -48,10 +77,14 @@ class _Order:
 
 class Lifecycle:
     def __init__(self, venue: Venue, ledger: Ledger, market: str, instance: str,
-                 clock: Callable[[], float], cfg: Mapping[str, Any]) -> None:
+                 clock: Callable[[], float], cfg: Mapping[str, Any],
+                 order_chain: bool = False) -> None:
         self.venue, self.ledger, self.market = venue, ledger, market
         self.instance, self.clock, self.cfg = instance, clock, cfg
+        self._order_chain = order_chain
         self.live: Dict[str, _Order] = {}  # side -> its one non-terminal order
+        self._chains: Dict[str, _Chain] = {}
+        self._coid_chain: Dict[str, _Chain] = {}
         self._seq = len(ledger.events("intent"))  # keeps coids unique across restarts
         self._rejects: Dict[str, int] = {}             # side -> post-only rejects in a row
         self._reject_book: Dict[str, float] = {}       # side -> book ts of the last reject
@@ -63,6 +96,30 @@ class Lifecycle:
         q = {s: Quote(o.px, o.remaining) for s, o in self.live.items()}
         return Desired(bid=q.get("buy"), ask=q.get("sell"))
 
+    def chain_remainings(self) -> Dict[str, float]:
+        """Remaining open-chain quantities by side (0.0 when waiting for batch exit)."""
+        step = self.venue.meta(self.market).qty_step
+        return {side: c.remaining(step) for side, c in self._chains.items()}
+
+    def peek_fill_batch(self, f: Fill) -> Dict[str, Any]:
+        """Return batch_id and earliest fill timestamp for a chain fill, or {}."""
+        if not self._order_chain:
+            return {}
+        c = self._coid_chain.get(f.coid)
+        if c is None:
+            return {}
+        first_ts = min(c.first_fill_ts, f.ts) if c.first_fill_ts is not None else f.ts
+        return {"batch_id": c.batch_id, "first_fill_ts": first_ts}
+
+    def release_exited_chains(self, batch_exited: bool) -> None:
+        """Release filled order chains only when batch exit criteria are all met."""
+        if not self._order_chain or not batch_exited:
+            return
+        half_step = self.venue.meta(self.market).qty_step / 2
+        for side, c in list(self._chains.items()):
+            if side not in self.live and c.filled >= half_step:
+                del self._chains[side]
+
     @property
     def has_unknown(self) -> bool:
         return any(o.state == UNKNOWN for o in self.live.values())
@@ -73,15 +130,38 @@ class Lifecycle:
         return position + rem.get("buy", 0.0), position - rem.get("sell", 0.0)
 
     def _log(self, kind: str, coid: str, **data: Any) -> None:
+        if self._order_chain and coid in self._coid_chain:
+            c = self._coid_chain[coid]
+            data.setdefault("batch_id", c.batch_id)
+            if c.first_fill_ts is not None:
+                data.setdefault("first_fill_ts", c.first_fill_ts)
         self.ledger.append(kind, ts=self.clock(), market=self.market, venue=self.venue.name,
                            coid=coid, **data)
 
-    def _final(self, o: _Order, state: str) -> None:
-        self._log("order_final", o.coid, state=state, filled=o.filled)
+    def _final(self, o: _Order, state: str, venue_filled: Optional[float] = None) -> None:
+        filled = max(o.filled, venue_filled) if venue_filled is not None else o.filled
+        self._log("order_final", o.coid, state=state, filled=filled)
         del self.live[o.side]
+        if not self._order_chain:
+            return
+        c = self._coid_chain.get(o.coid)
+        if c is None:
+            return
+        if venue_filled is not None:
+            c.record_venue_filled(o.coid, venue_filled)
+        half_step = self.venue.meta(self.market).qty_step / 2
+        if c.filled < half_step and state in (CANCELED, REJECTED, RATE_LIMITED, LOST):
+            if self._chains.get(o.side) is c:
+                del self._chains[o.side]
+        elif c.is_complete(half_step):
+            c.closed = True
 
     def on_fill(self, f: Fill) -> None:
         """Book a newly ledgered fill against our live order."""
+        if self._order_chain:
+            c = self._coid_chain.get(f.coid)
+            if c is not None:
+                c.record_fill(f.coid, f.qty, f.ts)
         o = self.live.get(f.side)
         if o is None or o.coid != f.coid:
             return
@@ -116,15 +196,36 @@ class Lifecycle:
             if o and o.state == CANCEL_PENDING:
                 st = await self.venue.query_order(o.coid)
                 if st and st.state in TERMINAL:
-                    self._final(o, st.state)
+                    self._final(o, st.state, venue_filled=st.filled_qty)
             if side not in self.live and want and self._may_place(side):
                 await self._place(side, want)
 
     async def _place(self, side: str, want: Quote) -> None:
+        extra: Dict[str, Any] = {}
+        if self._order_chain:
+            meta = self.venue.meta(self.market)
+            c = self._chains.get(side)
+            if c is not None:
+                if c.closed:
+                    return
+                rem = c.remaining(meta.qty_step)
+                qty = min(want.qty, rem)
+                if qty <= 0 or qty < meta.min_qty or qty * want.px < meta.min_notional:
+                    c.closed = True
+                    return
+                want = Quote(want.px, qty, reduce_only=want.reduce_only)
+            else:
+                c = _Chain(
+                    batch_id=f"{self.instance}-{coid_part(self.market)}-{side}-b{self._seq + 1}",
+                    target_qty=want.qty,
+                )
+                self._chains[side] = c
         self._seq += 1
         coid = f"{self.instance}-{coid_part(self.market)}-{side}-{self._seq}"
+        if self._order_chain:
+            self._coid_chain[coid] = self._chains[side]
         self._log("intent", coid, action="place", side=side, px=want.px, qty=want.qty,
-                  reduce_only=want.reduce_only)
+                  reduce_only=want.reduce_only, **extra)
         try:
             result = await self.venue.place(OrderRequest(coid, self.market, side, want.px, want.qty,
                                                          reduce_only=want.reduce_only))
@@ -179,4 +280,4 @@ class Lifecycle:
             o.state = PARTIAL if o.filled > 0 else LIVE
             self._log("order_found", o.coid, state=st.state, filled=st.filled_qty)
         else:
-            self._final(o, st.state)
+            self._final(o, st.state, venue_filled=st.filled_qty)

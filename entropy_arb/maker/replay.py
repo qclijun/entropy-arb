@@ -27,11 +27,12 @@ from typing import (Any, Awaitable, Callable, Dict, Iterable, List, Mapping,
                     NamedTuple, Optional, Tuple)
 
 from entropy_arb.cross import store as cross_store
-from entropy_arb.maker.config import load_maker_config
+from entropy_arb.maker.config import load_maker_config, load_spy_config
 from entropy_arb.maker.core import Core, record_run
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.risk import L0, NAMES
 from entropy_arb.maker.sim import SimVenue
+from entropy_arb.maker.strategy_spy import decide as decide_spy
 from entropy_arb.maker.venue import Fill, MarketMeta
 from entropy_arb.maker.window import ET, Weekend, eligibility, weekend_for
 
@@ -54,6 +55,19 @@ class Step(NamedTuple):
     bad_unwind: int      # of those, on the side that adds to the position
     mid: Optional[float]  # others' Ondo mid at this step (our orders excluded)
     quote_bps: Tuple[float, ...]  # our resting weekend quotes' distance from mid
+
+
+class SpyStep(NamedTuple):
+    ts: float
+    arcus_booked: float
+    arcus_venue: float
+    hedge_booked: float
+    hedge_venue: float
+    open_bids: int
+    open_asks: int
+    batch_id: Optional[str]
+    first_fill_ts: Optional[float]
+    mid: Optional[float]
 
 
 def _bad_quotes(sim: SimVenue, market: str, q: Dict[str, Any]) -> int:
@@ -148,6 +162,65 @@ async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trad
     return trace
 
 
+async def replay_spy(cfg: Dict[str, Any], cfg_hash: str, arcus_depth: List[DepthRow],
+                     trades: List[Trade], ledger: Ledger, rh_depth: List[DepthRow],
+                     trade_faults: Optional[Dict[int, Dict[str, Any]]] = None,
+                     faults: Optional[Mapping[float, Fault]] = None,
+                     alert: Optional[Callable[[str], Awaitable[None]]] = None) -> List[SpyStep]:
+    """Replay sampled SPY depth + public Arcus trades through Core with SPY order-chain rules."""
+    market, s = cfg["maker"]["market"], cfg["sim"]
+    hmarket, h = cfg["hedge"]["market"], cfg["sim_hedge"]
+    arcus = SimVenue({market: MarketMeta(s["qty_step"], s["min_notional_usd"],
+                                         s["price_tick"], s["min_qty"])}, name="arcus")
+    rh = SimVenue({hmarket: MarketMeta(h["qty_step"], h["min_notional_usd"],
+                                       h["price_tick"], h["min_qty"])}, name="lighter-rh")
+    events = sorted([(ts, DEPTH, i) for i, (ts, _) in enumerate(arcus_depth)]
+                    + [(ts, HEDGE_BOOK, i) for i, (ts, _) in enumerate(rh_depth)]
+                    + [(t[0], TRADE, i) for i, t in enumerate(trades)])
+    if not events:
+        return []
+    start_ts = arcus_depth[0][0] if arcus_depth else events[0][0]
+    pre_rh = [(ts, row) for ts, row in rh_depth if ts < start_ts]
+    if pre_rh:
+        last_rh_ts, last_rh_row = pre_rh[-1]
+        rh.set_depth(hmarket, last_rh_row, last_rh_ts)
+    events = [ev for ev in events if ev[0] >= start_ts]
+    now = events[0][0]
+    core = Core(arcus, rh, ledger, cfg, clock=lambda: now, alert=alert,
+                decider=decide_spy, order_chain=True)
+    record_run(ledger, now, cfg, cfg_hash)
+    await core.start()
+    trace: List[SpyStep] = []
+    fired = set()
+    for ts, kind, i in events:
+        now = arcus.now = rh.now = ts
+        if faults and ts in faults and ts not in fired:
+            fired.add(ts)
+            faults[ts](arcus, rh, core, ts)
+        if kind == DEPTH:
+            arcus.set_depth(market, arcus_depth[i][1], ts)
+        elif kind == HEDGE_BOOK:
+            rh.set_depth(hmarket, rh_depth[i][1], ts)
+        else:
+            _, px, notional, aggressor = trades[i]
+            arcus.on_trade(market, ts=ts, px=px, notional=notional, aggressor=aggressor,
+                           **(trade_faults or {}).get(i, {}))
+        await core.step()
+        orders = [r for r, _ in arcus.open_orders(market)]
+        sides = [r.side for r in orders]
+        batch = ledger.open_batch(market, arcus.name)
+        trace.append(SpyStep(
+            ts, ledger.inventory(market, arcus.name), await arcus.position(market),
+            ledger.inventory(hmarket, rh.name), await rh.position(hmarket),
+            sides.count("buy"), sides.count("sell"),
+            batch["batch_id"], batch["first_fill_ts"], arcus.others_book(market).mid(),
+        ))
+    missed = set(faults or ()) - fired
+    if missed:
+        raise RuntimeError(f"fault hooks never ran: {sorted(missed)}")
+    return trace
+
+
 def _et(ts: float) -> str:
     return dt.datetime.fromtimestamp(ts, ET).strftime("%a %m-%d %H:%M ET")
 
@@ -178,6 +251,32 @@ def load_depth(path: str, symbol: str, start: float, end: float) -> List[DepthRo
     with open(path) as f:
         return [(t, r) for r in csv.DictReader(f)
                 if r["market"] == symbol and start <= (t := _ts(r["time_utc"])) < end]
+
+
+def load_spy_depth(path: str, venue: str, start: float, end: float) -> List[DepthRow]:
+    """Load Arcus/RH rows from spy-depth.csv, handling 20-col overflow (>25 bps) rows."""
+    out: List[DepthRow] = []
+    with open(path) as f:
+        reader = csv.reader(f)
+        header = next(reader, None)
+        if not header:
+            return out
+        for raw in reader:
+            if len(header) == 18 and len(raw) == 20:
+                # spy_depth_sampler.py appends a >25 bps overflow column after each 7-bin side
+                # (idx 11 = bid_gt_25, idx 19 = ask_gt_25) while its CSV header has 18 cols.
+                vals = raw[:11] + raw[12:19]
+            elif len(raw) == len(header):
+                vals = raw
+            else:
+                continue
+            row = dict(zip(header, vals))
+            if row["venue"] != venue:
+                continue
+            t = _ts(row["time_utc"])
+            if start <= t < end:
+                out.append((t, row))
+    return out
 
 
 def load_trades(path: str, start: float, end: float) -> List[Trade]:
@@ -238,12 +337,65 @@ def load_hedge_book(path: str, start: float, end: float,
         return out
 
 
+def export_spy_state(ledger: Ledger, market: str, passive_venue: str, hedge_venue: str,
+                     hedge_market: str) -> Dict[str, Any]:
+    """Export derived open batch and per-venue ledger inventories as JSON-serializable dict."""
+    return {
+        "market": market,
+        "passive_venue": passive_venue,
+        "passive_inventory": ledger.inventory(market, passive_venue),
+        "hedge_venue": hedge_venue,
+        "hedge_market": hedge_market,
+        "hedge_inventory": ledger.inventory(hedge_market, hedge_venue),
+        "open_batch": ledger.open_batch(market, passive_venue),
+    }
+
+
+def _run_spy(a: argparse.Namespace) -> None:
+    cfg, cfg_hash = load_spy_config(a.config)
+    start, end = _ts(a.start), _ts(a.end)
+    r = cfg["replay"]
+    arcus_depth = load_spy_depth(r["depth_csv"], "arcus", start, end)
+    rh_depth = load_spy_depth(r["depth_csv"], "rh", start - 120, end)
+    trades = load_trades(r["trades_csv"], start, end)
+    ledger = Ledger(cfg["maker"]["ledger"])
+    trace = asyncio.run(replay_spy(cfg, cfg_hash, arcus_depth, trades, ledger, rh_depth))
+    if not trace:
+        sys.exit("no spy replay input in the window")
+    mismatch = max(max(abs(st.arcus_booked - st.arcus_venue), abs(st.hedge_booked - st.hedge_venue))
+                   for st in trace)
+    doubles = sum(st.open_bids > 1 or st.open_asks > 1 for st in trace)
+    asks = sum(st.open_asks > 0 for st in trace)
+    places = [e for e in ledger.events("intent") if e["action"] == "place"]
+    quotes = [e for e in places if e["venue"] == "arcus" and not e.get("ioc")]
+    hedges = [e for e in places if e["venue"] == "lighter-rh"]
+    fills = ledger.events("fill")
+    state = export_spy_state(ledger, cfg["maker"]["market"], "arcus",
+                             "lighter-rh", cfg["hedge"]["market"])
+    if a.export_json:
+        Path(a.export_json).write_text(json.dumps(state, indent=2))
+    batch = state["open_batch"]
+    print(f"{len(arcus_depth)} arcus depth, {len(rh_depth)} rh depth, {len(trades)} trades -> "
+          f"{len(quotes)} quotes, {len(hedges)} hedge IOCs, {len(fills)} fills; "
+          f"final arcus {trace[-1].arcus_booked:.3f} rh {trace[-1].hedge_booked:.2f}; "
+          f"max ledger/venue mismatch {mismatch:.2e}")
+    print(f"single-sided checks: double_sides={doubles} open_asks={asks}, "
+          f"open_batch={batch['batch_id']} net_qty={batch['net_qty']} "
+          f"first_fill_ts={batch['first_fill_ts']}")
+    sys.exit(1 if mismatch > 1e-9 or doubles or asks else 0)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", required=True)
     p.add_argument("--start", required=True, help="ISO time with offset")
     p.add_argument("--end", required=True)
+    p.add_argument("--mode", choices=("ondo", "spy"), default="ondo")
+    p.add_argument("--export-json", help="Write SPY batch/inventory summary JSON here")
     a = p.parse_args()
+    if a.mode == "spy":
+        _run_spy(a)
+        return
     cfg, cfg_hash = load_maker_config(a.config)
     start, end = _ts(a.start), _ts(a.end)
     r = cfg["replay"]

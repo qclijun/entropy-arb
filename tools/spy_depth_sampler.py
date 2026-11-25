@@ -22,6 +22,7 @@ tools/ondo_lp.py, so the CSVs stay comparable across venues.
 from __future__ import annotations
 
 import csv
+import datetime as dt
 import json
 import statistics
 import sys
@@ -384,6 +385,44 @@ def coverage(args):
     return 1 if age > args.max_age_min else 0
 
 
+def trades(args):
+    """Fetch public Arcus SPY-USD trades for [start, end) and write replay CSV."""
+    end_ts = dt.datetime.fromisoformat(args.end).timestamp() if args.end else time.time()
+    start_ts = (dt.datetime.fromisoformat(args.start).timestamp()
+                if args.start else end_ts - args.hours * 3600)
+    start_us, end_us = int(start_ts * 1_000_000), int(end_ts * 1_000_000)
+    cur_to = end_us
+    seen: dict[str, tuple[int, float, float, str, str]] = {}
+    while cur_to >= start_us:
+        d = get(ARCUS, '/trades', {'market': ARCUS_MARKET, 'limit': 1000,
+                                   'from': start_us, 'to': cur_to})
+        rows = d.get('trades') or []
+        if not rows:
+            break
+        oldest_ts = cur_to
+        for t in rows:
+            tid = str(t['tradeId'])
+            ts_us = int(t['timestamp'])
+            px, sz = float(t['price']), float(t['size'])
+            seen[tid] = (ts_us, px, px * sz, str(t['side']).lower(), tid)
+            if ts_us < oldest_ts:
+                oldest_ts = ts_us
+        if len(rows) < 1000:
+            break
+        cur_to = oldest_ts if oldest_ts < cur_to else cur_to - 1
+        time.sleep(0.2)
+
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ordered = sorted(seen.values(), key=lambda r: (r[0], r[4]))
+    with out.open('w', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(['ts', 'price', 'notional', 'aggressor', 'id'])
+        for ts_us, px, notional, aggressor, tid in ordered:
+            w.writerow([f'{ts_us / 1_000_000:.6f}', f'{px:.6f}', f'{notional:.6f}', aggressor, tid])
+    print(f'wrote {len(ordered)} Arcus {ARCUS_MARKET} trades -> {out}')
+
+
 def main():
     import argparse
     p = argparse.ArgumentParser()
@@ -406,6 +445,11 @@ def main():
     w.add_argument('--rounds', type=int, default=5)
     w.add_argument('--gap', type=float, default=20)
     w.add_argument('--q-usd', type=float, default=2000)
+    tr = sub.add_parser('trades', help='pull public Arcus SPY-USD trades for replay')
+    tr.add_argument('--start', help='ISO time with offset (default: --hours before --end)')
+    tr.add_argument('--end', help='ISO time with offset (default: now)')
+    tr.add_argument('--hours', type=float, default=2.0)
+    tr.add_argument('--out', default=str(ROOT / 'logs/spy-trades.csv'))
     args = p.parse_args()
     if args.cmd == 'wear':
         wear = live_wear(rounds=args.rounds, q_usd=args.q_usd)
@@ -416,7 +460,8 @@ def main():
         return
     if args.cmd == 'coverage':
         sys.exit(coverage(args))
-    {'sample': sample, 'analyze': analyze, 'depth-wear': depth_wear}[args.cmd](args)
+    {'sample': sample, 'analyze': analyze, 'depth-wear': depth_wear,
+     'trades': trades}[args.cmd](args)
 
 
 if __name__ == '__main__':

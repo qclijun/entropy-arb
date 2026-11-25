@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Tuple
 
 from entropy_arb.book import OrderBook
 from entropy_arb.maker.hedge import Hedger
@@ -86,12 +86,17 @@ class Core:
     def __init__(self, venue: Venue, hedge_venue: Venue, ledger: Ledger, cfg: Dict[str, Any],
                  clock: Callable[[], float],
                  alert: Optional[Callable[[str], Awaitable[None]]] = None,
-                 weekend: Optional[Weekend] = None) -> None:
+                 weekend: Optional[Weekend] = None,
+                 decider: Callable[[Snapshot, Mapping[str, Any]], Desired] = decide,
+                 order_chain: bool = False) -> None:
         self.venue, self.hedge_venue = venue, hedge_venue
         self.ledger, self.cfg, self.clock = ledger, cfg, clock
         self.market = cfg["maker"]["market"]
+        self._decider = decider
+        self._order_chain = order_chain
         instance = cfg["maker"]["instance"]
-        self.lifecycle = Lifecycle(venue, ledger, self.market, instance, clock, cfg["lifecycle"])
+        self.lifecycle = Lifecycle(venue, ledger, self.market, instance, clock, cfg["lifecycle"],
+                                   order_chain=order_chain)
         self.hedger = Hedger(hedge_venue, ledger, cfg["hedge"]["market"], instance, clock,
                              cfg["hedge"]["slip_bps"], cfg["lifecycle"]["unknown_window_sec"])
         self.unwinder = Hedger(venue, ledger, self.market, instance, clock,
@@ -111,10 +116,12 @@ class Core:
         self._pending_deviation: Dict[str, float] = {}  # venue name -> deviation at the last check
         self._started = False
         self.gate = RiskGate(cfg["risk"], cfg["quote"]["t_stale_book_sec"])
+        exit_bps = cfg["loss"].get("arcus_exit_bps", cfg["loss"].get("ondo_exit_bps", 0.0))
+        start_offset = cfg.get("window", {}).get("start_offset_sec", 0.0)
         self.loss = LossTracker(ledger, (
-            Leg(venue.name, self.market, cfg["loss"]["ondo_exit_bps"]),
+            Leg(venue.name, self.market, exit_bps),
             Leg(hedge_venue.name, self.hedger.market, cfg["loss"]["hedge_exit_bps"]),
-        ), cfg["window"]["start_offset_sec"])
+        ), start_offset)
         self._disabled_logged = bool(ledger.events("strategy_disabled"))
         self._alert = alert
         self._reconciled_at: Optional[float] = None
@@ -150,7 +157,7 @@ class Core:
         fills, cursor = await self.venue.fetch_fills(self.market, self._cursor)
         for f in fills:
             self._unconfirmed.pop(f.fill_id, None)
-            if self.ledger.book_fill(self.venue.name, f):
+            if self.ledger.book_fill(self.venue.name, f, **self.lifecycle.peek_fill_batch(f)):
                 self.lifecycle.on_fill(f)
         if cursor != self._cursor:
             self.ledger.save_cursor(self.clock(), self.venue.name, self.market, cursor)
@@ -252,7 +259,8 @@ class Core:
             self._disabled_logged = True
             self.ledger.append("strategy_disabled", ts=now, market=self.market,
                                total_loss=loss.total_loss,
-                               limit=self.cfg["risk"]["total_loss_usd"])
+                               limit=self.cfg["risk"].get("campaign_loss_limit_usd",
+                                                          self.cfg["risk"].get("total_loss_usd")))
         level = self.gate.level
         if level >= L2 and self._cancelled_at_level < level \
                 and await self._cancel_all(now, level=NAMES[level]):
@@ -269,9 +277,23 @@ class Core:
             exposure = self._exposure()
         note = {"unconfirmed_fills": sorted(self._unconfirmed)} if self._unconfirmed else {}
         await self.hedger.step(-exposure, **note)
-        snap = Snapshot(book=self.venue.book(self.market), meta=self.venue.meta(self.market),
-                        now=self.clock(), position=self.ledger.inventory(self.market, self.venue.name),
-                        resting=self.lifecycle.resting())
+        pos = self.ledger.inventory(self.market, self.venue.name)
+        if self._order_chain:
+            hedge_meta = self.hedge_venue.meta(self.hedger.market)
+            batch_exited = (
+                abs(pos) < self.venue.meta(self.market).qty_step / 2
+                and not self.lifecycle.live
+                and not self._unconfirmed
+                and not self.hedger.has_unknown
+                and not self.unwinder.has_unknown
+                and abs(self._hedge_pos()) < max(hedge_meta.min_qty, hedge_meta.qty_step / 2)
+            )
+            self.lifecycle.release_exited_chains(batch_exited)
+        snap = Snapshot(
+            book=self.venue.book(self.market), meta=self.venue.meta(self.market),
+            now=self.clock(), position=pos, resting=self.lifecycle.resting(),
+            chain_remaining=self.lifecycle.chain_remainings() if self._order_chain else None,
+        )
         await self.lifecycle.apply(Desired() if adjusted else self._desired(snap, level, now))
         if self._closed_at is not None and not self._close_ok:
             self._confirm_close(now)
@@ -285,7 +307,7 @@ class Core:
         if level >= L1 or self.disabled:
             return Desired()
         if self._in_window(now):
-            return decide(snap, self.cfg["quote"])
+            return self._decider(snap, self.cfg["quote"])
         if wk is not None and wk.monday_quotes(now) and self.hedger.tradable:
             return decide_unwind(snap, self.cfg["quote"])  # Lighter must be able to follow
         return Desired()

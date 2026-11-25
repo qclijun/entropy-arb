@@ -155,7 +155,8 @@ class RiskGate:
         age = now - o.ondo_book_ts
         self._set("stale_book", age > self.t_stale_book_sec, age, self.t_stale_book_sec, now, out)
 
-        gaps = [(now - d, g) for d, g in ((o.ondo_down_since, c["ondo_push_gap_sec"]),
+        gap_key = "arcus_push_gap_sec" if "arcus_push_gap_sec" in c else "ondo_push_gap_sec"
+        gaps = [(now - d, g) for d, g in ((o.ondo_down_since, c[gap_key]),
                                            (o.hedge_down_since, c["hedge_push_gap_sec"])) if d is not None]
         down = [(gap, g) for gap, g in gaps if gap > g]
         self._streams_up = not gaps
@@ -191,8 +192,9 @@ class RiskGate:
             and o.unhedged_usd > c["unhedged_alarm_usd"]
         self._set("hedge_failed", stuck, o.unhedged_usd, c["unhedged_alarm_usd"], now, out)
         self._set("liquidation", o.liquidating, float(o.liquidating), 0.0, now, out)
-        self._set("weekly_loss", o.weekly_loss > c["weekly_loss_usd"], o.weekly_loss,
-                  c["weekly_loss_usd"], now, out)
-        self._set("total_loss", o.total_loss > c["total_loss_usd"], o.total_loss,
-                  c["total_loss_usd"], now, out)
+        # shortcut: Ticket 03 replaces Friday-open anchor with Taipei-day loss period
+        daily_lim = float(c["daily_loss_limit_usd"] if "daily_loss_limit_usd" in c else c["weekly_loss_usd"])
+        camp_lim = float(c["campaign_loss_limit_usd"] if "campaign_loss_limit_usd" in c else c["total_loss_usd"])
+        self._set("weekly_loss", o.weekly_loss > daily_lim, o.weekly_loss, daily_lim, now, out)
+        self._set("total_loss", o.total_loss > camp_lim, o.total_loss, camp_lim, now, out)
         return out

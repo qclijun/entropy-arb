@@ -52,7 +52,8 @@ class Ledger:
 
     def events(self, kind: Optional[str] = None, since_seq: int = 0) -> List[Dict[str, Any]]:
         sql = f"SELECT {', '.join(_COLS)}, data FROM events"
-        where, args = [], []
+        where: List[str] = []
+        args: List[Any] = []
         if kind is not None:
             where.append("kind = ?")
             args.append(kind)
@@ -64,10 +65,39 @@ class Ledger:
         rows = self._db.execute(sql + " ORDER BY seq", args)
         return [dict(zip(_COLS, r[:-1])) | json.loads(r[-1]) for r in rows]
 
-    def book_fill(self, venue: str, f: "Fill") -> bool:
+    def book_fill(self, venue: str, f: "Fill", **extra: Any) -> bool:
         """Book a venue fill; False when it was already booked."""
         return self.append("fill", ts=f.ts, market=f.market, venue=venue, coid=f.coid,
-                           fill_id=f.fill_id, side=f.side, px=f.px, qty=f.qty, fee=f.fee)
+                           fill_id=f.fill_id, side=f.side, px=f.px, qty=f.qty, fee=f.fee, **extra)
+
+    def open_batch(self, market: str, venue: str, qty_tol: float = 1e-9) -> Dict[str, Any]:
+        """Derive the single open batch from booked fills ordered by (ts, fill_id)."""
+        fills = [e for e in self.events("fill") if e["market"] == market and e["venue"] == venue]
+        fills.sort(key=lambda e: (float(e["ts"]), str(e["fill_id"])))
+        net = 0.0
+        batch_id: Optional[str] = None
+        first_fill_ts: Optional[float] = None
+        for e in fills:
+            signed = float(e["qty"]) if e["side"] == "buy" else -float(e["qty"])
+            new_net = net + signed
+            if abs(new_net) <= qty_tol:
+                new_net = 0.0
+                batch_id = None
+                first_fill_ts = None
+            elif (abs(net) <= qty_tol
+                  or (net > qty_tol and new_net < -qty_tol)
+                  or (net < -qty_tol and new_net > qty_tol)):
+                batch_id = e.get("batch_id") or e["coid"]
+                first_fill_ts = float(e["ts"])
+            net = new_net
+        side = "buy" if net > qty_tol else ("sell" if net < -qty_tol else None)
+        return {
+            "net_qty": round(net, 12) if net else 0.0,
+            "side": side,
+            "batch_id": batch_id,
+            "first_fill_ts": first_fill_ts,
+            "fill_count": len(fills),
+        }
 
     def book_funding(self, venue: str, settlement_id: str, *, ts: float, market: str,
                      amount: float, rate: Optional[float] = None) -> bool:
