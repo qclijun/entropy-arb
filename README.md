@@ -253,6 +253,17 @@ tools/backtest.py        conservative minute-bar strategy replay
 tests/                   python3 -m pytest tests/
 ```
 
+## Checks
+
+```bash
+uv pip install --python .venv/bin/python -r requirements-dev.txt   # pytest, mypy
+scripts/check.sh                                # tests, then types
+git config core.hooksPath scripts/hooks         # optional: run the same check before every commit
+```
+
+`pytest -q -rs` prints every skip with its reason, so a missing sampled-depth file
+(`logs/spy-depth.csv`) cannot hide a skipped replay gate.
+
 ## Known risks
 
 - **A wrong midline is a losing strategy.** The premium center drifts;

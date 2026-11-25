@@ -231,6 +231,16 @@ tools/backtest.py        保守的分钟 bar 策略回放
 tests/                   python3 -m pytest tests/
 ```
 
+## 检查
+
+```bash
+uv pip install --python .venv/bin/python -r requirements-dev.txt   # pytest、mypy
+scripts/check.sh                                # 先测试，再类型检查
+git config core.hooksPath scripts/hooks         # 可选：每次提交前自动跑同一套检查
+```
+
+`pytest -q -rs` 会打印每个 skip 的原因，缺采样文件（`logs/spy-depth.csv`）时不会静默跳过回放门。
+
 ## 已知风险
 
 - **中枢填错就是亏钱策略。** 溢价中枢会漂移，请定期重新测量并保持
