@@ -18,7 +18,7 @@ lifecycle:
   n_reject: 3
   t_backoff_sec: 60
   qty_tol: 0
-  unknown_window_sec: 30
+  unknown_window_sec: 300       # passive-order confirmation window; 5 min so "unknown 5 min -> L2" can fire
 core:
   reconcile_sec: 30
   reconcile_tol: 0.001

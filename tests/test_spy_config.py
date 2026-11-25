@@ -16,7 +16,7 @@ maker: {instance: spy1, market: SPY-USD, ledger: logs/spy-replay.db}
 capital: {side_usd: 1000, base_usd: 1000}
 quote: {size_usd: 2000, pos_cap_usd: 2000, t_stale_book_sec: 90}
 lifecycle: {t_min_rest_sec: 60, min_reprice_bps: 2, n_reject: 3, t_backoff_sec: 60,
-            qty_tol: 0, unknown_window_sec: 30}
+            qty_tol: 0, unknown_window_sec: 300}
 core: {reconcile_sec: 30, reconcile_tol: 0.001, reconcile_tol_hedge: 0.01,
        passive_multiplier: 1, hedge_multiplier: 1}
 risk: {t_cool_sec: 60, arcus_push_gap_sec: 10, hedge_push_gap_sec: 5, n_err: 3,

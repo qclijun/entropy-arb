@@ -488,14 +488,14 @@ def _(h: Harness) -> None:
 
 @scenario("fault_place_unknown")
 def _(h: Harness) -> None:
-    """A timed-out placement stays UNKNOWN, counted at full size, until the window closes."""
+    """A timed-out placement stays UNKNOWN: reduce-only at 30 s, L2 at 5 min, then LOST."""
     _ready(h)
     h.cfg["lifecycle"]["t_min_rest_sec"] = 1e-9  # positive: still a valid sampled parameter
     h.cfg["lifecycle"]["min_reprice_bps"] = 1e-9
     h.jump = 0.0003  # +3 bps (fraction): the resting quote is due to reprice
     h.arcus.inject_unknown(executed=False)  # ... and the replacement never reaches the venue
     h.step()
-    life = h.core.lifecycle
+    t0, life = h.now, h.core.lifecycle
     h.expect(life.has_unknown, "timed-out placement stays UNKNOWN until the window closes")
     long_worst, short_worst = life.worst_case(h.pos())
     h.expect(long_worst - short_worst > 1.0,
@@ -503,11 +503,18 @@ def _(h: Harness) -> None:
     h.expect(len([r for r, _ in h.arcus.open_orders(h.market) if r.side == "buy"]) <= 1,
              "no second order beside the unknown one")
     h.jump = 0.0
-    h.until(lambda: not h.core.lifecycle.has_unknown, 120, "UNKNOWN resolved after its window")
+    h.until(lambda: "arcus_unknown_ro" in h.active(), 60, "unresolved > 30 s -> reduce-only")
+    h.expect(not h.quotes(), "no opening quote while the order is unknown")
+    h.expect(life.has_unknown, "still unresolved: the side is not released early")
+    h.until(lambda: "arcus_unknown_l2" in h.active(), 400, "unresolved > 5 min -> L2")
+    h.expect(h.core.gate.level >= L2 and not h.quotes(), "L2 pulls every quote")
+    h.expect(300 <= h.now - t0 <= 300 + 2 * h.tick, "L2 at the 5-minute confirmation window")
+    h.until(lambda: not h.core.lifecycle.has_unknown, 30, "window closes -> declared LOST")
     h.expect(any(e.get("state") == "lost" for e in h.ledger.events("order_final")),
              "not found -> declared lost, never silently re-sent")
     h.expect(h.hedged(), "no phantom hedge from the unknown order")
-    h.until(lambda: "buy" in h.quotes(), 300, "side released and re-quoted")
+    h.restart(ack_risk=True)  # L2 latches: a human restarts through the startup sequence
+    h.until(lambda: "buy" in h.quotes(), 300, "side released and re-quoted after the restart")
 
 
 @scenario("fault_rh_ioc_lost")
@@ -1046,6 +1053,8 @@ def render_report(results: List[Result], rate: Dict[str, Any], cfg: Dict[str, An
               f"`vol_1m_bps` {risk['vol_1m_bps']}、`basis_dev_bps` {risk['basis_dev_bps']}",
               f"- `unhedged_alarm_usd` {risk['unhedged_alarm_usd']}、`t_hedge_timeout_sec` {risk['t_hedge_timeout_sec']}、"
               f"`t_force_sec` {risk['t_force_sec']}、`unwind_slip_bps` {cfg['hedge']['unwind_slip_bps']}",
+              f"- Arcus 结果不明：确认窗 `unknown_window_sec` {cfg['lifecycle']['unknown_window_sec']} s 后判 LOST；"
+              f"仅减仓 {risk.get('arcus_unknown_ro_sec', 30)} s、L2 {risk.get('arcus_unknown_l2_sec', 300)} s（风控默认）",
               "- 加成窗口按全天开放模拟（真实时段未核实，实盘不开仓）。", "",
               "## 不证明", "",
               "成交率、排队位置、反向成交时延、逆向选择与真实滑点；采样深度为分桶近似。"]

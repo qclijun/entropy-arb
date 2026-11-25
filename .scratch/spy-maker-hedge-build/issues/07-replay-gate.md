@@ -43,7 +43,7 @@
 | 盘口 stale | `fault_stale_book`（→ L1 撤单，冷却后自动恢复） |
 | 私有 WS 断开 | `fault_private_ws_down`（→ L1，REST 对账干净后清除，已对冲两腿不动） |
 | post-only 被拒 | `fault_post_only_reject`（重评后恢复，不借拒单转 taker 开仓） |
-| 下单超时 UNKNOWN | `fault_place_unknown`（查不到即按全成计 `worst_case`、不并列第二单；确认窗满判 LOST 后才重挂） |
+| 下单超时 UNKNOWN | `fault_place_unknown`（查不到即按全成计 `worst_case`、不并列第二单；30 s 仅减仓、300 s L2、确认窗满判 LOST 后才重挂） |
 | RH IOC LOST | `fault_rh_ioc_lost`（`order_final lost` → `reconcile_adjust(hedge_lost)` → 才放行，不重复对冲） |
 | 对账偏差 | `fault_reconcile_deviation`（`periodic_reconcile` 调整后按真实仓位重推目标） |
 | 断网重启 | `fault_restart_mid_batch`（`cancel_all` → 补拉 → 严格对账 → 恢复首笔时间 → 补对冲 → 恢复报价） |
@@ -89,7 +89,7 @@
 
 ### 签字时记录的待定口径（2026-11-25）
 
-1. **「结果不明 5 min → L2」目前不可达**（用户已签字接受报告，取值待定）：`lifecycle.unknown_window_sec` = 30 s 是**被动单确认窗**——超时下单在窗内可被 `query_order` 查回，到期查不到就判 LOST、尝试撤单并释放该侧（`_lost_unresolved` 阻止并列重挂，直到一次干净对账）。它不是风控升级计时器：风控用同一 `oldest_unknown_age` 对照 `arcus_unknown_ro_sec` 30 s / `arcus_unknown_l2_sec` 300 s。因为两者都等于 30 s，实测（2026-11-25，`executed=False` 回放）LOST 与仅减仓同帧发生，随后干净对账把年龄清零，`arcus_unknown_l2` 永不触发。两种自洽做法：确认窗提到 300 s（保留 5 min L2，该侧最多锁 5 min）或删掉 300 s 触发（承认 30 s + 对账即已解决）。**本票未改数值，等用户拍板。**
+1. **「结果不明 5 min → L2」已按选项 A 落地（2026-11-25 用户拍板）**：`unknown_window_sec` 30 → 300 s，被动单在 5 min 内保持 UNKNOWN（该侧不重挂、按全成计险），30 s 仅减仓、300 s 触发 L2 并判 LOST；`fault_place_unknown` 逐帧断言这三个时刻。选 A 的代价：该侧最多锁 5 min，收尾 IOC 未知时也等这个窗（但持有到期 2 min 已升 L3，由人工接管）。背景：`lifecycle.unknown_window_sec` = 30 s 是**被动单确认窗**——超时下单在窗内可被 `query_order` 查回，到期查不到就判 LOST、尝试撤单并释放该侧（`_lost_unresolved` 阻止并列重挂，直到一次干净对账）。它不是风控升级计时器：风控用同一 `oldest_unknown_age` 对照 `arcus_unknown_ro_sec` 30 s / `arcus_unknown_l2_sec` 300 s。因为两者都等于 30 s，实测（2026-11-25，`executed=False` 回放）LOST 与仅减仓同帧发生，随后干净对账把年龄清零，`arcus_unknown_l2` 永不触发。两种自洽做法：确认窗提到 300 s（保留 5 min L2，该侧最多锁 5 min）或删掉 300 s 触发（承认 30 s + 对账即已解决）。**本票未改数值，等用户拍板。**
 2. **RH 限频数值的真实口径**：`rh_per_sec` 1.0 是按 `max_per_window(60 s) ≤ 60` 选的；回放只测需求（见上），限频器行为另行验证。
 
 ### 不证明

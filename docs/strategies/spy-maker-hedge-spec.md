@@ -191,7 +191,7 @@ new_opening_part_allowed = estimated_wear_usd <= max_opening_wear_usd
 | `margin_l2` | 60% | 否 | 07 |
 | `T_stale_book` / `T_cool` | 5 s / 60 s | 否 | 07 |
 | `N_err` | 3 | 否 | 07 |
-| Arcus 确认窗 / 持续不明 | 30 s / 5 min | 否 | 07 |
+| Arcus 结果不明：仅减仓 / L2（被动单确认窗 `unknown_window_sec` = 5 min，到期判 LOST） | 30 s / 5 min | 否 | 07 |
 | `hedge_unknown_settle_sec` | 5 s | 否 | 07 |
 | 对账容差 | Arcus 0.001 股 / RH < 0.01 股 | 否 | 07 |
 | 推送断开 | Arcus 私有 WS > 10 s / RH > 5 s | 否 | 07 |

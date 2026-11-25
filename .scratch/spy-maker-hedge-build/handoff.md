@@ -12,7 +12,7 @@
 
 - 2026-11-25 决策图 09（验收规格）已关：规格 `docs/strategies/spy-maker-hedge-spec.md`；决策图全部关闭，01 解锁。
 
-- 2026-11-25 执行票 01–07、13 已关；07 回放门 42/42 项 PASS，参数报告已签字（`assets/replay-gate-2026-11-25.md`）。`unknown_window_sec` 与「5 min → L2」的口径待拍板（票内记录）。
+- 2026-11-25 执行票 01–07、13 已关；07 回放门 42/42 项 PASS，参数报告已签字（`assets/replay-gate-2026-11-25.md`）。`unknown_window_sec` 定为 300 s，「结果不明 5 min → L2」已由回放验证。
 
 ## 前沿
 
@@ -20,8 +20,7 @@
 
 ## 下一步
 
-1. 拍板 `unknown_window_sec`：提到 300 s 保住「结果不明 5 min → L2」，或删掉该触发。
-2. 10（沙盒与最小单）：Arcus testnet 启动流程 + post-only 被拒 + dead-man + 批次退出；
+1. 10（沙盒与最小单）：Arcus testnet 启动流程 + post-only 被拒 + dead-man + 批次退出；
    RH 实盘最小单 IOC、跨一次 funding、平仓，并用实测关闭 U1/U5/U7。
 
 范围：只读与代码；账户核验、沙盒、机制验证三张人工票未动。

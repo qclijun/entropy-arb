@@ -313,7 +313,7 @@ def test_core_spy_uses_hedge_unknown_settle_sec_and_reconciles_on_lost():
     asyncio.run(core.step())
     assert core.hedger.has_unknown
 
-    # Advance 5s (hedge unknown_settle_sec, before Arcus 30s unknown_window_sec) -> settles LOST + reconciles + sends -1.0
+    # Advance 5s (hedge unknown_settle_sec, before this fixture's 30s Arcus unknown_window_sec) -> settles LOST + reconciles + sends -1.0
     now = arcus.now = rh.now = 106.0
     arcus.set_top("SPY-USD", bid=700.0, ask=700.1, notional=1e6, ts=now)
     rh.set_top("SPY", bid=700.0, ask=700.1, notional=1e6, ts=now)

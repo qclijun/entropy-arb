@@ -59,6 +59,7 @@
 - `size_usd` / `pos_cap_usd`：2000.0 / 2000.0；`t_stale_book_sec` 5（实盘值）
 - `max_opening_wear_usd` 2.0、`max_batch_hold_sec` 900、`vol_1m_bps` 24、`basis_dev_bps` 10
 - `unhedged_alarm_usd` 500.0、`t_hedge_timeout_sec` 10、`t_force_sec` 120、`unwind_slip_bps` 15
+- Arcus 结果不明：确认窗 `unknown_window_sec` 300 s 后判 LOST；仅减仓 30 s、L2 300 s（风控默认）
 - 加成窗口按全天开放模拟（真实时段未核实，实盘不开仓）。
 
 ## 不证明
