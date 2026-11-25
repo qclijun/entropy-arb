@@ -51,13 +51,15 @@ SPY_SCHEMA: Dict[str, Any] = {
     "quote": {"size_usd": float, "pos_cap_usd": float, "t_stale_book_sec": float},
     "lifecycle": {"t_min_rest_sec": float, "min_reprice_bps": float, "n_reject": int,
                   "t_backoff_sec": float, "qty_tol": float, "unknown_window_sec": float},
-    "core": {"reconcile_sec": float, "reconcile_tol": float},
+    "core": {"reconcile_sec": float, "reconcile_tol": float, "reconcile_tol_hedge": float,
+             "passive_multiplier": float, "hedge_multiplier": float},
     "risk": {"t_cool_sec": float, "arcus_push_gap_sec": float, "hedge_push_gap_sec": float,
              "n_err": int, "unhedged_alarm_usd": float, "t_hedge_timeout_sec": float,
              "vol_1m_bps": float, "vol_cool_sec": float, "basis_dev_bps": float,
              "basis_window_sec": float, "basis_cool_sec": float, "margin_l2": float,
-             "t_force_sec": float, "daily_loss_limit_usd": float, "campaign_loss_limit_usd": float},
-    "loss": {"arcus_exit_bps": float, "hedge_exit_bps": float},
+             "t_force_sec": float, "daily_loss_limit_usd": float, "campaign_loss_limit_usd": float,
+             "max_opening_wear_usd": float, "max_batch_hold_sec": float},
+    "loss": {"arcus_maker_fee_bps": float, "arcus_exit_bps": float, "hedge_exit_bps": float},
     "sim": {"qty_step": float, "min_qty": float, "min_notional_usd": float, "price_tick": float},
     "hedge": {"market": str, "slip_bps": float, "push_confirm_sec": float,
               "unwind_slip_bps": float},
@@ -67,7 +69,8 @@ SPY_SCHEMA: Dict[str, Any] = {
 }
 
 SPY_CAPITAL_SCALED = (("quote", "size_usd"), ("quote", "pos_cap_usd"), ("risk", "unhedged_alarm_usd"),
-                      ("risk", "daily_loss_limit_usd"), ("risk", "campaign_loss_limit_usd"))
+                      ("risk", "daily_loss_limit_usd"), ("risk", "campaign_loss_limit_usd"),
+                      ("risk", "max_opening_wear_usd"))
 
 
 def _require(node: Dict[str, Any], schema: Dict[str, Any], path: str = "") -> None:

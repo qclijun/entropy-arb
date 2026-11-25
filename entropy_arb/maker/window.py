@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping, Optional, Tuple
+from typing import Any, FrozenSet, Iterable, Mapping, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
@@ -115,3 +115,44 @@ def eligibility(schedule: Mapping[str, Any], symbol: str, weekend: Weekend,
     if budget < cfg["min_weekly_budget_usd"]:
         return f"maker budget {budget:g} below min_weekly_budget {cfg['min_weekly_budget_usd']:g}", budget
     return None, budget
+
+
+@dataclass(frozen=True)
+class BoostSession:
+    """One recurring boost-window session evaluated in its exchange timezone (DST-aware)."""
+
+    tz: str
+    start_hhmm: str
+    end_hhmm: str
+    weekdays: FrozenSet[int] = frozenset({0, 1, 2, 3, 4})
+    holidays: FrozenSet[str] = frozenset()
+
+    def contains(self, ts: float) -> bool:
+        local = dt.datetime.fromtimestamp(ts, ZoneInfo(self.tz))
+        start_t = parse_hhmm(self.start_hhmm)
+        end_t = dt.time(23, 59, 59, 999999) if self.end_hhmm == "24:00" else parse_hhmm(self.end_hhmm)
+        cur_t = local.time()
+        if start_t < end_t:
+            return (
+                local.weekday() in self.weekdays
+                and local.date().isoformat() not in self.holidays
+                and start_t <= cur_t < end_t
+            )
+        if local.weekday() in self.weekdays and local.date().isoformat() not in self.holidays and cur_t >= start_t:
+            return True
+        prev_day = local.date() - dt.timedelta(days=1)
+        return prev_day.weekday() in self.weekdays and prev_day.isoformat() not in self.holidays and cur_t < end_t
+
+
+@dataclass(frozen=True)
+class BoostWindow:
+    """Verified boost-window calendar; fails closed when unverified, inactive, or empty."""
+
+    sessions: Tuple[BoostSession, ...] = ()
+    verified: bool = False
+    active: bool = True
+
+    def is_open(self, ts: float) -> bool:
+        if not self.verified or not self.active or not self.sessions:
+            return False
+        return any(s.contains(ts) for s in self.sessions)

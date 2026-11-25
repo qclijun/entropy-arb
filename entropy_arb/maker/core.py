@@ -57,7 +57,7 @@ from entropy_arb.maker.loss import Leg, Loss, LossTracker
 from entropy_arb.maker.risk import HALT, L1, L2, L3, NAMES, Change, Observation, RiskGate
 from entropy_arb.maker.strategy import Desired, Snapshot, book_stale, decide, decide_unwind
 from entropy_arb.maker.venue import Fill, Venue, VenueError
-from entropy_arb.maker.window import Weekend
+from entropy_arb.maker.window import BoostWindow, Weekend
 
 
 def git_commit() -> str:
@@ -73,9 +73,10 @@ def git_commit() -> str:
 
 
 class StartupError(RuntimeError):
-    def __init__(self, msg: str, deviation: float = 0.0) -> None:
+    def __init__(self, msg: str, deviation: float = 0.0, tol: float = 0.0) -> None:
         super().__init__(msg)
         self.deviation = deviation
+        self.tol = tol
 
 
 def record_run(ledger: Ledger, ts: float, cfg: Dict[str, Any], cfg_hash: str) -> None:
@@ -89,12 +90,20 @@ class Core:
                  alert: Optional[Callable[[str], Awaitable[None]]] = None,
                  weekend: Optional[Weekend] = None,
                  decider: Callable[[Snapshot, Mapping[str, Any]], Desired] = decide,
-                 order_chain: bool = False) -> None:
+                 order_chain: bool = False,
+                 boost_window: Optional[BoostWindow] = None,
+                 loss_period: Optional[str] = None,
+                 campaign_id: Optional[str] = None,
+                 reduce_only_mode: Optional[bool] = None) -> None:
         self.venue, self.hedge_venue = venue, hedge_venue
         self.ledger, self.cfg, self.clock = ledger, cfg, clock
         self.market = cfg["maker"]["market"]
         self._decider = decider
         self._order_chain = order_chain
+        self._reduce_only_mode = order_chain if reduce_only_mode is None else reduce_only_mode
+        self.boost_window = boost_window
+        self._passive_mult = float(cfg["core"].get("passive_multiplier", 1.0))
+        self._hedge_mult = float(cfg["core"].get("hedge_multiplier", 1.0))
         instance = cfg["maker"]["instance"]
         self.lifecycle = Lifecycle(venue, ledger, self.market, instance, clock, cfg["lifecycle"],
                                    order_chain=order_chain)
@@ -116,13 +125,17 @@ class Core:
         self._last_check: Optional[float] = None
         self._pending_deviation: Dict[str, float] = {}  # venue name -> deviation at the last check
         self._started = False
-        self.gate = RiskGate(cfg["risk"], cfg["quote"]["t_stale_book_sec"])
+        self.gate = RiskGate(cfg["risk"], cfg["quote"]["t_stale_book_sec"],
+                             reduce_only_mode=self._reduce_only_mode)
         exit_bps = cfg["loss"].get("arcus_exit_bps", cfg["loss"].get("ondo_exit_bps", 0.0))
         start_offset = cfg.get("window", {}).get("start_offset_sec", 0.0)
+        eff_period = loss_period or ("taipei_daily" if self._reduce_only_mode else "weekly")
+        eff_campaign = campaign_id or (instance if self._reduce_only_mode else None)
         self.loss = LossTracker(ledger, (
-            Leg(venue.name, self.market, exit_bps),
-            Leg(hedge_venue.name, self.hedger.market, cfg["loss"]["hedge_exit_bps"]),
-        ), start_offset)
+            Leg(venue.name, self.market, exit_bps, multiplier=self._passive_mult),
+            Leg(hedge_venue.name, self.hedger.market, cfg["loss"]["hedge_exit_bps"],
+                multiplier=self._hedge_mult),
+        ), start_offset, period=eff_period, campaign_id=eff_campaign)
         self._disabled_logged = bool(ledger.events("strategy_disabled"))
         self._alert = alert
         self._reconciled_at: Optional[float] = None
@@ -133,6 +146,7 @@ class Core:
         self.batch_tracker: Optional[BatchViewTracker] = (
             BatchViewTracker(
                 ledger, self.market, venue.name, hedge_venue.name, self.hedger.market, clock,
+                multiplier=self._passive_mult,
                 qty_tol=venue.meta(self.market).qty_step / 2,
                 verify_every=int(cfg["core"].get("batch_verify_every", 10)),
             ) if order_chain else None
@@ -196,25 +210,30 @@ class Core:
 
     async def _reconcile(self, strict: bool) -> bool:
         """Compare venue positions with the ledger; True if an adjustment was booked."""
-        tol, now, adjusted, clean = self.cfg["core"]["reconcile_tol"], self.clock(), False, True
+        default_tol = float(self.cfg["core"]["reconcile_tol"])
+        tol_passive = float(self.cfg["core"].get("reconcile_tol_passive", default_tol))
+        tol_hedge = float(self.cfg["core"].get("reconcile_tol_hedge", default_tol))
+        strict_hedge = "reconcile_tol_hedge" in self.cfg["core"]
+        now, adjusted, clean = self.clock(), False, True
         legs = ((self.venue, self.market, self.lifecycle.has_unknown or self.unwinder.has_unknown
-                 or bool(self._unconfirmed)),
-                (self.hedge_venue, self.hedger.market, self.hedger.has_unknown))
-        for venue, market, busy in legs:
+                 or bool(self._unconfirmed), tol_passive, False),
+                (self.hedge_venue, self.hedger.market, self.hedger.has_unknown, tol_hedge, strict_hedge))
+        for venue, market, busy, tol, lt_only in legs:
             booked = self.ledger.inventory(market, venue.name)
             held = await venue.position(market)
             dev = held - booked
             if not strict:
                 self._margin[venue.name] = await venue.margin_ratio()
-            if abs(dev) <= tol or (busy and not strict):
+            ok = abs(dev) < tol if lt_only else abs(dev) <= tol
+            if ok or (busy and not strict):
                 self._pending_deviation.pop(venue.name, None)
-                clean = clean and abs(dev) <= tol
+                clean = clean and ok
                 continue
             clean = False
             if strict:
                 self.ledger.append("startup_refused", ts=now, market=market, venue=venue.name,
                                    booked=booked, venue_position=held)
-                raise StartupError(f"{venue.name} {market}: ledger {booked} vs venue {held}", dev)
+                raise StartupError(f"{venue.name} {market}: ledger {booked} vs venue {held}", dev, tol)
             if venue.name not in self._pending_deviation:  # first sighting: may be REST lag
                 self._pending_deviation[venue.name] = dev
                 continue
@@ -227,6 +246,7 @@ class Core:
             adjusted = True
         if clean:
             self._reconciled_at = now
+            self.lifecycle.on_clean_reconcile()
         return adjusted
 
     def _latched(self) -> List[Dict[str, Any]]:
@@ -258,8 +278,8 @@ class Core:
         try:
             await self._reconcile(strict=True)
         except StartupError as e:
-            await self._report([self.gate.trip("startup_reconcile", abs(e.deviation),
-                                               self.cfg["core"]["reconcile_tol"], self.clock())])
+            tol = e.tol or self.cfg["core"]["reconcile_tol"]
+            await self._report([self.gate.trip("startup_reconcile", abs(e.deviation), tol, self.clock())])
             raise
         if self.batch_tracker is not None:
             self.batch_view, _ = self.batch_tracker.refresh(self._order_state())
@@ -301,9 +321,10 @@ class Core:
             self.ledger.append("window_close", ts=now, market=self.market)
         if level >= HALT:
             return
-        if forced and self.lifecycle.live:
-            await self.lifecycle.apply(Desired())  # the post-only unwind gives way to the IOC
-        if level >= L3 or forced:
+        hold_unwind = self._reduce_only_mode and self.gate.hold_expired
+        if (forced or hold_unwind) and self.lifecycle.live:
+            await self.lifecycle.apply(Desired())  # the post-only quote gives way to the IOC
+        if level >= L3 or forced or hold_unwind:
             await self._unwind()
             exposure = self._exposure()
         mismatch = False
@@ -322,7 +343,8 @@ class Core:
             batch_id = self._current_batch_id()
             if batch_id is not None:
                 note["batch_id"] = batch_id
-        await self.hedger.step(-exposure, **note)
+        hedge_target = -exposure * (self._passive_mult / self._hedge_mult)
+        await self.hedger.step(hedge_target, **note)
         pos = self.ledger.inventory(self.market, self.venue.name)
         if self.batch_tracker is not None:
             self.batch_view = self.batch_tracker.with_order_state(self._order_state())
@@ -331,13 +353,28 @@ class Core:
                 and not self.batch_view.waiting_exit_buy
                 and not self.batch_view.waiting_exit_sell
             )
+        boost_open = (self.boost_window.is_open(now) if self.boost_window is not None
+                      else (None if self._reduce_only_mode else True))
+        daily_lim = float(self.cfg["risk"].get("daily_loss_limit_usd",
+                                               self.cfg["risk"].get("weekly_loss_usd", 0.0)))
+        camp_lim = float(self.cfg["risk"].get("campaign_loss_limit_usd",
+                                              self.cfg["risk"].get("total_loss_usd", 0.0)))
         snap = Snapshot(
             book=self.venue.book(self.market), meta=self.venue.meta(self.market),
             now=self.clock(), position=pos, resting=self.lifecycle.resting(),
             chain_remaining=self.lifecycle.chain_remainings() if self._order_chain else None,
             batch_view=self.batch_view,
+            hedge_book=hedge_book if self._reduce_only_mode else None,
+            hedge_meta=self.hedge_venue.meta(self.hedger.market) if self._reduce_only_mode else None,
+            risk_level=level,
+            daily_budget_left=max(0.0, daily_lim - loss.daily_loss) if self._reduce_only_mode else None,
+            campaign_budget_left=max(0.0, camp_lim - loss.campaign_loss) if self._reduce_only_mode else None,
+            boost_window_open=boost_open,
+            valuation_known=loss.valuation_known,
         )
-        await self.lifecycle.apply(Desired() if (adjusted or mismatch) else self._desired(snap, level, now))
+        await self.lifecycle.apply(
+            Desired() if (adjusted or mismatch or hold_unwind) else self._desired(snap, level, now)
+        )
         if self._closed_at is not None and not self._close_ok:
             self._confirm_close(now)
         if wk is not None and now >= wk.check_ts and not self._check_done:
@@ -345,15 +382,47 @@ class Core:
         if wk is not None and now >= wk.cash_close_ts and not self._carry_done:
             await self._carry_over(now)
 
+    def _strategy_cfg(self) -> Dict[str, Any]:
+        if not self._reduce_only_mode:
+            return self.cfg["quote"]
+        r, l = self.cfg["risk"], self.cfg["loss"]
+        return {
+            **self.cfg["quote"],
+            "max_opening_wear_usd": r.get("max_opening_wear_usd"),
+            "max_batch_hold_sec": r.get("max_batch_hold_sec"),
+            "arcus_maker_fee_bps": l.get("arcus_maker_fee_bps"),
+            "arcus_taker_fee_bps": l.get("arcus_exit_bps"),
+            "rh_taker_fee_bps": l.get("hedge_exit_bps"),
+            "passive_multiplier": self._passive_mult,
+            "hedge_multiplier": self._hedge_mult,
+        }
+
     def _desired(self, snap: Snapshot, level: int, now: float) -> Desired:
         wk = self.weekend
         if level >= L1 or self.disabled:
             return Desired()
         if self._in_window(now):
-            return self._decider(snap, self.cfg["quote"])
+            return self._decider(snap, self._strategy_cfg())
         if wk is not None and wk.monday_quotes(now) and self.hedger.tradable:
             return decide_unwind(snap, self.cfg["quote"])  # Lighter must be able to follow
         return Desired()
+
+    async def manual_cancel_all(self, reason: str = "manual") -> bool:
+        """Operator-initiated cancel-all; runs even under HALT and outranks all other calls."""
+        now = self.clock()
+        try:
+            manual = getattr(self.venue, "manual_cancel_all", None)
+            if manual is not None:
+                await manual(self.market)
+            else:
+                await self.venue.cancel_all(self.market)
+        except VenueError as e:
+            self.ledger.append("venue_error", ts=now, market=self.market, venue=self.venue.name,
+                               call="manual_cancel_all", error=str(e))
+            return False
+        self.ledger.append("cancel_all", ts=now, market=self.market, venue=self.venue.name,
+                           manual=True, reason=reason)
+        return True
 
     def _restore_window(self, wk: Weekend) -> None:
         """A restart mid-weekend picks up what this weekend already did."""
@@ -457,7 +526,7 @@ class Core:
         tradable = self.hedger.tradable
         sunday = self.weekend is not None and self.weekend.no_sunday_taker(self.clock())
         keep_hedged = sunday or not tradable  # only shed the unhedged excess
-        target = -self._hedge_pos() if keep_hedged else 0.0
+        target = -self._hedge_pos() * (self._hedge_mult / self._passive_mult) if keep_hedged else 0.0
         pos = self.ledger.inventory(self.market, self.venue.name)
         target = min(max(target, min(0.0, pos)), max(0.0, pos))  # only ever reduce
         if target != self._close_target:
@@ -476,9 +545,13 @@ class Core:
                  hedge_book: OrderBook) -> Observation:
         ondo_mid, hedge_mid = ondo_book.mid(), hedge_book.mid()
         px = hedge_mid or ondo_mid or 0.0
-        unhedged = abs(exposure + self._hedge_pos())
+        unhedged = abs(exposure * self._passive_mult + self._hedge_pos() * self._hedge_mult)
+        now = self.clock()
+        hold_sec = (max(0.0, now - self.batch_view.first_fill_ts)
+                    if (self.batch_view and self.batch_view.first_fill_ts is not None) else 0.0)
+        has_pos = abs(self.ledger.inventory(self.market, self.venue.name)) >= self.venue.meta(self.market).qty_step / 2
         return Observation(
-            now=self.clock(), ondo_book_ts=ondo_book.alive_ts, ondo_mid=ondo_mid, hedge_mid=hedge_mid,
+            now=now, ondo_book_ts=ondo_book.alive_ts, ondo_mid=ondo_mid, hedge_mid=hedge_mid,
             ondo_down_since=self.venue.disconnected_at(),
             hedge_down_since=self.hedge_venue.disconnected_at(),
             reconciled_at=self._reconciled_at,
@@ -486,7 +559,11 @@ class Core:
                     self.hedge_venue.name: self.hedger.errors},
             unhedged_usd=unhedged * px, margin=dict(self._margin),
             liquidating=self.venue.in_liquidation() or self.hedge_venue.in_liquidation(),
-            weekly_loss=loss.weekly_loss, total_loss=loss.total_loss)
+            weekly_loss=loss.daily_loss if self._reduce_only_mode else loss.weekly_loss,
+            total_loss=loss.campaign_loss if self._reduce_only_mode else loss.total_loss,
+            passive_unknown_sec=self.lifecycle.oldest_unknown_age(),
+            batch_hold_sec=hold_sec,
+            has_position=has_pos)
 
     async def _report(self, changes: List[Change]) -> None:
         for c in changes:

@@ -17,12 +17,14 @@ capital: {side_usd: 1000, base_usd: 1000}
 quote: {size_usd: 2000, pos_cap_usd: 2000, t_stale_book_sec: 90}
 lifecycle: {t_min_rest_sec: 60, min_reprice_bps: 2, n_reject: 3, t_backoff_sec: 60,
             qty_tol: 0, unknown_window_sec: 30}
-core: {reconcile_sec: 30, reconcile_tol: 0.001}
+core: {reconcile_sec: 30, reconcile_tol: 0.001, reconcile_tol_hedge: 0.01,
+       passive_multiplier: 1, hedge_multiplier: 1}
 risk: {t_cool_sec: 60, arcus_push_gap_sec: 10, hedge_push_gap_sec: 5, n_err: 3,
        unhedged_alarm_usd: 500, t_hedge_timeout_sec: 10, vol_1m_bps: 24, vol_cool_sec: 300,
        basis_dev_bps: 10, basis_window_sec: 3600, basis_cool_sec: 300, margin_l2: 0.6,
-       t_force_sec: 120, daily_loss_limit_usd: 20, campaign_loss_limit_usd: 150}
-loss: {arcus_exit_bps: 2.25, hedge_exit_bps: 0}
+       t_force_sec: 120, daily_loss_limit_usd: 20, campaign_loss_limit_usd: 150,
+       max_opening_wear_usd: 2.0, max_batch_hold_sec: 900}
+loss: {arcus_maker_fee_bps: 0, arcus_exit_bps: 2.25, hedge_exit_bps: 0}
 sim: {qty_step: 0.001, min_qty: 0.001, min_notional_usd: 5, price_tick: 0.01}
 hedge: {market: SPY, slip_bps: 5, push_confirm_sec: 5, unwind_slip_bps: 15}
 sim_hedge: {qty_step: 0.01, min_qty: 0.01, min_notional_usd: 10, price_tick: 0.01}
@@ -62,7 +64,8 @@ def test_capital_scales_spy_usd_amounts_only():
     cfg, _ = load_spy_config(write(GOOD.replace("side_usd: 1000", "side_usd: 500")))
     assert (cfg["quote"]["size_usd"], cfg["quote"]["pos_cap_usd"]) == (1000, 1000)
     assert (cfg["risk"]["unhedged_alarm_usd"], cfg["risk"]["daily_loss_limit_usd"],
-            cfg["risk"]["campaign_loss_limit_usd"]) == (250, 10, 75)
+            cfg["risk"]["campaign_loss_limit_usd"],
+            cfg["risk"]["max_opening_wear_usd"]) == (250, 10, 75, 1.0)
     assert cfg["risk"]["margin_l2"] == 0.6 and cfg["risk"]["vol_1m_bps"] == 24
     assert cfg["lifecycle"]["t_min_rest_sec"] == 60
 

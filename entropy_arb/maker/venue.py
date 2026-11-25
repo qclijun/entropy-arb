@@ -62,6 +62,7 @@ class OrderRequest:
     qty: float
     post_only: bool = True  # False = IOC
     reduce_only: bool = False
+    is_reducing: bool = False  # local rate-limit priority only (post-only reducing quote)
 
 
 @dataclass(frozen=True)

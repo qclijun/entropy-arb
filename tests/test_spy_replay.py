@@ -15,13 +15,15 @@ CFG = {
     "quote": {"size_usd": 2000.0, "pos_cap_usd": 2000.0, "t_stale_book_sec": 90.0},
     "lifecycle": {"t_min_rest_sec": 60.0, "min_reprice_bps": 2.0, "n_reject": 3,
                   "t_backoff_sec": 60.0, "qty_tol": 0.0, "unknown_window_sec": 30.0},
-    "core": {"reconcile_sec": 30.0, "reconcile_tol": 0.001},
+    "core": {"reconcile_sec": 30.0, "reconcile_tol": 0.001, "reconcile_tol_hedge": 0.01,
+             "passive_multiplier": 1.0, "hedge_multiplier": 1.0},
     "risk": {"t_cool_sec": 60.0, "arcus_push_gap_sec": 10.0, "hedge_push_gap_sec": 5.0,
              "n_err": 3, "unhedged_alarm_usd": 500.0, "t_hedge_timeout_sec": 10.0,
              "vol_1m_bps": 24.0, "vol_cool_sec": 300.0, "basis_dev_bps": 10.0,
              "basis_window_sec": 3600.0, "basis_cool_sec": 300.0, "margin_l2": 0.6,
-             "t_force_sec": 120.0, "daily_loss_limit_usd": 20.0, "campaign_loss_limit_usd": 150.0},
-    "loss": {"arcus_exit_bps": 2.25, "hedge_exit_bps": 0.0},
+             "t_force_sec": 120.0, "daily_loss_limit_usd": 20.0, "campaign_loss_limit_usd": 150.0,
+             "max_opening_wear_usd": 2.0, "max_batch_hold_sec": 900.0},
+    "loss": {"arcus_maker_fee_bps": 0.0, "arcus_exit_bps": 2.25, "hedge_exit_bps": 0.0},
     "sim": {"qty_step": 0.001, "min_qty": 0.001, "min_notional_usd": 5.0, "price_tick": 0.01},
     "hedge": {"market": "SPY", "slip_bps": 5.0, "push_confirm_sec": 5.0, "unwind_slip_bps": 15.0},
     "sim_hedge": {"qty_step": 0.01, "min_qty": 0.01, "min_notional_usd": 10.0, "price_tick": 0.01},
@@ -77,11 +79,11 @@ def test_spy_replay_tracks_inventory_single_sided_no_topup_and_metadata():
     (run_ev,) = led.events("run")
     assert run_ev["config_hash"] == "spyhash" and run_ev["commit"] and run_ev["instance"] == "spy1"
 
-    # Inventory consistency at every step, single-sided only
+    # Inventory consistency at every step, at most one resting order per side
     for st in trace:
         assert abs(st.arcus_booked - st.arcus_venue) < 1e-9, st
         assert abs(st.hedge_booked - st.hedge_venue) < 1e-9, st
-        assert st.open_asks == 0 and st.open_bids <= 1, st
+        assert st.open_asks <= 1 and st.open_bids <= 1, st
 
     # Intent always precedes place_result / fill; fill_id is orderId:tradeId
     seen_coids = set()
@@ -93,11 +95,11 @@ def test_spy_replay_tracks_inventory_single_sided_no_topup_and_metadata():
     arcus_fills = [e for e in led.events("fill") if e["venue"] == "arcus"]
     assert all(":" in f["fill_id"] for f in arcus_fills)
 
-    # Reprice replacement qty = target_qty (2.857) - filled (1.000) = 1.857
-    arcus_places = [e for e in led.events("intent")
-                    if e["venue"] == "arcus" and e["action"] == "place"]
-    assert [p["qty"] for p in arcus_places] == [2.857, 1.857]
-    assert arcus_places[0]["batch_id"] == arcus_places[1]["batch_id"]
+    # Buy reprice replacement qty = target_qty (2.857) - filled (1.000) = 1.857
+    arcus_buy_places = [e for e in led.events("intent")
+                        if e["venue"] == "arcus" and e["action"] == "place" and e["side"] == "buy"]
+    assert [p["qty"] for p in arcus_buy_places] == [2.857, 1.857]
+    assert arcus_buy_places[0]["batch_id"] == arcus_buy_places[1]["batch_id"]
 
     # Final batch & inventory export
     state = export_spy_state(led, "SPY-USD", "arcus", "lighter-rh", "SPY")

@@ -34,7 +34,7 @@ from entropy_arb.maker.risk import L0, NAMES
 from entropy_arb.maker.sim import SimVenue
 from entropy_arb.maker.strategy_spy import decide as decide_spy
 from entropy_arb.maker.venue import Fill, MarketMeta
-from entropy_arb.maker.window import ET, Weekend, eligibility, weekend_for
+from entropy_arb.maker.window import ET, BoostSession, BoostWindow, Weekend, eligibility, weekend_for
 
 DepthRow = Tuple[float, Dict[str, str]]
 Trade = Tuple[float, float, float, str]  # ts, px, notional, aggressor side
@@ -162,11 +162,18 @@ async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trad
     return trace
 
 
+_ALL_DAYS_UTC = BoostWindow(
+    sessions=(BoostSession("UTC", "00:00", "24:00", weekdays=frozenset(range(7))),),
+    verified=True, active=True,
+)
+
+
 async def replay_spy(cfg: Dict[str, Any], cfg_hash: str, arcus_depth: List[DepthRow],
                      trades: List[Trade], ledger: Ledger, rh_depth: List[DepthRow],
                      trade_faults: Optional[Dict[int, Dict[str, Any]]] = None,
                      faults: Optional[Mapping[float, Fault]] = None,
-                     alert: Optional[Callable[[str], Awaitable[None]]] = None) -> List[SpyStep]:
+                     alert: Optional[Callable[[str], Awaitable[None]]] = None,
+                     boost_window: Optional[BoostWindow] = None) -> List[SpyStep]:
     """Replay sampled SPY depth + public Arcus trades through Core with SPY order-chain rules."""
     market, s = cfg["maker"]["market"], cfg["sim"]
     hmarket, h = cfg["hedge"]["market"], cfg["sim_hedge"]
@@ -187,7 +194,8 @@ async def replay_spy(cfg: Dict[str, Any], cfg_hash: str, arcus_depth: List[Depth
     events = [ev for ev in events if ev[0] >= start_ts]
     now = events[0][0]
     core = Core(arcus, rh, ledger, cfg, clock=lambda: now, alert=alert,
-                decider=decide_spy, order_chain=True)
+                decider=decide_spy, order_chain=True,
+                boost_window=boost_window or _ALL_DAYS_UTC)
     record_run(ledger, now, cfg, cfg_hash)
     await core.start()
     trace: List[SpyStep] = []
@@ -365,7 +373,7 @@ def _run_spy(a: argparse.Namespace) -> None:
     mismatch = max(max(abs(st.arcus_booked - st.arcus_venue), abs(st.hedge_booked - st.hedge_venue))
                    for st in trace)
     doubles = sum(st.open_bids > 1 or st.open_asks > 1 for st in trace)
-    asks = sum(st.open_asks > 0 for st in trace)
+    two_sided = sum(st.open_bids and st.open_asks for st in trace)
     places = [e for e in ledger.events("intent") if e["action"] == "place"]
     quotes = [e for e in places if e["venue"] == "arcus" and not e.get("ioc")]
     hedges = [e for e in places if e["venue"] == "lighter-rh"]
@@ -379,10 +387,10 @@ def _run_spy(a: argparse.Namespace) -> None:
           f"{len(quotes)} quotes, {len(hedges)} hedge IOCs, {len(fills)} fills; "
           f"final arcus {trace[-1].arcus_booked:.3f} rh {trace[-1].hedge_booked:.2f}; "
           f"max ledger/venue mismatch {mismatch:.2e}")
-    print(f"single-sided checks: double_sides={doubles} open_asks={asks}, "
+    print(f"two-sided steps {two_sided}/{len(trace)}, double_sides={doubles}, "
           f"open_batch={batch['batch_id']} net_qty={batch['net_qty']} "
           f"first_fill_ts={batch['first_fill_ts']}")
-    sys.exit(1 if mismatch > 1e-9 or doubles or asks else 0)
+    sys.exit(1 if mismatch > 1e-9 or doubles else 0)
 
 
 def main() -> None:

@@ -22,6 +22,9 @@ lifecycle:
 core:
   reconcile_sec: 30
   reconcile_tol: 0.001
+  reconcile_tol_hedge: 0.01
+  passive_multiplier: 1
+  hedge_multiplier: 1
 risk:
   t_cool_sec: 60
   arcus_push_gap_sec: 10
@@ -38,7 +41,10 @@ risk:
   t_force_sec: 120
   daily_loss_limit_usd: 20
   campaign_loss_limit_usd: 150
+  max_opening_wear_usd: 2.0   # spy-maker.params.yaml
+  max_batch_hold_sec: 900     # spy-maker.params.yaml
 loss:
+  arcus_maker_fee_bps: 0      # Arcus SPY L0 maker
   arcus_exit_bps: 2.25        # Arcus SPY L0 taker exit
   hedge_exit_bps: 0           # Lighter RH Standard taker
 sim:                          # Arcus SPY-USD metadata

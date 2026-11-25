@@ -35,6 +35,7 @@ LIVE, PARTIAL, CANCEL_PENDING = "live", "partial", "cancel_pending"
 class _Chain:
     batch_id: str
     target_qty: float
+    initial_close_qty: float = 0.0
     ledger_fills: Dict[str, float] = field(default_factory=dict)
     venue_fills: Dict[str, float] = field(default_factory=dict)
     first_fill_ts: Optional[float] = None
@@ -45,6 +46,10 @@ class _Chain:
         coids = set(self.ledger_fills) | set(self.venue_fills)
         return sum(max(self.ledger_fills.get(k, 0.0), self.venue_fills.get(k, 0.0)) for k in coids)
 
+    @property
+    def open_filled(self) -> float:
+        return max(0.0, self.filled - self.initial_close_qty)
+
     def record_fill(self, coid: str, qty: float, ts: float) -> None:
         self.ledger_fills[coid] = self.ledger_fills.get(coid, 0.0) + qty
         self.first_fill_ts = ts if self.first_fill_ts is None else min(self.first_fill_ts, ts)
@@ -53,10 +58,10 @@ class _Chain:
         self.venue_fills[coid] = max(self.venue_fills.get(coid, 0.0), filled_qty)
 
     def remaining(self, step: float) -> float:
-        return 0.0 if self.closed else floor_step(max(0.0, self.target_qty - self.filled), step)
+        return 0.0 if self.closed else floor_step(max(0.0, self.target_qty - self.open_filled), step)
 
     def is_complete(self, half_step: float) -> bool:
-        return self.target_qty - self.filled < half_step
+        return self.target_qty - self.open_filled < half_step
 
 
 @dataclass
@@ -90,6 +95,8 @@ class Lifecycle:
         self._reject_book: Dict[str, float] = {}       # side -> book ts of the last reject
         self._backoff_until: Dict[str, float] = {}
         self.errors = 0  # consecutive place/cancel transport failures (risk: N_err)
+        self._unknown_since: Optional[float] = None
+        self._lost_unresolved: bool = False
 
     def resting(self) -> Desired:
         """Our non-terminal orders as (price, remaining), for the strategy snapshot."""
@@ -144,6 +151,18 @@ class Lifecycle:
     def has_unknown(self) -> bool:
         return any(o.state == UNKNOWN for o in self.live.values())
 
+    def oldest_unknown_age(self) -> float:
+        """Age in seconds since an unresolved UNKNOWN order was first seen, or 0.0."""
+        if self._unknown_since is not None:
+            return max(0.0, self.clock() - self._unknown_since)
+        return 0.0
+
+    def on_clean_reconcile(self) -> None:
+        """Clear unresolved LOST latch once REST reconcile confirms venue positions."""
+        self._lost_unresolved = False
+        if not self.has_unknown:
+            self._unknown_since = None
+
     def worst_case(self, position: float) -> Tuple[float, float]:
         """(longest, shortest) position if every non-terminal order fills in full."""
         rem = {s: o.remaining for s, o in self.live.items()}
@@ -170,7 +189,7 @@ class Lifecycle:
         if venue_filled is not None:
             c.record_venue_filled(o.coid, venue_filled)
         half_step = self.venue.meta(self.market).qty_step / 2
-        if c.filled < half_step and state in (CANCELED, REJECTED, RATE_LIMITED, LOST):
+        if c.open_filled < half_step and state in (CANCELED, REJECTED, RATE_LIMITED, LOST):
             if self._chains.get(o.side) is c:
                 del self._chains[o.side]
         elif c.is_complete(half_step):
@@ -210,9 +229,16 @@ class Lifecycle:
             if o and o.state == UNKNOWN:
                 await self._probe(o)
                 o = self.live.get(side)
-            if o and o.state in (LIVE, PARTIAL) and self._must_cancel(o, want) \
-                    and await self._cancel(o):
-                o.state = CANCEL_PENDING
+            if o and o.state in (LIVE, PARTIAL) and self._must_cancel(o, want):
+                if self._order_chain and (
+                    want is None or want.is_reducing
+                    or (want.open_qty is not None and want.open_qty <= 0)
+                ):
+                    c = self._chains.get(side)
+                    if c is not None and c.open_filled >= self.venue.meta(self.market).qty_step / 2:
+                        c.closed = True
+                if await self._cancel(o):
+                    o.state = CANCEL_PENDING
             if o and o.state == CANCEL_PENDING:
                 st = await self.venue.query_order(o.coid)
                 if st and st.state in TERMINAL:
@@ -222,33 +248,41 @@ class Lifecycle:
 
     async def _place(self, side: str, want: Quote) -> None:
         extra: Dict[str, Any] = {}
-        if self._order_chain:
+        if self._order_chain and not want.is_reducing:
             meta = self.venue.meta(self.market)
+            open_want = want.open_qty if want.open_qty is not None else want.qty
+            close_want = max(0.0, want.qty - open_want)
             c = self._chains.get(side)
             if c is not None:
                 if c.closed:
                     return
                 rem = c.remaining(meta.qty_step)
-                qty = min(want.qty, rem)
+                open_capped = min(open_want, rem)
+                qty = floor_step(close_want + open_capped, meta.qty_step)
+                is_red = open_capped <= 0 and close_want > 0
                 if qty <= 0 or qty < meta.min_qty or qty * want.px < meta.min_notional:
-                    c.closed = True
+                    if open_capped <= 0:
+                        c.closed = True
                     return
-                want = Quote(want.px, qty, reduce_only=want.reduce_only)
+                want = Quote(want.px, qty, reduce_only=want.reduce_only,
+                             is_reducing=is_red, open_qty=open_capped)
             else:
                 c = _Chain(
                     batch_id=f"{self.instance}-{coid_part(self.market)}-{side}-b{self._seq + 1}",
-                    target_qty=want.qty,
+                    target_qty=open_want,
+                    initial_close_qty=close_want,
                 )
                 self._chains[side] = c
         self._seq += 1
         coid = f"{self.instance}-{coid_part(self.market)}-{side}-{self._seq}"
-        if self._order_chain:
+        if self._order_chain and not want.is_reducing and side in self._chains:
             self._coid_chain[coid] = self._chains[side]
         self._log("intent", coid, action="place", side=side, px=want.px, qty=want.qty,
                   reduce_only=want.reduce_only, **extra)
         try:
             result = await self.venue.place(OrderRequest(coid, self.market, side, want.px, want.qty,
-                                                         reduce_only=want.reduce_only))
+                                                         reduce_only=want.reduce_only,
+                                                         is_reducing=want.is_reducing))
             self.errors = 0
         except VenueError as e:  # it may have reached the venue: treat as unknown
             self.errors += 1
@@ -259,6 +293,8 @@ class Lifecycle:
                    self.clock())
         self.live[side] = o
         if result == UNKNOWN:
+            if self._unknown_since is None:
+                self._unknown_since = self.clock()
             o.deadline = self.clock() + self.cfg["unknown_window_sec"]
             await self._probe(o)
         elif result == ACCEPTED:
@@ -294,10 +330,15 @@ class Lifecycle:
         if st is None:
             if self.clock() >= o.deadline:
                 # best effort: should it surface late, it must not rest beside a replacement
+                self._lost_unresolved = True
                 await self._cancel(o)
                 self._final(o, LOST)
         elif st.state == OPEN:
             o.state = PARTIAL if o.filled > 0 else LIVE
             self._log("order_found", o.coid, state=st.state, filled=st.filled_qty)
+            if not self.has_unknown and not self._lost_unresolved:
+                self._unknown_since = None
         else:
             self._final(o, st.state, venue_filled=st.filled_qty)
+            if not self.has_unknown and not self._lost_unresolved:
+                self._unknown_since = None

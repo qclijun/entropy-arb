@@ -18,7 +18,7 @@ from entropy_arb.book import OrderBook
 from entropy_arb.maker.venue import (RATE_LIMITED, Fill, MarketMeta, OrderRequest,
                                      OrderStatus, RateLimited, Venue)
 
-CANCEL, HEDGE, QUERY, QUOTE = range(4)  # lower leaves first
+MANUAL_CANCEL, CANCEL, HEDGE, TAKER_REDUCE, QUERY, REDUCE_QUOTE, QUOTE = range(7)  # lower leaves first
 
 
 class RateLimitedVenue:
@@ -100,14 +100,21 @@ class RateLimitedVenue:
         return self.inner.start_tasks(stop, notify)
 
     async def place(self, req: OrderRequest) -> str:
-        return await self._call(QUOTE if req.post_only else HEDGE, "place",
-                                lambda: self.inner.place(req), retry=False)
+        if req.post_only:
+            prio = REDUCE_QUOTE if (req.reduce_only or req.is_reducing) else QUOTE
+        else:
+            prio = TAKER_REDUCE if req.reduce_only else HEDGE
+        return await self._call(prio, "place", lambda: self.inner.place(req), retry=False)
 
     async def cancel(self, coid: str) -> bool:
         return await self._call(CANCEL, "cancel", lambda: self.inner.cancel(coid))
 
     async def cancel_all(self, market: str) -> None:
         await self._call(CANCEL, "cancel_all", lambda: self.inner.cancel_all(market))
+
+    async def manual_cancel_all(self, market: str) -> None:
+        """Operator-issued cancel-all always takes highest priority."""
+        await self._call(MANUAL_CANCEL, "cancel_all", lambda: self.inner.cancel_all(market))
 
     async def query_order(self, coid: str) -> Optional[OrderStatus]:
         return await self._call(QUERY, "query_order", lambda: self.inner.query_order(coid))

@@ -36,6 +36,8 @@ class Quote:
     px: float
     qty: float  # desired resting (remaining) quantity
     reduce_only: bool = False
+    is_reducing: bool = False  # local metadata: quote only closes existing position
+    open_qty: Optional[float] = None  # opening portion when mixed with close_qty
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,13 @@ class Snapshot:
     resting: Desired = field(default_factory=Desired)  # our live orders: price, remaining
     chain_remaining: Optional[Mapping[str, float]] = None
     batch_view: Optional[BatchView] = None
+    hedge_book: Optional[OrderBook] = None
+    hedge_meta: Optional[MarketMeta] = None
+    risk_level: int = 0
+    daily_budget_left: Optional[float] = None
+    campaign_budget_left: Optional[float] = None
+    boost_window_open: Optional[bool] = None
+    valuation_known: bool = True
 
 
 def _others(levels: Dict[float, float], ours: Optional[Quote]) -> Dict[float, float]:

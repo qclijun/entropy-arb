@@ -15,16 +15,17 @@ samples before it can trigger; a missing mid leaves vol/basis state unchanged.
 """
 from __future__ import annotations
 
+import math
 import statistics
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Deque, Dict, List, Mapping, Optional, Tuple
 
-L0, L1, L2, L3, HALT = 0, 1, 2, 3, 4
+L0, REDUCE_ONLY, L1, L2, L3, HALT = 0, 1, 2, 3, 4, 5
 VOL_WINDOW_SEC = 60.0
 BASIS_SAMPLE_SEC = 1.0
 BASIS_WARMUP_SEC = 600.0
-NAMES = {L0: "L0", L1: "L1", L2: "L2", L3: "L3", HALT: "HALT"}
+NAMES = {L0: "L0", REDUCE_ONLY: "REDUCE_ONLY", L1: "L1", L2: "L2", L3: "L3", HALT: "HALT"}
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,9 @@ class Observation:
     liquidating: bool
     weekly_loss: float = 0.0            # spec 6.3 loss period: Fri window open -> Thu
     total_loss: float = 0.0             # since the ledger started
+    passive_unknown_sec: float = 0.0    # age of oldest UNKNOWN passive order
+    batch_hold_sec: float = 0.0         # elapsed time from batch first_fill_ts
+    has_position: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,14 +66,16 @@ class _Trigger:
 
 
 class RiskGate:
-    def __init__(self, cfg: Mapping[str, Any], t_stale_book_sec: float) -> None:
+    def __init__(self, cfg: Mapping[str, Any], t_stale_book_sec: float,
+                 *, reduce_only_mode: bool = False) -> None:
         self.cfg, self.t_stale_book_sec = cfg, t_stale_book_sec
+        self.reduce_only_mode = reduce_only_mode
         self._streams_up = True
         self._t = {
             "stale_book": _Trigger(L1, cfg["t_cool_sec"]),
             "push_down": _Trigger(L1, 0.0),
-            "vol": _Trigger(L1, cfg["vol_cool_sec"]),
-            "basis": _Trigger(L1, cfg["basis_cool_sec"]),
+            "vol": _Trigger(REDUCE_ONLY if reduce_only_mode else L1, cfg["vol_cool_sec"]),
+            "basis": _Trigger(REDUCE_ONLY if reduce_only_mode else L1, cfg["basis_cool_sec"]),
             "api_errors": _Trigger(L2, float("inf")),
             "unhedged": _Trigger(L2, float("inf")),
             "margin": _Trigger(L2, float("inf")),
@@ -77,19 +83,30 @@ class RiskGate:
             "liquidation": _Trigger(HALT, float("inf")),
             "startup_reconcile": _Trigger(HALT, float("inf")),
             "weekend_close": _Trigger(L3, float("inf")),
-            "weekly_loss": _Trigger(L2, float("inf")),
+            "weekly_loss": _Trigger(REDUCE_ONLY if reduce_only_mode else L2,
+                                    0.0 if reduce_only_mode else float("inf")),
             "total_loss": _Trigger(L2, float("inf")),
             "batch_mismatch": _Trigger(L2, float("inf")),
+            "arcus_unknown_ro": _Trigger(REDUCE_ONLY, 0.0),
+            "arcus_unknown_l2": _Trigger(L2, float("inf")),
+            "batch_hold_expired": _Trigger(REDUCE_ONLY, 0.0),
+            "batch_hold_l3": _Trigger(L3, float("inf")),
         }
         self._mids: Dict[str, Deque[Tuple[float, float]]] = {"ondo": deque(), "hedge": deque()}
         self._basis: Deque[Tuple[float, float]] = deque()
         self._last_down: Optional[float] = None
         self._unhedged_since: Optional[float] = None
         self._l2_since: Optional[float] = None
+        self._hold_since: Optional[float] = None
 
     @property
     def level(self) -> int:
         return max((t.level for t in self._t.values() if t.active), default=L0)
+
+    @property
+    def hold_expired(self) -> bool:
+        """True once the open batch exceeded max_batch_hold_sec (REDUCE_ONLY mode)."""
+        return self._t["batch_hold_expired"].active
 
     @property
     def disabled(self) -> bool:
@@ -193,9 +210,33 @@ class RiskGate:
             and o.unhedged_usd > c["unhedged_alarm_usd"]
         self._set("hedge_failed", stuck, o.unhedged_usd, c["unhedged_alarm_usd"], now, out)
         self._set("liquidation", o.liquidating, float(o.liquidating), 0.0, now, out)
-        # shortcut: Ticket 03 replaces Friday-open anchor with Taipei-day loss period
         daily_lim = float(c["daily_loss_limit_usd"] if "daily_loss_limit_usd" in c else c["weekly_loss_usd"])
         camp_lim = float(c["campaign_loss_limit_usd"] if "campaign_loss_limit_usd" in c else c["total_loss_usd"])
-        self._set("weekly_loss", o.weekly_loss > daily_lim, o.weekly_loss, daily_lim, now, out)
-        self._set("total_loss", o.total_loss > camp_lim, o.total_loss, camp_lim, now, out)
+        if self.reduce_only_mode:
+            daily_hit = not math.isfinite(daily_lim) or daily_lim <= 0 or o.weekly_loss >= daily_lim
+            camp_hit = not math.isfinite(camp_lim) or camp_lim <= 0 or o.total_loss >= camp_lim
+            self._set("weekly_loss", daily_hit, o.weekly_loss, daily_lim, now, out)
+            self._set("total_loss", camp_hit, o.total_loss, camp_lim, now, out)
+            unk_ro = float(c["arcus_unknown_ro_sec"]) if "arcus_unknown_ro_sec" in c else 30.0
+            unk_l2 = float(c["arcus_unknown_l2_sec"]) if "arcus_unknown_l2_sec" in c else 300.0
+            self._set("arcus_unknown_ro", o.passive_unknown_sec >= unk_ro,
+                      o.passive_unknown_sec, unk_ro, now, out)
+            self._set("arcus_unknown_l2", o.passive_unknown_sec >= unk_l2,
+                      o.passive_unknown_sec, unk_l2, now, out)
+            max_hold = c.get("max_batch_hold_sec")
+            hold_lim = float(max_hold) if max_hold is not None else float("nan")
+            hold_hit = math.isfinite(hold_lim) and hold_lim > 0 and o.batch_hold_sec >= hold_lim
+            self._set("batch_hold_expired", hold_hit, o.batch_hold_sec,
+                      hold_lim if math.isfinite(hold_lim) else 0.0, now, out)
+            if self._t["batch_hold_expired"].active and o.has_position:
+                self._hold_since = now if self._hold_since is None else self._hold_since
+            else:
+                self._hold_since = None
+            hold_age = now - self._hold_since if self._hold_since is not None else 0.0
+            self._set("batch_hold_l3",
+                      self._hold_since is not None and hold_age >= float(c["t_force_sec"]),
+                      hold_age, float(c["t_force_sec"]), now, out)
+        else:
+            self._set("weekly_loss", o.weekly_loss > daily_lim, o.weekly_loss, daily_lim, now, out)
+            self._set("total_loss", o.total_loss > camp_lim, o.total_loss, camp_lim, now, out)
         return out

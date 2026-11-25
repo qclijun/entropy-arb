@@ -15,6 +15,10 @@ from entropy_arb.maker.ledger import Ledger  # noqa: E402
 from entropy_arb.maker.sim import SimVenue  # noqa: E402
 from entropy_arb.maker.strategy_spy import decide as decide_spy  # noqa: E402
 from entropy_arb.maker.venue import Fill, MarketMeta  # noqa: E402
+from entropy_arb.maker.window import BoostSession, BoostWindow  # noqa: E402
+
+OPEN_WIN = BoostWindow((BoostSession("UTC", "00:00", "24:00", frozenset(range(7))),),
+                       verified=True, active=True)
 
 
 def pfill(seq, ts, fill_id, side, qty, *, px=700.0, fee=0.0, coid="c1", batch_id=None):
@@ -200,8 +204,9 @@ CORE_CFG = {
              "n_err": 3, "unhedged_alarm_usd": 500.0, "t_hedge_timeout_sec": 10.0,
              "vol_1m_bps": 24.0, "vol_cool_sec": 300.0, "basis_dev_bps": 10.0,
              "basis_window_sec": 3600.0, "basis_cool_sec": 300.0, "margin_l2": 0.6,
-             "t_force_sec": 120.0, "daily_loss_limit_usd": 1e6, "campaign_loss_limit_usd": 1e6},
-    "loss": {"arcus_exit_bps": 2.25, "hedge_exit_bps": 0.0},
+             "t_force_sec": 120.0, "daily_loss_limit_usd": 1e6, "campaign_loss_limit_usd": 1e6,
+             "max_opening_wear_usd": 10.0, "max_batch_hold_sec": 900.0},
+    "loss": {"arcus_maker_fee_bps": 0.0, "arcus_exit_bps": 2.25, "hedge_exit_bps": 0.0},
     "hedge": {"market": "SPY", "slip_bps": 5.0, "push_confirm_sec": 5.0, "unwind_slip_bps": 15.0},
 }
 BINS = ("0_1", "1_2", "2_3", "3_4", "4_5", "5_10", "10_25")
@@ -221,10 +226,11 @@ def test_restart_recovers_first_fill_ts_without_persisting_batch_events():
     rh.set_depth("SPY", _depth_row(700.0, "0.4"), ts=now)
     led = Ledger(":memory:")
 
-    core1 = Core(arcus, rh, led, CORE_CFG, clock=lambda: now, decider=decide_spy, order_chain=True)
+    core1 = Core(arcus, rh, led, CORE_CFG, clock=lambda: now, decider=decide_spy,
+                 order_chain=True, boost_window=OPEN_WIN)
     asyncio.run(core1.start())
     asyncio.run(core1.step())
-    assert len(arcus.open_orders("SPY-USD")) == 1
+    assert len(arcus.open_orders("SPY-USD")) == 2
 
     # Partial fill at ts=110.0 -> batch first_fill_ts = 110.0
     now = arcus.now = rh.now = 110.0
@@ -240,14 +246,16 @@ def test_restart_recovers_first_fill_ts_without_persisting_batch_events():
     now = arcus.now = rh.now = 120.0
     arcus.set_depth("SPY-USD", _depth_row(700.0), ts=now)
     rh.set_depth("SPY", _depth_row(700.0, "0.4"), ts=now)
-    core2 = Core(arcus, rh, led, CORE_CFG, clock=lambda: now, decider=decide_spy, order_chain=True)
+    core2 = Core(arcus, rh, led, CORE_CFG, clock=lambda: now, decider=decide_spy,
+                 order_chain=True, boost_window=OPEN_WIN)
     asyncio.run(core2.start())
     assert core2.batch_view is not None
     assert core2.batch_view.first_fill_ts == 110.0
     assert core2.batch_view.side == "buy" and abs(core2.batch_view.base_qty - 1.0) < 1e-9
     assert core2.batch_view.waiting_exit_buy
     asyncio.run(core2.step())
-    assert arcus.open_orders("SPY-USD") == []  # does not open a second buy batch
+    # Does not open a second buy batch; only reducing/opposite ask may quote
+    assert not any(r.side == "buy" for r, _ in arcus.open_orders("SPY-USD"))
 
 
 def test_core_batch_view_mismatch_trips_l2_and_cancels_quotes():
@@ -257,10 +265,11 @@ def test_core_batch_view_mismatch_trips_l2_and_cancels_quotes():
     arcus.set_depth("SPY-USD", _depth_row(700.0), ts=now)
     rh.set_depth("SPY", _depth_row(700.0, "0.4"), ts=now)
     led = Ledger(":memory:")
-    core = Core(arcus, rh, led, CORE_CFG, clock=lambda: now, decider=decide_spy, order_chain=True)
+    core = Core(arcus, rh, led, CORE_CFG, clock=lambda: now, decider=decide_spy,
+                order_chain=True, boost_window=OPEN_WIN)
     asyncio.run(core.start())
     asyncio.run(core.step())
-    assert len(arcus.open_orders("SPY-USD")) == 1
+    assert len(arcus.open_orders("SPY-USD")) == 2
 
     # Inject a fill and advance anchor_seq past it so round 2 (verify_every=2) detects mismatch
     led.book_fill("arcus", Fill("ext:1", "c-ext", "SPY-USD", "buy", 700.0, 0.5, 105.0))
