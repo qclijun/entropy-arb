@@ -29,6 +29,7 @@ Label: wayfinder:map
 - [贯穿路径：回放数据 + 账本 + 单侧 SPY 挂单](issues/01-core-tracer-replay.md)：新增纯函数 `strategy_spy.decide`、订单链不补单、`load_spy_config`/`spy-maker.example.yaml`、公开成交拉取与 `--mode spy` 回放导出；2h+ 真实样本（3,633 笔成交）回放 0 偏差，`test_spy_*.py` 与 `test_maker_*.py` 299 passed。
 - [交易批次视图与序号锚点重放](issues/02-batch-view.md)：新增纯函数 `derive_batch_view` 与 `BatchViewTracker`（排序、跨批拆费、RH/资金费归属、退出四条件、锚点回退与 N 轮校验），接入 `Core` 重启恢复 `first_fill_ts`，`test_spy_*.py` 与 `test_maker_*.py` 306 passed，Ondo 行为未变。
 - [SPY 策略、仅减仓门禁与核心配置化](issues/03-strategy-gate-config.md)：实现 `strategy_spy.decide` `close_qty`/`open_qty` 拆分、4 笔保守磨损与双侧独立预算预留、`RiskGate` `REDUCE_ONLY` 级别与持仓/未知单门禁、`Core` 乘数/对账容差/台北日界与活动恢复/7 级限速/`BoostWindow` 可配置化；`test_spy_*.py` 与 `test_maker_*.py` 316 passed, 1 skipped，`mypy` 0 errors，Ondo 测试未改全绿。
+- [Arcus 适配层与场所契约测试套件](issues/04-arcus-adapter-contract-tests.md)：实现 `entropy_arb/maker/venue_arcus.py`（Ed25519 Scheme 1/2 签名、200/202/UNKNOWN 下单分类、202 非终态撤单、`clientId` 映射与历史回退、微秒分页重叠去重、WS `sequenceNumber` 去重与 `dead-man` 心跳，禁用改单）及共享四适配层契约套件 `tests/test_venue_contract.py`；`test_venue_contract.py` + `test_spy_*.py` + `test_maker_*.py` 346 passed, 1 skipped，`mypy` 0 errors，Ondo/Lighter/Sim 未修改。
 ## Not yet specified
 
 - 加成窗口的真实时段与计分口径对开仓时段的约束，等[采样票](../spy-maker-hedge/issues/11-task-spy-depth-sampling.md)与补证结果再定，可能新增一张「窗口与参数落盘」票。
