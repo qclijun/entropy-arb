@@ -27,6 +27,7 @@ Label: wayfinder:map
 
 - [账户侧只读核验](issues/09-account-readonly-verify.md)：两所签名就绪（Arcus key 绑 index 0、RH 47768）；SPY 费率 Arcus L0 0/2.25 bps、RH 0/0；两所均 cross；资金未到位，chain ID 与活动资格转 10。
 - [贯穿路径：回放数据 + 账本 + 单侧 SPY 挂单](issues/01-core-tracer-replay.md)：新增纯函数 `strategy_spy.decide`、订单链不补单、`load_spy_config`/`spy-maker.example.yaml`、公开成交拉取与 `--mode spy` 回放导出；2h+ 真实样本（3,633 笔成交）回放 0 偏差，`test_spy_*.py` 与 `test_maker_*.py` 299 passed。
+- [交易批次视图与序号锚点重放](issues/02-batch-view.md)：新增纯函数 `derive_batch_view` 与 `BatchViewTracker`（排序、跨批拆费、RH/资金费归属、退出四条件、锚点回退与 N 轮校验），接入 `Core` 重启恢复 `first_fill_ts`，`test_spy_*.py` 与 `test_maker_*.py` 306 passed，Ondo 行为未变。
 ## Not yet specified
 
 - 加成窗口的真实时段与计分口径对开仓时段的约束，等[采样票](../spy-maker-hedge/issues/11-task-spy-depth-sampling.md)与补证结果再定，可能新增一张「窗口与参数落盘」票。

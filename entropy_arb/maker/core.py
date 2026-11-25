@@ -49,6 +49,7 @@ import subprocess
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Tuple
 
 from entropy_arb.book import OrderBook
+from entropy_arb.maker.batch_view import BatchView, BatchViewTracker, OrderState
 from entropy_arb.maker.hedge import Hedger
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.lifecycle import Lifecycle
@@ -128,7 +129,37 @@ class Core:
         self._margin: Dict[str, float] = {}
         self._cancelled_at_level = 0  # highest level whose account-wide cancel was sent
         self._unconfirmed: Dict[str, Tuple[Fill, float]] = {}  # fill id -> (pushed fill, received)
+        self.batch_view: Optional[BatchView] = None
+        self.batch_tracker: Optional[BatchViewTracker] = (
+            BatchViewTracker(
+                ledger, self.market, venue.name, hedge_venue.name, self.hedger.market, clock,
+                qty_tol=venue.meta(self.market).qty_step / 2,
+                verify_every=int(cfg["core"].get("batch_verify_every", 10)),
+            ) if order_chain else None
+        )
         venue.subscribe_fills(self._on_push)
+
+    def _order_state(self) -> OrderState:
+        hedge_meta = self.hedge_venue.meta(self.hedger.market)
+        return OrderState(
+            passive_orders=self.lifecycle.order_states(),
+            open_chain_sides=self.lifecycle.open_chain_sides(),
+            passive_unconfirmed=bool(self._unconfirmed),
+            passive_unwind_inflight=self.unwinder.has_unknown,
+            hedge_inflight=self.hedger.has_unknown,
+            hedge_position=self._hedge_pos(),
+            hedge_min_qty=max(hedge_meta.min_qty, hedge_meta.qty_step / 2),
+        )
+
+    def _current_batch_id(self) -> Optional[str]:
+        if self.batch_view is not None and self.batch_view.batch_id is not None:
+            return self.batch_view.batch_id
+        return self.lifecycle.active_batch_id()
+
+    async def _cancel_for_level(self, level: int, now: float) -> None:
+        if level >= L2 and self._cancelled_at_level < level \
+                and await self._cancel_all(now, level=NAMES[level]):
+            self._cancelled_at_level = level
 
     def _on_push(self, f: Fill) -> None:
         # shortcut: replay steps after every event; a live loop must also wake on this push
@@ -230,6 +261,8 @@ class Core:
             await self._report([self.gate.trip("startup_reconcile", abs(e.deviation),
                                                self.cfg["core"]["reconcile_tol"], self.clock())])
             raise
+        if self.batch_tracker is not None:
+            self.batch_view, _ = self.batch_tracker.refresh(self._order_state())
         self.ledger.append("startup_ok", ts=self.clock(), market=self.market, venue=self.venue.name)
         self._started = True
 
@@ -262,9 +295,7 @@ class Core:
                                limit=self.cfg["risk"].get("campaign_loss_limit_usd",
                                                           self.cfg["risk"].get("total_loss_usd")))
         level = self.gate.level
-        if level >= L2 and self._cancelled_at_level < level \
-                and await self._cancel_all(now, level=NAMES[level]):
-            self._cancelled_at_level = level
+        await self._cancel_for_level(level, now)
         if closing and self._closed_at is None and await self._cancel_all(now, reason="window_close"):
             self._closed_at = now
             self.ledger.append("window_close", ts=now, market=self.market)
@@ -275,26 +306,38 @@ class Core:
         if level >= L3 or forced:
             await self._unwind()
             exposure = self._exposure()
-        note = {"unconfirmed_fills": sorted(self._unconfirmed)} if self._unconfirmed else {}
+        mismatch = False
+        if self.batch_tracker is not None:
+            self.batch_view, mismatch = self.batch_tracker.refresh(self._order_state())
+            if mismatch:
+                await self._report([self.gate.trip("batch_mismatch", 1.0, 0.0, now)])
+                level = self.gate.level
+                await self._cancel_for_level(level, now)
+                adjusted = await self._reconcile(strict=False) or adjusted
+                exposure = self._exposure()
+        note: Dict[str, Any] = {}
+        if self._unconfirmed:
+            note["unconfirmed_fills"] = sorted(self._unconfirmed)
+        if self.batch_tracker is not None:
+            batch_id = self._current_batch_id()
+            if batch_id is not None:
+                note["batch_id"] = batch_id
         await self.hedger.step(-exposure, **note)
         pos = self.ledger.inventory(self.market, self.venue.name)
-        if self._order_chain:
-            hedge_meta = self.hedge_venue.meta(self.hedger.market)
-            batch_exited = (
-                abs(pos) < self.venue.meta(self.market).qty_step / 2
-                and not self.lifecycle.live
-                and not self._unconfirmed
-                and not self.hedger.has_unknown
-                and not self.unwinder.has_unknown
-                and abs(self._hedge_pos()) < max(hedge_meta.min_qty, hedge_meta.qty_step / 2)
+        if self.batch_tracker is not None:
+            self.batch_view = self.batch_tracker.with_order_state(self._order_state())
+            self.lifecycle.release_exited_chains(
+                self.batch_view.side is None
+                and not self.batch_view.waiting_exit_buy
+                and not self.batch_view.waiting_exit_sell
             )
-            self.lifecycle.release_exited_chains(batch_exited)
         snap = Snapshot(
             book=self.venue.book(self.market), meta=self.venue.meta(self.market),
             now=self.clock(), position=pos, resting=self.lifecycle.resting(),
             chain_remaining=self.lifecycle.chain_remainings() if self._order_chain else None,
+            batch_view=self.batch_view,
         )
-        await self.lifecycle.apply(Desired() if adjusted else self._desired(snap, level, now))
+        await self.lifecycle.apply(Desired() if (adjusted or mismatch) else self._desired(snap, level, now))
         if self._closed_at is not None and not self._close_ok:
             self._confirm_close(now)
         if wk is not None and now >= wk.check_ts and not self._check_done:

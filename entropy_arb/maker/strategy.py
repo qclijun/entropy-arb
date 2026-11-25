@@ -25,6 +25,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Mapping, Optional
 
 from entropy_arb.book import OrderBook, floor_step
+from entropy_arb.maker.batch_view import BatchView
 from entropy_arb.maker.venue import MarketMeta
 
 _EPS = 1e-9
@@ -51,6 +52,7 @@ class Snapshot:
     position: float      # passive-venue net position booked from REST, base units
     resting: Desired = field(default_factory=Desired)  # our live orders: price, remaining
     chain_remaining: Optional[Mapping[str, float]] = None
+    batch_view: Optional[BatchView] = None
 
 
 def _others(levels: Dict[float, float], ours: Optional[Quote]) -> Dict[float, float]:

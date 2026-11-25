@@ -23,6 +23,8 @@ def decide(snap: Snapshot, cfg: Mapping[str, Any]) -> Desired:
     if snap.chain_remaining is not None and "buy" in snap.chain_remaining:
         headroom = max(0.0, cfg["pos_cap_usd"] / px - max(0.0, snap.position))
         qty = floor_step(min(max(0.0, snap.chain_remaining["buy"]), headroom), snap.meta.qty_step)
+    elif snap.batch_view is not None and snap.batch_view.waiting_exit_buy:
+        return Desired()
     elif snap.position > _EPS:
         if snap.resting.bid is None:
             return Desired()

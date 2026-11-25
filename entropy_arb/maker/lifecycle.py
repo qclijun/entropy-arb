@@ -19,7 +19,7 @@ the side places nothing and its full remaining counts toward worst-case risk.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from entropy_arb.book import floor_step
 from entropy_arb.maker.ledger import Ledger
@@ -119,6 +119,26 @@ class Lifecycle:
         for side, c in list(self._chains.items()):
             if side not in self.live and c.filled >= half_step:
                 del self._chains[side]
+
+    def order_states(self) -> Dict[str, str]:
+        """Current non-terminal passive order states by side."""
+        return {side: o.state for side, o in self.live.items()}
+
+    def open_chain_sides(self) -> FrozenSet[str]:
+        """Sides with an active or filled-but-unreleased opening chain."""
+        half_step = self.venue.meta(self.market).qty_step / 2
+        return frozenset(
+            side for side, c in self._chains.items() if side in self.live or c.filled >= half_step
+        )
+
+    def active_batch_id(self) -> Optional[str]:
+        """Batch ID of a non-closed or open-order chain on the passive venue, if any."""
+        for side, c in self._chains.items():
+            if side in self.live or not c.closed:
+                return c.batch_id
+        for c in self._chains.values():
+            return c.batch_id
+        return None
 
     @property
     def has_unknown(self) -> bool:

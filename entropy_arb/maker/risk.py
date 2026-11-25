@@ -79,6 +79,7 @@ class RiskGate:
             "weekend_close": _Trigger(L3, float("inf")),
             "weekly_loss": _Trigger(L2, float("inf")),
             "total_loss": _Trigger(L2, float("inf")),
+            "batch_mismatch": _Trigger(L2, float("inf")),
         }
         self._mids: Dict[str, Deque[Tuple[float, float]]] = {"ondo": deque(), "hedge": deque()}
         self._basis: Deque[Tuple[float, float]] = deque()
