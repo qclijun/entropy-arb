@@ -26,6 +26,7 @@ from entropy_arb.venue_lighter import LighterVenue, OPEN_STATUSES, is_rate_limit
 
 
 RH_STANDARD_ORDERS_PER_MIN = 60
+SETTLEMENT = "market-settlement"  # Lighter trade type when a delisted market settles at mark
 
 
 def _ws_from_http(base_url: str) -> str:
@@ -139,6 +140,7 @@ class LighterHedgeVenue:
         self._results: Dict[str, OrderStatus] = {}
         self._subs: List[Callable[[Fill], None]] = []
         self._liquidating = False
+        self._settled = False  # a market-settlement trade was seen (delist, decision 12)
 
     async def load(self) -> None:
         await self.base.load_market()
@@ -283,13 +285,26 @@ class LighterHedgeVenue:
             raise VenueError("lighter fetch_fills: exceeded page limit before cursor")
         ours = [t for t in raws if self._ours(t)]
         for t in ours:
-            if str(t.get("type") or "").lower() == "liquidation":
+            kind = str(t.get("type") or "").lower()
+            if kind == "liquidation":
                 self._liquidating = True
+            elif kind == SETTLEMENT:
+                self._settled = True
         ours.reverse()  # chronological order (oldest -> newest)
         fills = [self._fill(t) for t in ours]
         last = max((int(t["timestamp"]) for t in ours if t.get("timestamp")), default=None)
         next_cursor = f"ts:{last - 1}" if last is not None else cursor
         return fills, next_cursor
+
+    async def market_status(self) -> str:
+        """RH market status for the corporate-action gate; anything but `active` trips L3."""
+        if self._settled:
+            return SETTLEMENT
+        data = await self.base._get("/api/v1/orderBooks")
+        for ob in data.get("order_books") or []:
+            if ob.get("symbol") == self.market:
+                return str(ob.get("status") or "unknown")
+        return "missing"
 
     async def position(self, market: str) -> float:
         try:
@@ -408,6 +423,9 @@ class LighterHedgeVenue:
         client_str = str(raw_client) if raw_client not in (None, "", "0", 0) else ""
         core = self._by_coi.get(int(client_str)) if client_str.isdigit() else None
         fill_id = str(raw.get("trade_id_str") or raw["trade_id"])
+        if str(raw.get("type") or "").lower() == SETTLEMENT:  # delist at mark, no fee
+            return Fill(fill_id, str(core or client_str or SETTLEMENT), self.market, side,
+                        float(raw["price"]), float(raw["size"]), int(raw["timestamp"]) / 1000.0, 0.0)
         maker = bool(raw.get("is_maker_ask")) if ask else not bool(raw.get("is_maker_ask"))
         rate = float(raw.get("maker_fee" if maker else "taker_fee") or 0)
         usd = float(raw.get("usd_amount") or 0) or \

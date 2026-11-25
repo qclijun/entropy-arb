@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from entropy_arb.maker.core import Core  # noqa: E402
+from entropy_arb.maker.corporate import CorporateWatch  # noqa: E402
 from entropy_arb.maker.hedge import Hedger  # noqa: E402
 from entropy_arb.maker.ledger import Ledger  # noqa: E402
 from entropy_arb.maker.ratelimit import RateLimitedVenue  # noqa: E402
@@ -299,7 +300,7 @@ def test_core_spy_uses_hedge_unknown_settle_sec_and_reconciles_on_lost():
         "hedge": {"market": "SPY", "slip_bps": 5.0, "push_confirm_sec": 5.0,
                   "unknown_settle_sec": 5.0, "unwind_slip_bps": 15.0},
     }
-    core = Core(arcus, rh, led, cfg, clock=lambda: now, decider=decide, order_chain=True, boost_window=win)
+    core = Core(arcus, rh, led, cfg, clock=lambda: now, decider=decide, order_chain=True, boost_window=win, corporate=CorporateWatch.static())
     assert core.hedger.unknown_window_sec == 5.0
     assert core.hedger.reconcile_on_lost and core.hedger.dynamic_reduce_only
     asyncio.run(core.start())

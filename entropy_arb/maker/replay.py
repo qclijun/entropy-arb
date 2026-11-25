@@ -27,6 +27,7 @@ from typing import (Any, Awaitable, Callable, Dict, Iterable, List, Mapping,
                     NamedTuple, Optional, Tuple)
 
 from entropy_arb.cross import store as cross_store
+from entropy_arb.maker.corporate import CorporateWatch
 from entropy_arb.maker.config import load_maker_config, load_spy_config, spy_boost_window
 from entropy_arb.maker.core import Core, record_run
 from entropy_arb.maker.ledger import Ledger
@@ -195,7 +196,8 @@ async def replay_spy(cfg: Dict[str, Any], cfg_hash: str, arcus_depth: List[Depth
     now = events[0][0]
     core = Core(arcus, rh, ledger, cfg, clock=lambda: now, alert=alert,
                 decider=decide_spy, order_chain=True,
-                boost_window=boost_window or _ALL_DAYS_UTC)
+                boost_window=boost_window or _ALL_DAYS_UTC,
+                corporate=CorporateWatch.static(cfg["maker"]["market"]))
     record_run(ledger, now, cfg, cfg_hash)
     await core.start()
     trace: List[SpyStep] = []

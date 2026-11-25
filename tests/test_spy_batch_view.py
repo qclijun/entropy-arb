@@ -11,6 +11,7 @@ from entropy_arb.maker.batch_view import (  # noqa: E402
     derive_batch_view,
 )
 from entropy_arb.maker.core import Core  # noqa: E402
+from entropy_arb.maker.corporate import CorporateWatch  # noqa: E402
 from entropy_arb.maker.ledger import Ledger  # noqa: E402
 from entropy_arb.maker.sim import SimVenue  # noqa: E402
 from entropy_arb.maker.strategy_spy import decide as decide_spy  # noqa: E402
@@ -227,7 +228,7 @@ def test_restart_recovers_first_fill_ts_without_persisting_batch_events():
     led = Ledger(":memory:")
 
     core1 = Core(arcus, rh, led, CORE_CFG, clock=lambda: now, decider=decide_spy,
-                 order_chain=True, boost_window=OPEN_WIN)
+                 order_chain=True, boost_window=OPEN_WIN, corporate=CorporateWatch.static())
     asyncio.run(core1.start())
     asyncio.run(core1.step())
     assert len(arcus.open_orders("SPY-USD")) == 2
@@ -247,7 +248,7 @@ def test_restart_recovers_first_fill_ts_without_persisting_batch_events():
     arcus.set_depth("SPY-USD", _depth_row(700.0), ts=now)
     rh.set_depth("SPY", _depth_row(700.0, "0.4"), ts=now)
     core2 = Core(arcus, rh, led, CORE_CFG, clock=lambda: now, decider=decide_spy,
-                 order_chain=True, boost_window=OPEN_WIN)
+                 order_chain=True, boost_window=OPEN_WIN, corporate=CorporateWatch.static())
     asyncio.run(core2.start())
     assert core2.batch_view is not None
     assert core2.batch_view.first_fill_ts == 110.0
@@ -266,7 +267,7 @@ def test_core_batch_view_mismatch_trips_l2_and_cancels_quotes():
     rh.set_depth("SPY", _depth_row(700.0, "0.4"), ts=now)
     led = Ledger(":memory:")
     core = Core(arcus, rh, led, CORE_CFG, clock=lambda: now, decider=decide_spy,
-                order_chain=True, boost_window=OPEN_WIN)
+                order_chain=True, boost_window=OPEN_WIN, corporate=CorporateWatch.static())
     asyncio.run(core.start())
     asyncio.run(core.step())
     assert len(arcus.open_orders("SPY-USD")) == 2

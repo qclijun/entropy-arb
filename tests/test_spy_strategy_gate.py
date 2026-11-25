@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from entropy_arb.book import OrderBook  # noqa: E402
 from entropy_arb.maker.batch_view import BatchView  # noqa: E402
 from entropy_arb.maker.core import Core, StartupError  # noqa: E402
+from entropy_arb.maker.corporate import CorporateWatch  # noqa: E402
 from entropy_arb.maker.ledger import Ledger  # noqa: E402
 from entropy_arb.maker.loss import Leg, LossTracker, taipei_day_start  # noqa: E402
 from entropy_arb.maker.ratelimit import RateLimitedVenue  # noqa: E402
@@ -312,7 +313,7 @@ def test_core_reduce_only_daily_budget_recovers_next_taipei_day_and_campaign_dis
     rh.set_top("SPY", bid=700.0, ask=700.1, notional=1e6, ts=now)
     cfg = _spy_core_cfg(risk={"daily_loss_limit_usd": 20.0, "campaign_loss_limit_usd": 40.0})
     core = Core(arcus, rh, led, cfg, clock=lambda: now, decider=decide, order_chain=True,
-                boost_window=win)
+                boost_window=win, corporate=CorporateWatch.static())
     asyncio.run(core.start())
     asyncio.run(core.step())
     assert len(arcus.open_orders("SPY-USD")) == 2
@@ -362,7 +363,7 @@ def test_core_reduce_only_daily_budget_recovers_next_taipei_day_and_campaign_dis
     assert core.gate.level == L2 and core.disabled
 
     restarted = Core(arcus, rh, led, cfg, clock=lambda: now, decider=decide, order_chain=True,
-                     boost_window=win)
+                     boost_window=win, corporate=CorporateWatch.static())
     with pytest.raises(StartupError, match="unacknowledged"):
         asyncio.run(restarted.start())
 
@@ -379,7 +380,7 @@ def test_core_halt_blocks_hedges_allows_manual_cancel_and_uses_multipliers_and_p
     cfg = _spy_core_cfg(core={"passive_multiplier": 2.0, "hedge_multiplier": 1.0,
                               "reconcile_tol": 0.001, "reconcile_tol_hedge": 0.01})
     core = Core(arcus, rh, led, cfg, clock=lambda: now, decider=decide, order_chain=True,
-                boost_window=win)
+                boost_window=win, corporate=CorporateWatch.static())
     asyncio.run(core.start())
     asyncio.run(core.step())
 
@@ -427,7 +428,7 @@ def test_core_hold_expiry_taker_unwind_mixed_partial_fill_and_unknown_l2():
     rh.set_top("SPY", bid=700.0, ask=700.1, notional=1e6, ts=now)
     cfg = _spy_core_cfg(risk={"max_batch_hold_sec": 60.0}, lifecycle={"t_min_rest_sec": 1.0})
     core = Core(arcus, rh, led, cfg, clock=lambda: now, decider=decide, order_chain=True,
-                boost_window=win)
+                boost_window=win, corporate=CorporateWatch.static())
     asyncio.run(core.start())
     asyncio.run(core.step())
     # Partial fill of 0.5 on buy at t=100; at t=102 ask rises to 700.5 -> cancels ask & places mixed sell (0.5 + 1.427 = 1.927)
@@ -476,7 +477,7 @@ def test_core_hold_expiry_taker_unwind_mixed_partial_fill_and_unknown_l2():
     rh2.set_top("SPY", bid=700.0, ask=700.1, notional=1e6, ts=t2)
     arcus2.inject_unknown(executed=False)
     c2 = Core(arcus2, rh2, led2, _spy_core_cfg(), clock=lambda: t2, decider=decide,
-              order_chain=True, boost_window=win)
+              order_chain=True, boost_window=win, corporate=CorporateWatch.static())
     asyncio.run(c2.start())
     asyncio.run(c2.step())  # places unknown buy at t=100
     t2 = arcus2.now = rh2.now = 131.0

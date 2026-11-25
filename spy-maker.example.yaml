@@ -57,6 +57,13 @@ boost_window:                 # unverified -> no new opening (spec §10); fill i
   source: ""
   verified_at: ""
   sessions: []                # e.g. {tz: America/New_York, start: "09:30", end: "16:00", weekdays: [0,1,2,3,4], holidays: ["2026-11-26"]}
+corporate:                    # decision map 12: Arcus corporateActions calendar gate
+  refresh_sec: 60             # Arcus refreshes the calendar once a minute
+  max_age_sec: 300            # older (or unreadable) -> no new opening
+  market_holidays: ["2026-11-26", "2026-12-25", "2027-01-01", "2027-01-18", "2027-02-15",
+                    "2027-03-26", "2027-05-31", "2027-06-18", "2027-07-05", "2027-09-06",
+                    "2027-11-25", "2027-12-24"]   # NYSE full closures (prev-trading-day rule)
+  reviewed_action_ids: []     # split etc.: add the id only after the new RH market id passed admission
 loss:
   arcus_maker_fee_bps: 0      # Arcus SPY L0 maker
   arcus_exit_bps: 2.25        # Arcus SPY L0 taker exit

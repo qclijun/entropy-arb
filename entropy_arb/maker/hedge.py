@@ -131,12 +131,17 @@ class Hedger:
         self._pending = None
         return True
 
-    async def step(self, target: float, **note: Any) -> None:
-        """Move this venue's booked position toward `target`; `note` is logged on the intent."""
+    async def step(self, target: Optional[float], **note: Any) -> None:
+        """Move this venue's booked position toward `target`; `note` is logged on the intent.
+
+        `target=None` books fills and settles an IOC already out, but sends nothing.
+        """
         await self._pull()
         if self._lost_reconcile_coid is not None and not await self._reconcile_after_lost():
             return
         if self._pending and not await self._settle():
+            return
+        if target is None:
             return
         book, meta = self.venue.book(self.market), self.venue.meta(self.market)
         mid = book.mid()

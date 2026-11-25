@@ -46,6 +46,7 @@ class Observation:
     passive_unknown_sec: float = 0.0    # age of oldest UNKNOWN passive order
     batch_hold_sec: float = 0.0         # elapsed time from batch first_fill_ts
     has_position: bool = False
+    force_exit: bool = False            # corporate-action window opened: same as hold expiry
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,7 @@ class RiskGate:
             "arcus_unknown_l2": _Trigger(L2, float("inf")),
             "batch_hold_expired": _Trigger(REDUCE_ONLY, 0.0),
             "batch_hold_l3": _Trigger(L3, float("inf")),
+            "corporate_event": _Trigger(L3, float("inf")),  # latched by the core; manual clear
         }
         self._mids: Dict[str, Deque[Tuple[float, float]]] = {"ondo": deque(), "hedge": deque()}
         self._basis: Deque[Tuple[float, float]] = deque()
@@ -225,7 +227,8 @@ class RiskGate:
                       o.passive_unknown_sec, unk_l2, now, out)
             max_hold = c.get("max_batch_hold_sec")
             hold_lim = float(max_hold) if max_hold is not None else float("nan")
-            hold_hit = math.isfinite(hold_lim) and hold_lim > 0 and o.batch_hold_sec >= hold_lim
+            hold_hit = o.force_exit or (math.isfinite(hold_lim) and hold_lim > 0
+                                        and o.batch_hold_sec >= hold_lim)
             self._set("batch_hold_expired", hold_hit, o.batch_hold_sec,
                       hold_lim if math.isfinite(hold_lim) else 0.0, now, out)
             if self._t["batch_hold_expired"].active and o.has_position:

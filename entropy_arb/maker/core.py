@@ -57,6 +57,7 @@ from entropy_arb.maker.loss import Leg, Loss, LossTracker
 from entropy_arb.maker.risk import HALT, L1, L2, L3, NAMES, Change, Observation, RiskGate
 from entropy_arb.maker.strategy import Desired, Snapshot, book_stale, decide, decide_unwind
 from entropy_arb.maker.venue import Fill, Venue, VenueError
+from entropy_arb.maker.corporate import CorporateWatch
 from entropy_arb.maker.window import BoostWindow, Weekend
 
 
@@ -94,7 +95,8 @@ class Core:
                  boost_window: Optional[BoostWindow] = None,
                  loss_period: Optional[str] = None,
                  campaign_id: Optional[str] = None,
-                 reduce_only_mode: Optional[bool] = None) -> None:
+                 reduce_only_mode: Optional[bool] = None,
+                 corporate: Optional[CorporateWatch] = None) -> None:
         self.venue, self.hedge_venue = venue, hedge_venue
         self.ledger, self.cfg, self.clock = ledger, cfg, clock
         self.market = cfg["maker"]["market"]
@@ -102,6 +104,8 @@ class Core:
         self._order_chain = order_chain
         self._reduce_only_mode = order_chain if reduce_only_mode is None else reduce_only_mode
         self.boost_window = boost_window
+        self.corporate = corporate  # SPY: no calendar -> no opening
+        self._corp_block: Optional[str] = None  # last logged opening block
         self._passive_mult = float(cfg["core"].get("passive_multiplier", 1.0))
         self._hedge_mult = float(cfg["core"].get("hedge_multiplier", 1.0))
         instance = cfg["maker"]["instance"]
@@ -300,6 +304,8 @@ class Core:
         await self._expire_pushes()
         adjusted = False
         now, wk = self.clock(), self.weekend
+        if self.corporate is not None:
+            await self._corporate_check(now)
         closing = wk is not None and now >= wk.close_ts
         forced = wk is not None and wk.monday_ioc(now)
         confirming = closing and not self._close_ok and wk is not None and now < wk.check_ts
@@ -348,7 +354,9 @@ class Core:
             batch_id = self._current_batch_id()
             if batch_id is not None:
                 note["batch_id"] = batch_id
-        hedge_target = -exposure * (self._passive_mult / self._hedge_mult)
+        hedge_target: Optional[float] = -exposure * (self._passive_mult / self._hedge_mult)
+        if self._corporate_tripped:
+            hedge_target = None  # the RH leg is settling or gone: book only, never re-hedge it
         await self.hedger.step(hedge_target, **note)
         pos = self.ledger.inventory(self.market, self.venue.name)
         if self.batch_tracker is not None:
@@ -360,6 +368,13 @@ class Core:
             )
         boost_open = (self.boost_window.is_open(now) if self.boost_window is not None
                       else (None if self._reduce_only_mode else True))
+        if self._reduce_only_mode:
+            block = self.corporate.opening_block(now) if self.corporate is not None else "calendar_missing"
+            if block != self._corp_block:
+                self._corp_block = block
+                self.ledger.append("corporate_block", ts=now, market=self.market, reason=block)
+            if block is not None:
+                boost_open = False  # same path as an empty sampled parameter: reduce only
         daily_lim = float(self.cfg["risk"].get("daily_loss_limit_usd",
                                                self.cfg["risk"].get("weekly_loss_usd", 0.0)))
         camp_lim = float(self.cfg["risk"].get("campaign_loss_limit_usd",
@@ -485,6 +500,66 @@ class Core:
         await self._send(f"[window] {self.cfg['maker']['instance']} {self.market}: "
                          f"weekend not opened: {reason}", now)
 
+    @property
+    def _corporate_tripped(self) -> bool:
+        return ("corporate_event", L3) in self.gate.active()
+
+    def _held(self) -> bool:
+        return (abs(self.ledger.inventory(self.market, self.venue.name))
+                >= self.venue.meta(self.market).qty_step / 2
+                or abs(self._hedge_pos()) >= self.hedge_venue.meta(self.hedger.market).qty_step / 2)
+
+    async def _corporate_check(self, now: float) -> None:
+        """Refresh the calendar, rescale Arcus splits, latch L3 on a cross-event."""
+        assert self.corporate is not None
+        await self.corporate.refresh(now)
+        reason = None
+        for a in self.corporate.new_splits(now):
+            assert a.ratio is not None and a.split_ts is not None
+            pre, post_fills = self._split_basis(a.split_ts)
+            if abs(pre) < self.venue.meta(self.market).qty_step / 2:
+                continue
+            reason = f"arcus_split:{a.id}"  # applied while holding: a cross-event by itself
+            pos = self.ledger.inventory(self.market, self.venue.name)
+            # target = old shares x ratio + fills since (already new units); a periodic
+            # reconcile may have absorbed part of the jump, so book only what is left
+            delta = pre * a.ratio + post_fills - pos
+            # qty-only event: no cash flow, so no PnL (price / ratio comes with the venue's mark)
+            self.ledger.append("reconcile_adjust", ts=now, market=self.market, venue=self.venue.name,
+                               source="arcus_split", action_id=a.id, version=a.version,
+                               ratio=a.ratio, side="buy" if delta >= 0 else "sell", qty=abs(delta),
+                               deviation=delta, booked=pos, venue_position=pos * a.ratio,
+                               hedge_market=self.hedger.market)
+        reason = self.corporate.cross_event(self._held()) or reason
+        if reason is not None and not self._corporate_tripped:
+            await self._report([self.gate.trip("corporate_event", 1.0, 0.0, now)])
+            self.ledger.append("corporate_event", ts=now, market=self.market, reason=reason,
+                               rh_status=self.corporate.rh_status)
+
+    def _split_basis(self, split_ts: float) -> Tuple[float, float]:
+        """(position booked before the split, fills booked since) on the passive venue."""
+        pre = post = 0.0
+        for e in self.ledger.events():
+            if e["kind"] not in ("fill", "reconcile_adjust") or e.get("venue") != self.venue.name \
+                    or e.get("market") != self.market:
+                continue
+            q = float(e["qty"]) * (1 if e["side"] == "buy" else -1)
+            if float(e["ts"]) < split_ts:
+                pre += q
+            elif e["kind"] == "fill":
+                post += q
+        return pre, post
+
+    def _split_factor(self) -> float:
+        """Arcus shares per RH share from splits booked while this RH market held a leg."""
+        # shortcut: keyed on the hedge market name; a reviewed new RH market id must get a new
+        # name in config (decision 12), otherwise old split factors would carry over
+        factor = 1.0
+        for e in self.ledger.events("reconcile_adjust"):
+            if e.get("source") == "arcus_split" and e.get("hedge_market") == self.hedger.market:
+                factor *= float(e["ratio"])
+        return factor
+
     def _hedge_pos(self) -> float:
         return self.ledger.inventory(self.hedger.market, self.hedge_venue.name)
 
@@ -534,8 +609,11 @@ class Core:
             return  # position, mid or a resting quote not settled yet: wait a step
         tradable = self.hedger.tradable
         sunday = self.weekend is not None and self.weekend.no_sunday_taker(self.clock())
-        keep_hedged = sunday or not tradable  # only shed the unhedged excess
+        corp = self._corporate_tripped
+        keep_hedged = sunday or not tradable or corp  # only shed the unhedged excess
         target = -self._hedge_pos() * (self._hedge_mult / self._passive_mult) if keep_hedged else 0.0
+        if corp:
+            target *= self._split_factor()  # Arcus shares were rescaled, the RH leg was not
         pos = self.ledger.inventory(self.market, self.venue.name)
         target = min(max(target, min(0.0, pos)), max(0.0, pos))  # only ever reduce
         if target != self._close_target:
@@ -559,6 +637,8 @@ class Core:
         hold_sec = (max(0.0, now - self.batch_view.first_fill_ts)
                     if (self.batch_view and self.batch_view.first_fill_ts is not None) else 0.0)
         has_pos = abs(self.ledger.inventory(self.market, self.venue.name)) >= self.venue.meta(self.market).qty_step / 2
+        # an event window opening is treated as reaching max_batch_hold_sec (decision 12)
+        force_exit = has_pos and self.corporate is not None and self.corporate.exit_window(now)
         return Observation(
             now=now, ondo_book_ts=ondo_book.alive_ts, ondo_mid=ondo_mid, hedge_mid=hedge_mid,
             ondo_down_since=self.venue.disconnected_at(),
@@ -572,7 +652,8 @@ class Core:
             total_loss=loss.campaign_loss if self._reduce_only_mode else loss.total_loss,
             passive_unknown_sec=self.lifecycle.oldest_unknown_age(),
             batch_hold_sec=hold_sec,
-            has_position=has_pos)
+            has_position=has_pos,
+            force_exit=force_exit)
 
     async def _report(self, changes: List[Change]) -> None:
         for c in changes:

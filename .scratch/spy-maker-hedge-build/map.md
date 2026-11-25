@@ -32,6 +32,7 @@ Label: wayfinder:map
 - [Arcus 适配层与场所契约测试套件](issues/04-arcus-adapter-contract-tests.md)：实现 `entropy_arb/maker/venue_arcus.py`（Ed25519 Scheme 1/2 签名、200/202/UNKNOWN 下单分类、202 非终态撤单、`clientId` 映射与历史回退、微秒分页重叠去重、WS `sequenceNumber` 去重与 `dead-man` 心跳，禁用改单）及共享四适配层契约套件 `tests/test_venue_contract.py`；`test_venue_contract.py` + `test_spy_*.py` + `test_maker_*.py` 346 passed, 1 skipped，`mypy` 0 errors，Ondo/Lighter/Sim 未修改。
 - [RH 对冲器定案改造（LOST 先对账）](issues/05-hedge-lost-reconcile.md)：`Hedger` 在 IOC 判 LOST 后先查 RH 仓位、落 `reconcile_adjust`（`source=hedge_lost`、`coid`、`deviation`）再放行发单；部分成交等新盘口按新差额重发；按真实仓位动态 reduce-only；`LighterHedgeVenue.from_rh_env`（RH base URL/WS/chain ID 覆盖，60 笔/分）；SPY 配置新增 `rate_limit` 与 `hedge.unknown_settle_sec`；全量 434 passed, 1 skipped，Ondo/Lighter 测试未改。
 - [采样参数定稿与配置落盘](issues/06-params-and-config.md)：六项采样值并入 SPY 配置并带 `provenance`；`decide` 对任一为空拒绝开仓；`boost_window` 配置段（未核实即关闭）；`unattributed_loss_usd` 入资金缩放。**加成窗口真实时段未核实**（Arcus 公开文档无活动页），待人工补。469 passed。
+- [公司行动与结算事件窗口门禁](issues/13-corporate-action-gate.md)：`corporate.py` 读 Arcus `corporateActions` 与 RH 市场状态；日历缺失、过期或无效即不开仓；除息前一交易日 09:30 至除息日 10:00 ET 禁开，拆股类事件禁开到人工复核；窗口起点复用持有到期收尾；持仓中跨事件锁存 L3 `corporate_event`，对冲冻结，Arcus 减到 RH 剩余腿；RH 结算按 mark、0 费入账，Arcus 拆股记 `reconcile_adjust`（无 PnL）。494 passed。
 ## Not yet specified
 
 - 加成窗口的真实时段与计分口径对开仓时段的约束，等[采样票](../spy-maker-hedge/issues/11-task-spy-depth-sampling.md)与补证结果再定，可能新增一张「窗口与参数落盘」票。

@@ -27,6 +27,7 @@ risk: {t_cool_sec: 60, arcus_push_gap_sec: 10, hedge_push_gap_sec: 5, n_err: 3,
 provenance: {source: spy-maker.params.yaml, max_opening_wear_usd: a, max_batch_hold_sec: b,
              min_reprice_bps: c, t_min_rest_sec: d, vol_1m_bps: e, basis_dev_bps: f}
 boost_window: {verified: false, source: "", verified_at: "", sessions: []}
+corporate: {refresh_sec: 60, max_age_sec: 300, market_holidays: ["2026-11-26"], reviewed_action_ids: []}
 loss: {arcus_maker_fee_bps: 0, arcus_exit_bps: 2.25, hedge_exit_bps: 0}
 rate_limit: {arcus_per_sec: 10, rh_per_sec: 1.0, pause_sec: 5}
 sim: {qty_step: 0.001, min_qty: 0.001, min_notional_usd: 5, price_tick: 0.01}
@@ -51,7 +52,7 @@ def test_example_yaml_loads_and_hash_is_stable_across_formatting():
     assert good["risk"]["daily_loss_limit_usd"] == 20
     _, h2 = load_spy_config(write(GOOD.replace("size_usd: 2000", "size_usd:   2000")))
     assert h1 == h2 and h != h1  # provenance text differs
-    skip = ("provenance", "maker", "replay")  # provenance text and resolved paths differ
+    skip = ("provenance", "maker", "replay", "corporate")  # provenance text and resolved paths differ
     assert {k: v for k, v in cfg.items() if k not in skip} == \
         {k: v for k, v in good.items() if k not in skip}
     _, h3 = load_spy_config(write(GOOD.replace("size_usd: 2000", "size_usd: 2001")))
@@ -147,3 +148,22 @@ def test_boost_window_fails_closed_until_verified_with_record():
                 verified.replace("weekdays: [0, 1, 2, 3, 4]", "weekdays: [true]")):
         with pytest.raises(ConfigError):
             load_spy_config(write(bad))
+
+
+@pytest.mark.parametrize("old, new", [
+    ("max_age_sec: 300", "max_age_sec: 30"),
+    ("refresh_sec: 60", "refresh_sec: 0"),
+    ('market_holidays: ["2026-11-26"]', 'market_holidays: ["Nov 26"]'),
+    ('market_holidays: ["2026-11-26"]', "market_holidays: [2026-11-26]"),
+    ("reviewed_action_ids: []", 'reviewed_action_ids: [""]'),
+])
+def test_spy_corporate_section_is_validated(old, new):
+    with pytest.raises(ConfigError):
+        load_spy_config(write(GOOD.replace(old, new)))
+
+
+def test_spy_corporate_watch_built_from_config():
+    from entropy_arb.maker.config import spy_corporate_watch
+    cfg, _ = load_spy_config(os.path.join(ROOT, "spy-maker.example.yaml"))
+    w = spy_corporate_watch(cfg, None, None)
+    assert w.market == "SPY-USD" and "2026-12-25" in w.holidays and w.max_age_sec == 300

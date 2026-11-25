@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import yaml
 
 from entropy_arb.config import ConfigError, _resolve_data_path, _validate
+from entropy_arb.maker.corporate import CorporateWatch
 from entropy_arb.maker.strategy_spy import SAMPLED_PARAMS
 from entropy_arb.maker.window import (CASH_CLOSE, CASH_OPEN, CHECK_BEFORE_SWITCH_SEC, BoostSession,
                                       BoostWindow, parse_hhmm)
@@ -68,6 +69,9 @@ SPY_SCHEMA: Dict[str, Any] = {
     "provenance": {"source": str, **{k: str for k in SAMPLED_PARAMS}},
     # boost-window sessions; opening stays closed until verified with a source
     "boost_window": {"verified": bool, "source": str, "verified_at": str, "sessions": list},
+    # corporate-action gate (decision 12): calendar freshness, exchange holidays, reviewed events
+    "corporate": {"refresh_sec": float, "max_age_sec": float, "market_holidays": list,
+                  "reviewed_action_ids": list},
     "loss": {"arcus_maker_fee_bps": float, "arcus_exit_bps": float, "hedge_exit_bps": float},
     "rate_limit": {"arcus_per_sec": float, "rh_per_sec": float, "pause_sec": float},
     "sim": {"qty_step": float, "min_qty": float, "min_notional_usd": float, "price_tick": float},
@@ -163,6 +167,7 @@ def load_spy_config(path: str) -> Tuple[Dict[str, Any], str]:
         if not v.strip():
             raise ConfigError(f"provenance.{k} must record its source / sampling window")
     _check_boost_window(raw["boost_window"])
+    _check_corporate(raw["corporate"])
     if raw["hedge"]["unknown_settle_sec"] <= 0 or not math.isfinite(raw["hedge"]["unknown_settle_sec"]):
         raise ConfigError("hedge.unknown_settle_sec must be positive")
     rl = raw["rate_limit"]
@@ -214,3 +219,26 @@ def spy_boost_window(cfg: Dict[str, Any]) -> BoostWindow:
     """The configured boost window; closed for opening unless verified."""
     w = cfg["boost_window"]
     return BoostWindow(tuple(_session(s) for s in w["sessions"]), verified=w["verified"])
+
+
+def _check_corporate(c: Dict[str, Any]) -> None:
+    if not (math.isfinite(c["refresh_sec"]) and c["refresh_sec"] > 0
+            and math.isfinite(c["max_age_sec"]) and c["max_age_sec"] > c["refresh_sec"]):
+        raise ConfigError("corporate: need 0 < refresh_sec < max_age_sec (finite)")
+    for key in ("market_holidays", "reviewed_action_ids"):
+        if not isinstance(c[key], list) or not all(isinstance(v, str) and v.strip() for v in c[key]):
+            raise ConfigError(f"corporate.{key} must be a list of quoted strings, got {c[key]!r}")
+    try:
+        for h in c["market_holidays"]:
+            dt.date.fromisoformat(h)
+    except ValueError as exc:
+        raise ConfigError(f"corporate.market_holidays: {exc}") from exc
+
+
+def spy_corporate_watch(cfg: Dict[str, Any], fetch_actions: Any, fetch_rh_status: Any) -> CorporateWatch:
+    """The corporate-action gate for the live Arcus / RH adapters' read-only calls."""
+    c = cfg["corporate"]
+    return CorporateWatch(fetch_actions, fetch_rh_status, market=cfg["maker"]["market"],
+                          holidays=frozenset(c["market_holidays"]),
+                          reviewed_ids=frozenset(c["reviewed_action_ids"]),
+                          refresh_sec=c["refresh_sec"], max_age_sec=c["max_age_sec"])

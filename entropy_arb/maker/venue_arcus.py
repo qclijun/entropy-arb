@@ -422,6 +422,11 @@ class ArcusRest:
         _, data = await self._request("GET", path)
         return data
 
+    async def corporate_actions(self, market: str) -> Dict[str, Any]:
+        """Public, read-only: the market's splits and dividends (refreshed by Arcus each minute)."""
+        _, data = await self._request("GET", f"/v1/corporateActions/{urllib.parse.quote(market)}")
+        return data
+
     async def place_order(self, body: Mapping[str, Any], ts_ns: int, sig: str) -> Tuple[int, Dict[str, Any]]:
         return await self._post_signed("/v1/placeOrder", body, ts_ns, sig)
 
@@ -891,6 +896,9 @@ class ArcusVenue:
             side = str(p.get("side") or "").upper()
             return -abs(size) if side == "SHORT" else abs(size)
         return 0.0
+
+    async def corporate_actions(self) -> Dict[str, Any]:
+        return await self.rest.corporate_actions(self.market)
 
     async def margin_ratio(self) -> float:
         acc = await self.rest.get_account()
