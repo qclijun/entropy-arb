@@ -11,7 +11,7 @@ Label: wayfinder:map
 ## Notes
 
 - 本图是执行图，覆盖 wayfinder 的「只决策不实施」默认：票产出代码、测试与运行记录，而不是决策。决策一律回[决策图](../spy-maker-hedge/map.md)，不在这里重新讨论。
-- 前置：决策图的[决定验证门槛与最终规格结构](../spy-maker-hedge/issues/09-decide-validation-spec.md)与[SPY 双所只读盘口与成交采样](../spy-maker-hedge/issues/11-task-spy-depth-sampling.md)关闭后，本图才全速推进；仍可先做的只有补证与账户核验。
+- 前置已满足（2026-11-25）：决策图全部关闭，规格见 [`docs/strategies/spy-maker-hedge-spec.md`](../../docs/strategies/spy-maker-hedge-spec.md)；执行票以规格为准。
 - 每会话至多完成一张票；完成后跑相关测试并把结果写进票里。代码改动走 `code-review`，涉及公共核心的改动要说明 Ondo 行为是否变化。
 - 核心扩展一律加在 `entropy_arb/maker`，不复制核心；Ondo、Lighter、模拟器现有测试必须保持全绿，任何行为变化要单独举证。
 - 交易参数只有在配置齐备时才允许开仓：磨损上限、持有时限、改价参数、波动/基差阈值、加成窗口为空即拒绝开仓。

@@ -4,6 +4,7 @@
 
 - 参数：`capital.side_usd` 由配置给出（基准 $1,000 时：每侧 `size_usd` $2,000、`pos_cap_usd` $2,000、日预算 $20、活动预算 $150、未对冲 $500/10s，金额按 side_usd/1000 同比缩放）；`margin_l2` 60% 不缩放。
 - 两所各备 `side_usd` 资金；RH 的 SPY 默认初始保证金率 50%，开仓前把杠杆调到使满仓占用 ≤ 40%；所有人工恢复按重启七步执行。
+- 停止条件按[规格](../../../docs/strategies/spy-maker-hedge-spec.md) 8.4（含 `unattributed_loss_usd` $3 @ base $1,000）。
 - 运行后出周报：净交易损失、费用、资金费、未兑现积分分别呈现。
 
 **Blocked by:** 10, 11
