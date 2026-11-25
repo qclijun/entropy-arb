@@ -16,3 +16,15 @@ def test_spy_params_are_all_set():
     for section, keys in KEYS.items():
         for k in keys:
             assert isinstance(cfg[section][k], (int, float)) and cfg[section][k] > 0, (section, k)
+
+
+def test_example_config_matches_sampled_params_and_records_provenance():
+    with open(os.path.join(ROOT, "spy-maker.params.yaml")) as f:
+        params = yaml.safe_load(f)
+    with open(os.path.join(ROOT, "spy-maker.example.yaml")) as f:
+        example = yaml.safe_load(f)
+    for section, keys in KEYS.items():
+        for k in keys:
+            assert example[section][k] == params[section][k], (section, k)
+            if section != "capital":
+                assert example["provenance"][k].strip(), k

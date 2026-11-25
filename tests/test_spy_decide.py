@@ -15,6 +15,7 @@ RH_META = MarketMeta(qty_step=0.01, min_notional=10.0, price_tick=0.01, min_qty=
 CFG = {
     "size_usd": 2000.0, "pos_cap_usd": 2000.0, "t_stale_book_sec": 5.0,
     "max_opening_wear_usd": 10.0, "max_batch_hold_sec": 900.0,
+    "min_reprice_bps": 2.0, "t_min_rest_sec": 60.0, "vol_1m_bps": 24.0, "basis_dev_bps": 10.0,
     "arcus_maker_fee_bps": 0.0, "arcus_taker_fee_bps": 2.25, "rh_taker_fee_bps": 0.0,
 }
 BIDS = {714.60: 10.0, 714.50: 10.0}

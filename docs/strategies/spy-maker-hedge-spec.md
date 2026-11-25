@@ -174,7 +174,7 @@ new_opening_part_allowed = estimated_wear_usd <= max_opening_wear_usd
 
 ## 9. 参数总表
 
-美元金额按 `capital.base_usd` = $1,000 写，加载时乘 `capital.side_usd / base_usd`（`entropy_arb/maker/config.py` 的 `CAPITAL_SCALED`；SPY 新增的美元键在执行图 06 加入）。比例、bps、秒数不缩放。采样定值在仓库根 `spy-maker.params.yaml`。任何必填项为空即拒绝开仓。
+美元金额按 `capital.base_usd` = $1,000 写，加载时乘 `capital.side_usd / base_usd`（`entropy_arb/maker/config.py` 的 `SPY_CAPITAL_SCALED`：仓位、告警、日/活动预算、`max_opening_wear_usd`、`unattributed_loss_usd`）。比例、bps、秒数不缩放。采样定值在仓库根 `spy-maker.params.yaml`，并入 SPY 配置后每项来源与采样时段记在 `provenance` 段。任何必填项为空即拒绝开仓：配置加载拒绝空值或非正值，`strategy_spy.decide` 对 `SAMPLED_PARAMS` 任一缺失时只保留可核验的减仓量。
 
 | 参数 | 值（base $1,000） | 缩放 | 来源 |
 | --- | --- | --- | --- |
@@ -200,11 +200,11 @@ new_opening_part_allowed = estimated_wear_usd <= max_opening_wear_usd
 | RH 限频 | 60 笔/分钟 sendTx | 否 | 07 |
 | RH backoff 与排队 | 回放门内定 | — | 07 |
 | 公司行动禁开窗口 | 普通除息 T−1 09:30 ET 至 T 10:00 ET | 否 | 12 |
-| 加成窗口时段与计分口径 | 未核实，未核实不开仓 | — | 05、执行图 06 |
+| 加成窗口时段与计分口径 | 未核实，未核实不开仓（配置 `boost_window.verified: false`；置 true 须同时填 `source`、`verified_at` 与时段） | — | 05、执行图 06 |
 
 ## 10. 未定与重开条件
 
-- **加成窗口的真实时段与计分口径**：未核实前不开新仓（执行图 06）。
+- **加成窗口的真实时段与计分口径**：未核实前不开新仓。执行图 06 已接好 `boost_window` 配置（时区、时段、工作日、假日，未核实即关闭）；Arcus 公开文档查无加成活动页（2026-11-25），核实来源待人工补。
 - **RH 限频 backoff 与排队数值**：回放门内定（执行图 07）。
 - **U8、U10**：Arcus 盘外 oracle 来源、USDG 赎回；扩规模前重开。
 - **扩规模、调参、周报自动化**：机制验证结果出来后再判断，本图终点不含。

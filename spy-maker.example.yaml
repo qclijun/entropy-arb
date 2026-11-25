@@ -43,6 +43,20 @@ risk:
   campaign_loss_limit_usd: 150
   max_opening_wear_usd: 2.0   # spy-maker.params.yaml
   max_batch_hold_sec: 900     # spy-maker.params.yaml
+  unattributed_loss_usd: 3    # spec §6: unattributed net trading loss alarm
+provenance:                   # every sampled value: source and the sample it rests on
+  source: spy-maker.params.yaml (decision map ticket 11, user confirmed 2026-11-25)
+  max_opening_wear_usd: "depth-wear $2k 4-fill, bucket-top p99 $1.24 / max $1.42, RTH 2026-11-24 (776 min)"
+  max_batch_hold_sec: "basis-crossing median interval p90, 14 days to 2026-11-24 (9 min); 2026-11-08..15 12 min"
+  min_reprice_bps: "Arcus |1m move| p50 1.1 bps, 14 days to 2026-11-24"
+  t_min_rest_sec: "2 bps reprice interval p50 2 min, 14 days to 2026-11-24"
+  vol_1m_bps: "Arcus |1m move| p99.5 RTH 23.9 bps, 14 days to 2026-11-24"
+  basis_dev_bps: "|basis - median| p99.5: 2026-11-08..15 9.3 bps, 14 days 5.0 bps"
+boost_window:                 # unverified -> no new opening (spec §10); fill in once verified
+  verified: false
+  source: ""
+  verified_at: ""
+  sessions: []                # e.g. {tz: America/New_York, start: "09:30", end: "16:00", weekdays: [0,1,2,3,4], holidays: ["2026-11-26"]}
 loss:
   arcus_maker_fee_bps: 0      # Arcus SPY L0 maker
   arcus_exit_bps: 2.25        # Arcus SPY L0 taker exit

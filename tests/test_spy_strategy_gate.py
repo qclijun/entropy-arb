@@ -185,6 +185,7 @@ RH_META = MarketMeta(qty_step=0.01, min_notional=10.0, price_tick=0.01, min_qty=
 SPY_STRAT_CFG = {
     "size_usd": 200.0, "pos_cap_usd": 400.0, "t_stale_book_sec": 5.0,
     "max_opening_wear_usd": 2.0, "max_batch_hold_sec": 900.0,
+    "min_reprice_bps": 2.0, "t_min_rest_sec": 60.0, "vol_1m_bps": 24.0, "basis_dev_bps": 10.0,
     "arcus_maker_fee_bps": 0.0, "arcus_taker_fee_bps": 2.25, "rh_taker_fee_bps": 0.0,
     "passive_multiplier": 1.0, "hedge_multiplier": 1.0,
 }
@@ -496,3 +497,32 @@ def test_core_hold_expiry_taker_unwind_mixed_partial_fill_and_unknown_l2():
 
 
 
+
+
+@pytest.mark.parametrize("key", ["max_opening_wear_usd", "max_batch_hold_sec", "min_reprice_bps",
+                                 "t_min_rest_sec", "vol_1m_bps", "basis_dev_bps"])
+@pytest.mark.parametrize("bad", [None, "drop", 0.0, float("nan")])
+def test_any_sampled_param_empty_blocks_opening_but_keeps_close(key, bad):
+    ab = _book({100.0: 20.0}, {100.1: 20.0})
+    bv_long = BatchView("buy", 1.0, 1.0, 1.0, 90.0, "b1", 0.0, 0.0, 0.0, 0.0, True, False)
+    snap = Snapshot(
+        book=ab, meta=SPY_META, now=100.0, position=1.0, batch_view=bv_long,
+        hedge_book=_book({100.0: 20.0}, {100.1: 20.0}), hedge_meta=RH_META, risk_level=L0,
+        daily_budget_left=20.0, campaign_budget_left=150.0, boost_window_open=True,
+    )
+    assert decide(snap, SPY_STRAT_CFG).ask.open_qty > 0
+    cfg = {k: v for k, v in SPY_STRAT_CFG.items() if k != key}
+    if bad != "drop":
+        cfg[key] = bad
+    assert decide(snap, cfg) == Desired(
+        ask=Quote(100.1, 1.0, reduce_only=False, is_reducing=True, open_qty=0.0),
+    )
+
+
+def test_core_strategy_cfg_carries_all_sampled_params():
+    venue, hedge = SimVenue({"SPY-USD": SPY_META}), SimVenue({"SPY": RH_META}, name="lighter-rh")
+    core = Core(venue, hedge, Ledger(":memory:"), _spy_core_cfg(), clock=lambda: 0.0,
+                decider=decide, order_chain=True, reduce_only_mode=True)
+    got = core._strategy_cfg()
+    assert (got["min_reprice_bps"], got["t_min_rest_sec"], got["vol_1m_bps"],
+            got["basis_dev_bps"], got["max_batch_hold_sec"]) == (2.0, 60.0, 24.0, 10.0, 900.0)

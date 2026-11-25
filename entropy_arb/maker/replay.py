@@ -27,7 +27,7 @@ from typing import (Any, Awaitable, Callable, Dict, Iterable, List, Mapping,
                     NamedTuple, Optional, Tuple)
 
 from entropy_arb.cross import store as cross_store
-from entropy_arb.maker.config import load_maker_config, load_spy_config
+from entropy_arb.maker.config import load_maker_config, load_spy_config, spy_boost_window
 from entropy_arb.maker.core import Core, record_run
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.risk import L0, NAMES
@@ -367,7 +367,12 @@ def _run_spy(a: argparse.Namespace) -> None:
     rh_depth = load_spy_depth(r["depth_csv"], "rh", start - 120, end)
     trades = load_trades(r["trades_csv"], start, end)
     ledger = Ledger(cfg["maker"]["ledger"])
-    trace = asyncio.run(replay_spy(cfg, cfg_hash, arcus_depth, trades, ledger, rh_depth))
+    window = spy_boost_window(cfg)
+    if not window.verified:
+        # simulation only: live opening stays closed until boost_window is verified
+        print("boost_window unverified: replay assumes it always open", file=sys.stderr)
+    trace = asyncio.run(replay_spy(cfg, cfg_hash, arcus_depth, trades, ledger, rh_depth,
+                                   boost_window=window if window.verified else None))
     if not trace:
         sys.exit("no spy replay input in the window")
     mismatch = max(max(abs(st.arcus_booked - st.arcus_venue), abs(st.hedge_booked - st.hedge_venue))

@@ -10,6 +10,9 @@ from entropy_arb.maker.strategy import Desired, Quote, Snapshot, _others, book_s
 
 _EPS = 1e-9
 _REQ_FEES = ("arcus_maker_fee_bps", "arcus_taker_fee_bps", "rh_taker_fee_bps")
+# sampled values (spy-maker.params.yaml); any missing or non-positive one blocks opening
+SAMPLED_PARAMS = ("max_opening_wear_usd", "max_batch_hold_sec", "min_reprice_bps",
+                  "t_min_rest_sec", "vol_1m_bps", "basis_dev_bps")
 
 
 def _finite(val: Any) -> Optional[float]:
@@ -196,8 +199,7 @@ def decide(snap: Snapshot, cfg: Mapping[str, Any]) -> Desired:
     d_left = _finite(snap.daily_budget_left)
     c_left = _finite(snap.campaign_budget_left)
     avail = min(d_left, c_left) if (d_left is not None and c_left is not None) else None
-    max_hold = _finite(cfg.get("max_batch_hold_sec"))
-    hold_ok = max_hold is not None and max_hold > 0
+    params_ok = all((_finite(cfg.get(k)) or 0.0) > 0 for k in SAMPLED_PARAMS)
     first_ts_ok = abs(snap.position) <= _EPS or (
         snap.batch_view is not None and snap.batch_view.first_fill_ts is not None
     )
@@ -205,7 +207,7 @@ def decide(snap: Snapshot, cfg: Mapping[str, Any]) -> Desired:
         snap.risk_level == L0
         and snap.boost_window_open is True
         and snap.valuation_known is True
-        and hold_ok
+        and params_ok
         and first_ts_ok
         and avail is not None
         and avail > 0

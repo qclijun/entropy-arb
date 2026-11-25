@@ -1,16 +1,20 @@
 """Maker config: strict YAML schema, every key required (no silent defaults)."""
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import math
 import os
 from typing import Any, Dict, Tuple
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
 from entropy_arb.config import ConfigError, _resolve_data_path, _validate
-from entropy_arb.maker.window import CASH_CLOSE, CASH_OPEN, CHECK_BEFORE_SWITCH_SEC, parse_hhmm
+from entropy_arb.maker.strategy_spy import SAMPLED_PARAMS
+from entropy_arb.maker.window import (CASH_CLOSE, CASH_OPEN, CHECK_BEFORE_SWITCH_SEC, BoostSession,
+                                      BoostWindow, parse_hhmm)
 
 SCHEMA: Dict[str, Any] = {
     "maker": {"instance": str, "market": str, "ledger": str},
@@ -58,7 +62,12 @@ SPY_SCHEMA: Dict[str, Any] = {
              "vol_1m_bps": float, "vol_cool_sec": float, "basis_dev_bps": float,
              "basis_window_sec": float, "basis_cool_sec": float, "margin_l2": float,
              "t_force_sec": float, "daily_loss_limit_usd": float, "campaign_loss_limit_usd": float,
-             "max_opening_wear_usd": float, "max_batch_hold_sec": float},
+             "max_opening_wear_usd": float, "max_batch_hold_sec": float,
+             "unattributed_loss_usd": float},
+    # where each sampled value came from and the sampling window it rests on
+    "provenance": {"source": str, **{k: str for k in SAMPLED_PARAMS}},
+    # boost-window sessions; opening stays closed until verified with a source
+    "boost_window": {"verified": bool, "source": str, "verified_at": str, "sessions": list},
     "loss": {"arcus_maker_fee_bps": float, "arcus_exit_bps": float, "hedge_exit_bps": float},
     "rate_limit": {"arcus_per_sec": float, "rh_per_sec": float, "pause_sec": float},
     "sim": {"qty_step": float, "min_qty": float, "min_notional_usd": float, "price_tick": float},
@@ -71,7 +80,7 @@ SPY_SCHEMA: Dict[str, Any] = {
 
 SPY_CAPITAL_SCALED = (("quote", "size_usd"), ("quote", "pos_cap_usd"), ("risk", "unhedged_alarm_usd"),
                       ("risk", "daily_loss_limit_usd"), ("risk", "campaign_loss_limit_usd"),
-                      ("risk", "max_opening_wear_usd"))
+                      ("risk", "max_opening_wear_usd"), ("risk", "unattributed_loss_usd"))
 
 
 def _require(node: Dict[str, Any], schema: Dict[str, Any], path: str = "") -> None:
@@ -146,6 +155,14 @@ def load_spy_config(path: str) -> Tuple[Dict[str, Any], str]:
         raw = yaml.safe_load(f) or {}
     _validate(raw, SPY_SCHEMA)
     _require(raw, SPY_SCHEMA)
+    for k in SAMPLED_PARAMS:
+        sec = "lifecycle" if k in raw["lifecycle"] else "risk"
+        if not (math.isfinite(raw[sec][k]) and raw[sec][k] > 0):
+            raise ConfigError(f"{sec}.{k} must be finite and > 0 (sampled; empty blocks opening)")
+    for k, v in raw["provenance"].items():
+        if not v.strip():
+            raise ConfigError(f"provenance.{k} must record its source / sampling window")
+    _check_boost_window(raw["boost_window"])
     if raw["hedge"]["unknown_settle_sec"] <= 0 or not math.isfinite(raw["hedge"]["unknown_settle_sec"]):
         raise ConfigError("hedge.unknown_settle_sec must be positive")
     rl = raw["rate_limit"]
@@ -157,3 +174,43 @@ def load_spy_config(path: str) -> Tuple[Dict[str, Any], str]:
         raw, path, SPY_CAPITAL_SCALED,
         (("maker", "ledger"), ("replay", "depth_csv"), ("replay", "trades_csv")),
     )
+
+
+_SESSION_KEYS = {"tz", "start", "end", "weekdays", "holidays"}
+
+
+def _session(raw: Any) -> BoostSession:
+    if not isinstance(raw, dict) or set(raw) != _SESSION_KEYS:
+        raise ConfigError(f"boost_window session needs exactly {sorted(_SESSION_KEYS)}, got {raw!r}")
+    days, hols = raw["weekdays"], raw["holidays"]
+    if not isinstance(days, list) or not days or not all(
+            isinstance(d, int) and not isinstance(d, bool) and 0 <= d <= 6 for d in days):
+        raise ConfigError(f"boost_window weekdays must be a non-empty list of ints 0-6, got {days!r}")
+    if not isinstance(hols, list) or not all(isinstance(h, str) for h in hols):
+        raise ConfigError(f"boost_window holidays must be quoted date strings, got {hols!r}")
+    try:
+        ZoneInfo(raw["tz"])
+        for h in hols:
+            dt.date.fromisoformat(h)  # contains() matches isoformat; anything else never would
+        parse_hhmm(raw["start"])
+        if raw["end"] != "24:00":
+            parse_hhmm(raw["end"])
+    except (TypeError, ValueError, ZoneInfoNotFoundError) as exc:
+        raise ConfigError(f"bad boost_window session {raw!r}: {exc}") from exc
+    if raw["start"] == raw["end"]:  # contains() would read it as open all day
+        raise ConfigError(f"boost_window session start == end: {raw!r}")
+    return BoostSession(raw["tz"], raw["start"], raw["end"], frozenset(days), frozenset(hols))
+
+
+def _check_boost_window(w: Dict[str, Any]) -> None:
+    if not isinstance(w["sessions"], list):
+        raise ConfigError(f"boost_window.sessions must be a list, got {w['sessions']!r}")
+    sessions = [_session(s) for s in w["sessions"]]
+    if w["verified"] and not (w["source"].strip() and w["verified_at"].strip() and sessions):
+        raise ConfigError("boost_window.verified needs source, verified_at and at least one session")
+
+
+def spy_boost_window(cfg: Dict[str, Any]) -> BoostWindow:
+    """The configured boost window; closed for opening unless verified."""
+    w = cfg["boost_window"]
+    return BoostWindow(tuple(_session(s) for s in w["sessions"]), verified=w["verified"])
