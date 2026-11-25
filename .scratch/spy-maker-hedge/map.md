@@ -33,6 +33,7 @@ Label: wayfinder:map
 - [决定执行核心契约扩展与交易批次视图](issues/08-decide-module-seams.md)：沿用 Ondo 核心；新增 Arcus 适配层（首版无改单，重挂按批次余量）与批次视图纯函数（序号锚点增量重放）；扩展经济乘数、分场所容差、预算日界、窗口类型与“仅减仓”；场所契约测试覆盖四个适配层；实现另起 build 图。
 - [决定公司行动与结算事件窗口的开仓规则](issues/12-decide-corporate-action-window.md)：普通除息前一交易日 09:30 ET 至除息日 10:00 ET 禁开，改每股价值的事件从 Arcus 列出到 Lighter 新市场复核准入止；窗口起点按持有到期收尾；意外跨事件 L3、按 RH 剩余腿减 Arcus，结算按 mark 记账；磨损不扣股息。
 
+- [SPY 双所只读盘口与成交采样](issues/11-task-spy-depth-sampling.md)：六项定值进 `spy-maker.params.yaml`：磨损 $2（base $1k）、持有 900 s、改价 2 bps / 60 s、波动 24 bps、基差 10 bps；成交时延交回放与沙盒。
 ## Not yet specified
 
 - 若研究暴露只有登录账户、特定费率档位或活动身份才能核验的约束，再明确需要何种只读证据以及如何取得；当前不请求密钥或账户操作。

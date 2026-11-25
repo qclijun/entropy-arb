@@ -2,11 +2,14 @@
 
 Ticket: .scratch/spy-maker-hedge/issues/11-task-spy-depth-sampling.md
 
-Two subcommands:
+Subcommands:
 
     sample    append one binned-depth row per venue per minute (keepalive: systemd user unit)
     analyze   recompute the ticket's suggested values from the sampled CSVs and
               public 1m candles
+    depth-wear  per-session opening-wear distribution from the sampled depth CSV
+    coverage  per-session sampled minutes and gaps
+    wear      sample both books now and estimate opening wear
 
 Only public endpoints, no keys, no orders:
 
@@ -300,6 +303,57 @@ def session_of(t):
     return 'offhours'
 
 
+def walk_bps(row, side, q_usd, at='mid'):
+    """Average bps from mid to fill `q_usd` on one side of a binned row; None if 25 bps is short.
+
+    Each bin is priced at its midpoint (`at='mid'`, estimate) or upper edge (`'hi'`, bound).
+    """
+    left, cost = q_usd, 0.0
+    for lo, hi in zip((0,) + EDGES, EDGES):
+        take = min(left, float(row[f'{side}_{lo}_{hi}']))
+        cost += take * ((lo + hi) / 2 if at == 'mid' else hi)
+        left -= take
+        if left <= 1e-9:
+            return cost / q_usd
+    return None
+
+
+def book_wear(arcus, rh, side, q_usd, at='mid', exit_fee_bps=2.25):
+    """05's four-fill wear in USD from one minute's binned books (same legs as live_wear).
+
+    buy: Arcus maker buys at its best bid and later sells taker into the bid; RH hedge sells
+    into the bid and later buys back from the ask. Basis cancels because each venue's
+    entry and exit are on that venue.
+    """
+    near, far = ('bid', 'ask') if side == 'buy' else ('ask', 'bid')
+    legs = (walk_bps(arcus, near, q_usd, at), walk_bps(rh, near, q_usd, at),
+            walk_bps(rh, far, q_usd, at))
+    if None in legs:
+        return None
+    a_exit, r_hedge, r_exit = legs
+    bps = max(0.0, a_exit - float(arcus['spread_bps']) / 2) + r_hedge + r_exit + exit_fee_bps
+    return q_usd * bps / 1e4
+
+
+def depth_wear(args):
+    by_min = {}
+    for r in csv.DictReader(open(args.out)):
+        by_min.setdefault(r['time_utc'], {})[r['venue']] = r
+    out = {}
+    for t, v in by_min.items():
+        if v.keys() < {'arcus', 'rh'}:
+            continue
+        sec = session_of(int(time.mktime(time.strptime(t, '%Y-%m-%dT%H:%M:%SZ')) - time.timezone))
+        for side in ('buy', 'sell'):
+            out.setdefault(sec, []).append(book_wear(v['arcus'], v['rh'], side, args.q_usd, args.at))
+    for sec in ('rth', 'offhours', 'weekend'):
+        xs = [x for x in out.get(sec, []) if x is not None]
+        short = len(out.get(sec, [])) - len(xs)
+        print(f'{sec:9s} n={len(xs):5d} short={short:3d}  wear ${args.q_usd:.0f} ({args.at}): '
+              f'p50 {pct(xs,.5):.2f} p90 {pct(xs,.9):.2f} p99 {pct(xs,.99):.2f} '
+              f'max {max(xs) if xs else float("nan"):.2f}')
+
+
 def coverage(args):
     rows = list(csv.DictReader(open(args.out)))
     by_min = {}
@@ -344,6 +398,10 @@ def main():
     c.add_argument('--out', default=str(DEFAULT_OUT))
     c.add_argument('--gap-min', type=int, default=5)
     c.add_argument('--max-age-min', type=int, default=10)
+    d = sub.add_parser('depth-wear', help='opening-wear distribution per session from the CSV')
+    d.add_argument('--out', default=str(DEFAULT_OUT))
+    d.add_argument('--q-usd', type=float, default=2000)
+    d.add_argument('--at', choices=('mid', 'hi'), default='mid')
     w = sub.add_parser('wear', help='sample both books now and estimate opening wear')
     w.add_argument('--rounds', type=int, default=5)
     w.add_argument('--gap', type=float, default=20)
@@ -358,7 +416,7 @@ def main():
         return
     if args.cmd == 'coverage':
         sys.exit(coverage(args))
-    {'sample': sample, 'analyze': analyze}[args.cmd](args)
+    {'sample': sample, 'analyze': analyze, 'depth-wear': depth_wear}[args.cmd](args)
 
 
 if __name__ == '__main__':

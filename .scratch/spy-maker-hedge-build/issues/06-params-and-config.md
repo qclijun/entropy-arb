@@ -1,6 +1,6 @@
 # 06: 采样参数定稿与配置落盘
 
-**What to build:** 把[采样票](../spy-maker-hedge/issues/11-task-spy-depth-sampling.md)的建议值复核后落进配置，并让「空值禁止开仓」成为代码行为。
+**What to build:** 把[采样票](../spy-maker-hedge/issues/11-task-spy-depth-sampling.md)已定的六项（仓库根 `spy-maker.params.yaml`，2026-11-25 用户确认）并入 SPY maker 配置，并让「空值禁止开仓」成为代码行为。
 
 - 六项：`max_opening_wear_usd`、`max_batch_hold_sec`、改价最小幅度、最短重报间隔、1 分钟波动阈值、基差偏离阈值。
 - 加成窗口的真实时段与计分口径核实后写入窗口配置；未核实不开仓。

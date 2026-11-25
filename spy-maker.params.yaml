@@ -1,0 +1,15 @@
+# SPY maker（Arcus maker → Lighter RH 对冲）采样定值。决策票：
+# .scratch/spy-maker-hedge/issues/11-task-spy-depth-sampling.md（2026-11-25 用户确认）。
+# 键名沿用 maker.example.yaml 的分节；执行图 06 把本文件并入 SPY maker 配置并接上
+# 「任一为空即拒绝开仓」。美元金额按 capital.base_usd 写，加载时乘 side_usd / base_usd。
+# 复核命令：tools/spy_depth_sampler.py analyze --days 14 / depth-wear --at hi / coverage
+capital:
+  base_usd: 1000             # 07 票：每侧 $1,000 时 size_usd = pos_cap_usd = $2,000
+risk:
+  max_opening_wear_usd: 2.0  # $2k 四笔磨损：深度分桶上沿 p99 $1.24、max $1.42（RTH，11-24 776 min）；11-15 现场 $0.60
+  max_batch_hold_sec: 900    # 基差穿越中位间隔 p90：14 天 9 min，11-08~15 为 12 min
+  vol_1m_bps: 24             # Arcus |1m 变动| p99.5：14 天 RTH 23.9（盘外 9.9、周末 10.4）
+  basis_dev_bps: 10          # |基差 − 中位| p99.5：11-08~15 为 9.3，14 天为 5.0；覆盖两窗
+lifecycle:
+  min_reprice_bps: 2         # |1m 变动| p50 1.1 bps 之上，避免同价抖动重挂
+  t_min_rest_sec: 60         # 最短重报价间隔；2 bps 步长改价间隔 p50 2 min
