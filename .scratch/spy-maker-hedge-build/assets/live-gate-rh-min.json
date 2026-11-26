@@ -1,0 +1,43 @@
+{
+  "gate": "rh-min",
+  "dry_run": false,
+  "ledger": "logs/live-gate-rh-min-20261126T185122Z.db",
+  "ok": true,
+  "checks": [
+    {
+      "name": "book",
+      "status": "PASS",
+      "detail": "fresh book on both streams"
+    },
+    {
+      "name": "open IOC & chain_id",
+      "status": "PASS",
+      "detail": "0.0146 @ 721.17 (chain_id=466324): accepted"
+    },
+    {
+      "name": "fill booked",
+      "status": "PASS",
+      "detail": "ledger position after open: 0.0146 (pre_collateral=9.981)"
+    },
+    {
+      "name": "funding & u5/u7",
+      "status": "PASS",
+      "detail": "hour=1795719600 (UTC :00), asset=USDG(id=3), change=-0.000042 USDG, col_delta=-0.000043, pf_rate=4e-06, /funding-rates=0.000112 (28.00x), 1h_hist=0.0004/long"
+    },
+    {
+      "name": "close IOC",
+      "status": "PASS",
+      "detail": "0.0146 @ 720.3 (fresh mid=721.385): accepted"
+    },
+    {
+      "name": "residual in tolerance",
+      "status": "PASS",
+      "detail": "ledger residual 0, step 0.0001"
+    },
+    {
+      "name": "ledger matches venue",
+      "status": "PASS",
+      "detail": "ledger 0 vs venue 0 (tol<0.01, post_col=9.988987 USDG)"
+    }
+  ]
+}

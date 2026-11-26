@@ -1,0 +1,43 @@
+{
+  "gate": "arcus-min",
+  "dry_run": false,
+  "ledger": "logs/live-gate-arcus-min-20261126T190457Z.db",
+  "ok": true,
+  "checks": [
+    {
+      "name": "book",
+      "status": "PASS",
+      "detail": "fresh book on both streams"
+    },
+    {
+      "name": "startup",
+      "status": "PASS",
+      "detail": "cancel all -> pull fills -> strict reconcile; ledger = venue"
+    },
+    {
+      "name": "post-only reject",
+      "status": "PASS",
+      "detail": "crossing quote at 721.56 refused as a result"
+    },
+    {
+      "name": "reprice & batch exit",
+      "status": "PASS",
+      "detail": "coid re-placed (719.01->718.29) & batch open (0.008)"
+    },
+    {
+      "name": "u1 & fee schedule",
+      "status": "PASS",
+      "detail": "U1 confirmed 1 unit=1 SPY (size=0.008, entry=720.83, mark=720.9, notional=5.7672==size*mark, uPnL=+0.000560==size*(mark-entry)); fee=2.1300 bps (5% discount APPLIED (213 ppm / 2.1300 bps vs 2.25 bps L0), tier=0, discountPpm=50000)"
+    },
+    {
+      "name": "batch exit completion",
+      "status": "PASS",
+      "detail": "flattened 0.008; 4-cond batch exit complete; ledger = venue"
+    },
+    {
+      "name": "dead-man switch",
+      "status": "PASS",
+      "detail": "spy-live-g719897-dm expired via scheduleCancel (canceled)"
+    }
+  ]
+}

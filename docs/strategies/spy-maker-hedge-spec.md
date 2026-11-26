@@ -18,24 +18,25 @@
 
 ## 2. 场所事实（实现依据）
 
-来源：01、02、03、10，执行图 08（合约准入补证）、09（账户只读核验）。证据：`.scratch/spy-maker-hedge-build/assets/admission-backfill-2026-11-15.md`。
+来源：01、02、03、10，执行图 08（合约准入补证）、09（账户只读核验）、10（沙盒与最小单门，2026-11-27 实盘关闭 U1/U5/U7）。证据：[`.scratch/spy-maker-hedge-build/assets/admission-backfill-2026-11-15.md`](../../.scratch/spy-maker-hedge-build/assets/admission-backfill-2026-11-15.md)、[`.scratch/spy-maker-hedge-build/assets/live-gate-2026-11-27.md`](../../.scratch/spy-maker-hedge-build/assets/live-gate-2026-11-27.md)。
 
 **Arcus（mainnet `api.arcus.xyz`）**
 - ALO/post-only 跨价返回 `POST_ONLY_WOULD_CROSS`；下单/撤单 `202` 只表示受理，终态要查（02）。
-- 成交有 `orderId`/`tradeId` 与累计量；推送按账户 `sequenceNumber`；dead-man `scheduleCancel`。
+- 成交有 `orderId`/`tradeId` 与累计量；推送按账户 `sequenceNumber`；dead-man `scheduleCancel`（已实盘验证超时撤单）。
 - 写操作用 Ed25519 API key 签名（`X-API-Key`/`X-Timestamp`/`X-Signature`），读接口按 `address` + `accountIndex` 公开可读。
-- 结算与抵押为 USDG；经济乘数为 1。拆股在除息日前一晚 20:05 NY 改数量与开仓价；现金股息当前不付现金（执行图 08）。
-- SPY 专属费表：L0 maker 0 / taker 2.25 bps；账户另有 5% 折扣，是否作用于专属费表未核实（执行图 09）。
+- 结算与抵押为 USDG；经济乘数为 1（**U1 已在工单 10 实盘关闭**：`0.008 SPY` 持仓下 `notional = size * mark`、`uPnL = size * (mark - averageEntryPrice)`）。拆股在除息日前一晚 20:05 NY 改数量与开仓价；现金股息当前不付现金（执行图 08）。
+- SPY 专属费表：L0 maker 0 / taker 2.25 bps（225 ppm）；账户 5% 折扣（`feeDiscountPpm=50000`）**已实盘验证作用于 SPY 专属费表**，实收 taker `213 ppm`（`2.1300 bps`，执行图 10；配置仍保守按 `2.25 bps` 预算）。
 - 最小单 0.001 股或 $5；tick 0.01；默认 CROSS、50 倍（执行图 09）。
 
-**Lighter RH（`api.rh.lighter.xyz`，chain ID 466324）**
-- 复用 `venue_lighter.py`；独立 base URL、chain ID 与密钥（`LIGHTER_*`，Core 用 `LIGHTER_MAIN_*`）。
+**Lighter RH（`api.rh.lighter.xyz`，chain ID `466324` 已首笔实盘签名成交验证）**
+- 复用 `venue_lighter.py`；独立 base URL、chain ID `466324` 与密钥（`LIGHTER_*`，Core 用 `LIGHTER_MAIN_*`）。
 - IOC 可设价格边界、取消未成交余量，不保证全成；结果不明要查（02）。
 - SPY maker/taker 均 0（Standard 档）；最小单 0.01 股或 $10；默认初始保证金率 50%、最低 2%（执行图 09）。
+- **U5、U7 已在工单 10 实盘关闭**：已实现 PnL 与 funding 全部以 **USDG**（`asset_id=3`, 6 decimals）结算进 `collateral`；funding **每小时 UTC `:00` 整点结算**，`positionFunding.rate` 为 1h 小数费率，`/api/v1/fundings` `1h` `rate` 为百分数字符串，`/api/v1/funding-rates` 为下一期实时 8 倍小时小数费率。
 - 限频 Standard 60 笔/分钟 sendTx。
 - 公司行动不调整：delist 后按 mark 结算，结算时点不预告，换新 market id（执行图 08）。
 
-**仍为 UNKNOWN 的准入项**（处置见第 7、8 节）：U1 Arcus 1 单位 = 1 股无明文；U2/U3 Arcus 股息算法与拆股瞬间行为；U4 RH 普通股息是否触发结算；U5 RH 记账币；U6 RH 可交易状态字段语义；U7 funding 单位；U8 Arcus 盘外 oracle 来源；U9 Arcus `OFFLINE` 语义；U10 USDG 赎回；U11 RH 结算不预告。
+**仍为 UNKNOWN 的准入项**（处置见第 7、8 节）：U1（**2026-11-27 实盘已关闭**）、U5（**已关闭**）、U7（**已关闭**）；剩余未闭项为 U2/U3 Arcus 股息算法与拆股瞬间行为、U4 RH 普通股息是否触发结算、U6 RH 可交易状态字段语义、U8 Arcus 盘外 oracle 来源、U9 Arcus `OFFLINE` 语义、U10 USDG 赎回、U11 RH 结算不预告。
 
 ## 3. 执行核心（08）
 
@@ -147,7 +148,7 @@ new_opening_part_allowed = estimated_wear_usd <= max_opening_wear_usd
 
 | 项 | 处置 |
 | --- | --- |
-| U1、U5、U7 | 沙盒与最小单门实测关闭，未关闭不上机制验证 |
+| U1、U5、U7 | 已在沙盒与最小单门实盘关闭（2026-11-27，见执行图 10 与 `assets/live-gate-2026-11-27.md`） |
 | U2、U3、U4、U11 | 由公司行动禁开窗口与跨事件处置兜住（第 7 节） |
 | U6、U9 | 按「场所不可交易」处理：RH `status` 非 `active`、`is_frozen`、`force_reduce_only`，或 Arcus `OFFLINE`，即 L1 并只减仓 |
 | U8、U10 | 不影响机制验证，只在周报中注明 |
