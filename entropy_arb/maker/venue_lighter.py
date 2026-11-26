@@ -306,6 +306,48 @@ class LighterHedgeVenue:
                 return str(ob.get("status") or "unknown")
         return "missing"
 
+    async def account_limits(self) -> Dict[str, Any]:
+        """Signed read-only tier and sendTx quota limits (`/api/v1/accountLimits`)."""
+        return await self._get_auth("/api/v1/accountLimits", {"account_index": self._account_index})
+
+    async def equity(self) -> Optional[Tuple[float, float]]:
+        """Return (total_asset_value, available_balance) in USDG, or None when unreadable."""
+        try:
+            return await self.base.fetch_equity()
+        except Exception as e:
+            self._raise_call_error("equity", e)
+
+    async def market_imf(self) -> Tuple[float, Dict[str, Any]]:
+        """Return (effective_initial_margin_fraction, orderBookDetails_entry) for this market."""
+        try:
+            data = await self.base._get("/api/v1/orderBookDetails",
+                                       params={"market_id": self.base.market_id})
+        except Exception as e:
+            self._raise_call_error("orderBookDetails", e)
+        details = data.get("order_book_details") or []
+        detail = next((d for d in details
+                       if int(d.get("market_id", -1)) == self.base.market_id
+                       or d.get("symbol") == self.market), None)
+        if detail is None:
+            raise VenueError(f"lighter orderBookDetails missing {self.market}")
+        default_imf = float(detail.get("default_initial_margin_fraction") or 5000) / 10_000.0
+        try:
+            acct = await self.base._account()
+        except Exception as e:
+            self._raise_call_error("account", e)
+        if acct:
+            for p in acct.get("positions") or []:
+                if int(p.get("market_id", -1)) != self.base.market_id:
+                    continue
+                raw_imf = p.get("initial_margin_fraction")
+                margin_set = int(p.get("margin_set_flag") or 0) != 0
+                has_pos = abs(float(p.get("position") or 0.0)) > 0.0
+                if raw_imf not in (None, "") and (margin_set or has_pos):
+                    pct = float(raw_imf)
+                    if pct > 0:
+                        return pct / 100.0, dict(detail)
+        return default_imf, dict(detail)
+
     async def position(self, market: str) -> float:
         try:
             return await self.base.fetch_position()

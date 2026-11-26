@@ -320,3 +320,60 @@ def test_core_spy_uses_hedge_unknown_settle_sec_and_reconciles_on_lost():
     asyncio.run(core.step())
     assert any(e.get("source") == "hedge_lost" for e in led.events("reconcile_adjust"))
     assert abs(led.inventory("SPY", "lighter-rh") + 1.0) < 1e-9
+
+
+def test_rh_account_limits_equity_and_market_imf_probes():
+    env = {
+        "LIGHTER_ACCOUNT_INDEX": "47768",
+        "LIGHTER_API_KEY_INDEX": "4",
+        "LIGHTER_API_PRIVATE_KEY": "0xrh",
+    }
+    v = LighterHedgeVenue.from_rh_env(object(), "SPY", env=env)
+    v.base.market_id = 26
+
+    class _FakeSigner:
+        def create_auth_token_with_expiry(self):
+            return "tok", None
+
+    v.base.signer = _FakeSigner()
+    details = {
+        "order_book_details": [{
+            "symbol": "SPY", "market_id": 26, "status": "active", "is_frozen": False,
+            "multiplier": "1.0", "default_initial_margin_fraction": 5000,
+            "min_initial_margin_fraction": 200,
+            "market_config": {"force_reduce_only": False},
+        }]
+    }
+    acct_state = {
+        "code": 200,
+        "accounts": [{
+            "total_asset_value": "1010.5", "available_balance": "900.0",
+            "positions": [],
+        }],
+    }
+    limits = {"code": 200, "user_tier": "standard", "volume_quota_remaining": "950"}
+
+    async def fake_get(path, params=None, headers=None):
+        if path == "/api/v1/accountLimits":
+            assert headers == {"Authorization": "tok"}
+            return limits
+        if path == "/api/v1/orderBookDetails":
+            return details
+        if path == "/api/v1/account":
+            return acct_state
+        raise AssertionError(f"unexpected path {path}")
+
+    v.base._get = fake_get  # type: ignore[method-assign]
+
+    assert asyncio.run(v.account_limits())["volume_quota_remaining"] == "950"
+    assert asyncio.run(v.equity()) == (1010.5, 900.0)
+    imf_default, det = asyncio.run(v.market_imf())
+    assert abs(imf_default - 0.50) < 1e-9 and det["market_id"] == 26
+
+    # Position entry with explicit 20.00% IMF (5x leverage) overrides the 50% default
+    acct_state["accounts"][0]["positions"] = [{
+        "market_id": 26, "symbol": "SPY", "initial_margin_fraction": "20.00",
+        "margin_set_flag": 1, "position": "0.0000",
+    }]
+    imf_5x, _ = asyncio.run(v.market_imf())
+    assert abs(imf_5x - 0.20) < 1e-9

@@ -485,6 +485,12 @@ class ArcusRest:
         status, data = await self._request("GET", f"/v1/account?{q}", allow_404=True)
         return None if status == 404 or not data else data
 
+    async def get_rate_limit(self) -> Dict[str, Any]:
+        """Read-only account order/cancel pool usage (`GET /v1/rateLimit`)."""
+        q = self._query({"address": self.creds.address, "accountIndex": self.creds.account_index})
+        _, data = await self._request("GET", f"/v1/rateLimit?{q}")
+        return data
+
 
 def _raw_status(raw: Mapping[str, Any]) -> str:
     return str(raw.get("status") or raw.get("state") or "").upper()
@@ -900,16 +906,24 @@ class ArcusVenue:
     async def corporate_actions(self) -> Dict[str, Any]:
         return await self.rest.corporate_actions(self.market)
 
-    async def margin_ratio(self) -> float:
+    async def rate_limit(self) -> Dict[str, Any]:
+        """Read-only account order/cancel rate-limit pools."""
+        return await self.rest.get_rate_limit()
+
+    async def equity(self) -> Optional[Tuple[float, float]]:
+        """Return (equity, freeCollateral) in USDG, or None if account is uninitialized (404)."""
         acc = await self.rest.get_account()
         if not acc:
-            return 1.0  # 404 uninitialized / unreadable account must never appear healthy
+            return None
         if str(acc.get("marginState") or "") == "inWindDown":
             self._liquidating = True
-        eq = float(acc.get("equity") or 0.0)
-        if eq <= 0:
-            return 1.0
-        free = float(acc.get("freeCollateral") or 0.0)
+        return float(acc.get("equity") or 0.0), float(acc.get("freeCollateral") or 0.0)
+
+    async def margin_ratio(self) -> float:
+        eq_pair = await self.equity()
+        if not eq_pair or eq_pair[0] <= 0:
+            return 1.0  # 404 uninitialized / unreadable account must never appear healthy
+        eq, free = eq_pair
         return max(0.0, min(1.0, (eq - free) / eq))
 
     def disconnected_at(self) -> Optional[float]:

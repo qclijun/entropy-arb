@@ -85,6 +85,17 @@ def record_run(ledger: Ledger, ts: float, cfg: Dict[str, Any], cfg_hash: str) ->
                   commit=git_commit())
 
 
+def latched_risk(ledger: Ledger) -> List[Dict[str, Any]]:
+    """L2 / L3 / HALT entries after the last human acknowledgement."""
+    out: List[Dict[str, Any]] = []
+    for e in ledger.events():
+        if e["kind"] == "risk_ack":
+            out = []
+        elif e["kind"] == "risk_level" and e["active"] and e["level"] in (NAMES[L2], NAMES[L3], NAMES[HALT]):
+            out.append(e)
+    return out
+
+
 class Core:
     def __init__(self, venue: Venue, hedge_venue: Venue, ledger: Ledger, cfg: Dict[str, Any],
                  clock: Callable[[], float],
@@ -152,6 +163,7 @@ class Core:
         self._margin: Dict[str, float] = {}
         self._cancelled_at_level = 0  # highest level whose account-wide cancel was sent
         self._unconfirmed: Dict[str, Tuple[Fill, float]] = {}  # fill id -> (pushed fill, received)
+        self._seen_adjusts = len(ledger.events("reconcile_adjust"))
         self.batch_view: Optional[BatchView] = None
         self.batch_tracker: Optional[BatchViewTracker] = (
             BatchViewTracker(
@@ -253,6 +265,12 @@ class Core:
                                qty=abs(dev), deviation=dev, booked=booked, venue_position=held)
             self.ledger.append("alert", ts=now, market=market, venue=venue.name,
                                reason="reconcile_adjust", deviation=dev)
+            if self._reduce_only_mode:
+                await self._send(
+                    f"[reconcile] {self.cfg['maker']['instance']} {venue.name} {market}: "
+                    f"deviation {dev:+g} (booked {booked:g}, venue {held:g})",
+                    now,
+                )
             adjusted = True
         if clean:
             self._reconciled_at = now
@@ -261,13 +279,7 @@ class Core:
 
     def _latched(self) -> List[Dict[str, Any]]:
         """L2 / L3 / HALT entries after the last human acknowledgement."""
-        out: List[Dict[str, Any]] = []
-        for e in self.ledger.events():
-            if e["kind"] == "risk_ack":
-                out = []
-            elif e["kind"] == "risk_level" and e["active"] and e["level"] in (NAMES[L2], NAMES[L3], NAMES[HALT]):
-                out.append(e)
-        return out
+        return latched_risk(self.ledger)
 
     async def start(self, ack_risk: bool = False) -> None:
         """Startup sequence; raises StartupError if the ledger disagrees with a venue,
@@ -293,6 +305,7 @@ class Core:
             raise
         if self.batch_tracker is not None:
             self.batch_view, _ = self.batch_tracker.refresh(self._order_state())
+        self._seen_adjusts = len(self.ledger.events("reconcile_adjust"))
         self.ledger.append("startup_ok", ts=self.clock(), market=self.market, venue=self.venue.name)
         self._started = True
 
@@ -360,6 +373,7 @@ class Core:
             hedge_target = None  # the RH leg is settling or gone: book only, never re-hedge it
         await self.hedger.step(hedge_target, sync=not self._hedge_pulled, **note)
         self._hedge_pulled = False
+        await self._alert_new_hedge_adjusts(now)
         pos = self.ledger.inventory(self.market, self.venue.name)
         if self.batch_tracker is not None:
             self.batch_view = self.batch_tracker.with_order_state(self._order_state())
@@ -674,12 +688,35 @@ class Core:
             has_position=has_pos,
             force_exit=force_exit)
 
+    async def _alert_new_hedge_adjusts(self, now: float) -> None:
+        if not self._reduce_only_mode:
+            return
+        adjusts = self.ledger.events("reconcile_adjust")
+        new = adjusts[self._seen_adjusts:]
+        self._seen_adjusts = len(adjusts)
+        tol = float(self.cfg["core"].get("reconcile_tol_hedge", self.cfg["core"]["reconcile_tol"]))
+        for e in new:
+            if e.get("source") != "hedge_lost":
+                continue
+            dev = float(e.get("deviation") or 0.0)
+            if abs(dev) < tol:
+                continue
+            self.ledger.append("alert", ts=now, market=self.hedger.market, venue=self.hedge_venue.name,
+                               reason="reconcile_adjust", source="hedge_lost",
+                               coid=e.get("coid"), deviation=dev)
+            await self._send(
+                f"[reconcile] {self.cfg['maker']['instance']} {self.hedge_venue.name} "
+                f"{self.hedger.market}: hedge_lost deviation {dev:+g} "
+                f"(booked {float(e.get('booked') or 0.0):g}, venue {float(e.get('venue_position') or 0.0):g})",
+                now,
+            )
+
     async def _report(self, changes: List[Change]) -> None:
         for c in changes:
             self.ledger.append("risk_level", ts=c.ts, market=self.market, trigger=c.trigger,
                                level=NAMES[c.level], active=c.active, value=c.value,
                                threshold=c.threshold, gate_level=NAMES[self.gate.level])
-            if c.active and c.level >= L2:
+            if c.active and (c.level >= L2 or (self._reduce_only_mode and c.trigger == "weekly_loss")):
                 await self._send(f"[{NAMES[c.level]}] {self.cfg['maker']['instance']} {self.market}: "
                                  f"{c.trigger} = {c.value:g} (limit {c.threshold:g})", c.ts)
 

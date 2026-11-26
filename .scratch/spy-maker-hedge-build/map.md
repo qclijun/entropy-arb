@@ -34,6 +34,7 @@ Label: wayfinder:map
 - [采样参数定稿与配置落盘](issues/06-params-and-config.md)：六项采样值并入 SPY 配置并带 `provenance`；`decide` 对任一为空拒绝开仓；`boost_window` 配置段（未核实即关闭）；`unattributed_loss_usd` 入资金缩放。**加成窗口真实时段未核实**（Arcus 公开文档无活动页），待人工补。469 passed。
 - [公司行动与结算事件窗口门禁](issues/13-corporate-action-gate.md)：`corporate.py` 读 Arcus `corporateActions` 与 RH 市场状态；日历缺失、过期或无效即不开仓；除息前一交易日 09:30 至除息日 10:00 ET 禁开，拆股类事件禁开到人工复核；窗口起点复用持有到期收尾；持仓中跨事件锁存 L3 `corporate_event`，对冲冻结，Arcus 减到 RH 剩余腿；RH 结算按 mark、0 费入账，Arcus 拆股记 `reconcile_adjust`（无 PnL）。494 passed。
 - [模拟回放门（第一道门）](issues/07-replay-gate.md)：新增 `entropy_arb/maker/spy_gate.py`（`Harness` 每步核账本/挂单/批次/上限不变量，`SimVenue` 两所 + 场景注入成交与故障），一条命令 42 项（39 场景 + 3 单点检查）覆盖全量/分笔/重复/乱序/锚点回退/反向/撤单竞态、13 类故障与三种公司行动、风控级别迁移与恢复路径、磨损与改价门、动作优先级；RH 限频定值 `rh_per_sec` 1.0、`pause_sec` 5 s（需求峰值 58/分）；顺带修 RH 结算成交标记为 `market-settlement` 供核心锁 L3（含重启补拉路径）。497 passed，报告 `assets/replay-gate-2026-11-25.md`，**参数报告已签字（2026-11-25）**；`unknown_window_sec` 定为 300 s（选 A），5 min → L2 由回放逐帧验证。
+- [运维上线准备与 preflight（人工）](issues/11-ops-go-live-prep.md)（`ready-for-human`）：新增 `entropy_arb/maker/spy_runner.py`（`preflight_spy` 10 项一条命令校验、含 `--ping-telegram` 与 `SdNotifier` `Type=notify` 看门狗、`[monitor]`/`[daily-summary]` 与重启补记）、补齐 `Core` SPY 日预算与对账 Telegram 告警（Ondo 不变）、新增 Arcus/RH 只读限频/权益/杠杆探针与 `tools/spy_depth_sampler.check_coverage`、生成 `live/config-spy.yaml`、systemd `spy-maker.service`（已演练启停重启，保持 `disabled`）与恢复清单 `docs/strategies/spy-maker-ops-runbook.md`；513 passed, 1 skipped，`mypy` 29 files 0 issues；待人工入金 ~$1k/所、调 RH 杠杆 ≥ 5x、配 Telegram 与核实 `boost_window`。
 
 ## Not yet specified
 

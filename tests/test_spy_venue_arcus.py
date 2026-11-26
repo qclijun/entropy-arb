@@ -372,3 +372,23 @@ def test_ws_book_sequence_dedup_reconnect_reset_modify_disabled_and_deadman_task
     assert arm_body["time"] == int((t_now[0] + v.dead_man_timeout_sec) * 1_000_000)
     assert arm_body["marketId"] == 23
     assert "time" not in disarm_body
+
+
+def test_arcus_rate_limit_and_equity_probes():
+    rl_payload = {
+        "address": ADDR.lower(),
+        "accountIndex": 0,
+        "order": {"used": 5, "cap": 20000, "nextAvailableMs": 0},
+        "cancel": {"used": 12, "cap": 40000, "nextAvailableMs": 0},
+    }
+    acc_payload = {"equity": "1012.5", "freeCollateral": "850.25", "marginState": "healthy"}
+    v, tr, _ = make_venue(
+        (200, rl_payload),
+        (404, {"error": "no activity yet"}),
+        (200, acc_payload),
+    )
+    got_rl = asyncio.run(v.rate_limit())
+    assert got_rl["order"]["cap"] == 20000 and got_rl["cancel"]["used"] == 12
+    assert f"/v1/rateLimit?address={ADDR.lower()}&accountIndex=0" in tr.calls[-1][1]
+    assert asyncio.run(v.equity()) is None
+    assert asyncio.run(v.equity()) == (1012.5, 850.25)

@@ -13,14 +13,17 @@
 - 2026-11-25 决策图 09（验收规格）已关：规格 `docs/strategies/spy-maker-hedge-spec.md`；决策图全部关闭，01 解锁。
 
 - 2026-11-25 执行票 01–07、13 已关；07 回放门 42/42 项 PASS，参数报告已签字（`assets/replay-gate-2026-11-25.md`）。`unknown_window_sec` 定为 300 s，「结果不明 5 min → L2」已由回放验证。
+- 2026-11-26 执行票 11（运维上线准备与 preflight）代码、测试、systemd 部署演练与恢复手册已完成并进入 `ready-for-human`：`spy_runner.py --preflight`、看门狗与 `[monitor]`/`[daily-summary]`、`Core` SPY 告警、`live/config-spy.yaml`、`docs/strategies/spy-maker-ops-runbook.md`、`~/.config/systemd/user/spy-maker.service`（演练后保持 `disabled / inactive`）；待人工完成两所入金 ~$1k/所、调 RH 杠杆 ≥ 5x、`.env` 配 Telegram 凭证及核实 `boost_window`。
 
 ## 前沿
 
 - 10（沙盒与最小单）已解锁；开始前先给 Arcus index 0 入金。
+- 11（运维上线准备与 preflight）处于 `ready-for-human`：按 `docs/strategies/spy-maker-ops-runbook.md` 补齐资金、杠杆、Telegram 后跑 `--preflight --ping-telegram`。
 
 ## 下一步
 
 1. 10（沙盒与最小单）：Arcus testnet 启动流程 + post-only 被拒 + dead-man + 批次退出；
    RH 实盘最小单 IOC、跨一次 funding、平仓，并用实测关闭 U1/U5/U7。
+2. 人工完成 11 的上线前四步并合票后，进入 12（机制验证小额实盘）。
 
-范围：只读与代码；账户核验、沙盒、机制验证三张人工票未动。
+范围：只读与代码；10 沙盒、11 人工资金/杠杆/Telegram 收尾、12 机制验证未完成。

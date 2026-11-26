@@ -527,3 +527,202 @@ def test_core_strategy_cfg_carries_all_sampled_params():
     got = core._strategy_cfg()
     assert (got["min_reprice_bps"], got["t_min_rest_sec"], got["vol_1m_bps"],
             got["basis_dev_bps"], got["max_batch_hold_sec"]) == (2.0, 60.0, 24.0, 10.0, 900.0)
+
+
+def test_core_spy_alerts_daily_budget_and_reconcile_but_skips_l1_vol_and_zero_hedge_lost():
+    arcus = SimVenue({"SPY-USD": SPY_META}, name="arcus")
+    rh = SimVenue({"SPY": RH_META}, name="lighter-rh")
+    win = BoostWindow((BoostSession("UTC", "00:00", "24:00", frozenset(range(7))),),
+                      verified=True, active=True)
+    led = Ledger(":memory:")
+    now = 1000.0
+    arcus.set_top("SPY-USD", bid=700.0, ask=700.1, notional=1e6, ts=now)
+    rh.set_top("SPY", bid=700.0, ask=700.1, notional=1e6, ts=now)
+    alerts = []
+
+    async def send(msg: str) -> None:
+        alerts.append(msg)
+
+    cfg = _spy_core_cfg(risk={"daily_loss_limit_usd": 20.0, "campaign_loss_limit_usd": 150.0})
+    core = Core(arcus, rh, led, cfg, clock=lambda: now, alert=send,
+                decider=decide, order_chain=True, boost_window=win,
+                corporate=CorporateWatch.static())
+    asyncio.run(core.start())
+    asyncio.run(core.step())
+    assert alerts == []
+
+    # 1. L1 (stale_book) and REDUCE_ONLY vol do NOT push Telegram alerts
+    now += 10.0
+    arcus.now = rh.now = now
+    rh.set_top("SPY", bid=700.0, ask=700.1, notional=1e6, ts=now)
+    # arcus book untouched -> stale_book (>5s) -> L1
+    asyncio.run(core.step())
+    assert alerts == []
+
+    # Recover stale_book (cool 60s), then jump mid +30 bps -> vol REDUCE_ONLY, still no Telegram alert
+    now += 65.0
+    arcus.now = rh.now = now
+    arcus.set_top("SPY-USD", bid=700.0, ask=700.1, notional=1e6, ts=now)
+    rh.set_top("SPY", bid=700.0, ask=700.1, notional=1e6, ts=now)
+    asyncio.run(core.step())
+    now += 1.0
+    arcus.now = rh.now = now
+    arcus.set_top("SPY-USD", bid=702.2, ask=702.3, notional=1e6, ts=now)
+    rh.set_top("SPY", bid=702.2, ask=702.3, notional=1e6, ts=now)
+    asyncio.run(core.step())
+    assert any(e["trigger"] == "vol" and e["active"] for e in led.events("risk_level"))
+    assert alerts == []
+
+    # 2. Daily budget exhausted (REDUCE_ONLY weekly_loss) DOES push Telegram alert
+    led.append("fee", ts=now, market="SPY-USD", venue="arcus", amount=25.0)
+    now += 1.0
+    arcus.now = rh.now = now
+    arcus.set_top("SPY-USD", bid=702.2, ask=702.3, notional=1e6, ts=now)
+    rh.set_top("SPY", bid=702.2, ask=702.3, notional=1e6, ts=now)
+    asyncio.run(core.step())
+    assert len(alerts) == 1 and "weekly_loss" in alerts[0]
+
+    # 3. Periodic reconcile mismatch DOES push Telegram alert
+    alerts.clear()
+    arcus.inject_position("SPY-USD", 0.1)
+    now += 31.0
+    arcus.now = rh.now = now
+    arcus.set_top("SPY-USD", bid=702.2, ask=702.3, notional=1e6, ts=now)
+    rh.set_top("SPY", bid=702.2, ask=702.3, notional=1e6, ts=now)
+    asyncio.run(core.step())  # first sighting
+    assert alerts == []
+    now += 31.0
+    arcus.now = rh.now = now
+    arcus.set_top("SPY-USD", bid=702.2, ask=702.3, notional=1e6, ts=now)
+    rh.set_top("SPY", bid=702.2, ask=702.3, notional=1e6, ts=now)
+    asyncio.run(core.step())  # second sighting -> periodic_reconcile + Telegram alert
+    assert len(alerts) == 1 and "reconcile" in alerts[0].lower()
+
+    # 4. Zero-deviation hedge_lost does NOT alert, non-zero hedge_lost DOES alert
+    alerts.clear()
+    led2 = Ledger(":memory:")
+    a2 = SimVenue({"SPY-USD": SPY_META}, name="arcus")
+    r2 = SimVenue({"SPY": RH_META}, name="lighter-rh")
+    t2 = 100.0
+    a2.set_top("SPY-USD", bid=700.0, ask=700.1, notional=1e6, ts=t2)
+    r2.set_top("SPY", bid=700.0, ask=700.1, notional=1e6, ts=t2)
+    alerts2 = []
+
+    async def send2(msg: str) -> None:
+        alerts2.append(msg)
+
+    c2 = Core(a2, r2, led2, _spy_core_cfg(hedge={"unknown_settle_sec": 5.0}),
+              clock=lambda: t2, alert=send2, decider=decide, order_chain=True,
+              boost_window=win, corporate=CorporateWatch.static())
+    asyncio.run(c2.start())
+    asyncio.run(c2.step())
+    # First: fill Arcus buy 0.5, RH IOC goes LOST with 0 deviation
+    r2.inject_unknown(executed=False)
+    a2.on_trade("SPY-USD", ts=t2, px=700.0, notional=700.0 * 0.5, aggressor="sell")
+    t2 = a2.now = r2.now = 101.0
+    asyncio.run(c2.step())
+    t2 = a2.now = r2.now = 106.0
+    a2.set_top("SPY-USD", bid=700.0, ask=700.1, notional=1e6, ts=t2)
+    r2.set_top("SPY", bid=700.0, ask=700.1, notional=1e6, ts=t2)
+    asyncio.run(c2.step())
+    assert any(e.get("source") == "hedge_lost" and abs(e["deviation"]) == 0.0
+               for e in led2.events("reconcile_adjust"))
+    assert alerts2 == []
+
+    # Second: fill another 0.2 on Arcus -> RH IOC goes LOST with hidden -0.2 execution -> alert!
+    r2.inject_unknown(executed=False)
+    a2.on_trade("SPY-USD", ts=t2, px=700.0, notional=700.0 * 0.2, aggressor="sell")
+    t2 = a2.now = r2.now = 107.0
+    a2.set_top("SPY-USD", bid=700.0, ask=700.1, notional=1e6, ts=t2)
+    r2.set_top("SPY", bid=700.0, ask=700.1, notional=1e6, ts=t2)
+    asyncio.run(c2.step())
+    r2.inject_position("SPY", -0.2)
+    t2 = a2.now = r2.now = 112.0
+    a2.set_top("SPY-USD", bid=700.0, ask=700.1, notional=1e6, ts=t2)
+    r2.set_top("SPY", bid=700.0, ask=700.1, notional=1e6, ts=t2)
+    asyncio.run(c2.step())
+    assert len(alerts2) == 1 and "reconcile" in alerts2[0].lower()
+    assert any(e.get("source") == "hedge_lost" for e in led2.events("alert"))
+
+    # 5. arcus_split reconcile_adjust does NOT emit a reconcile alert (it emits corporate_event L3)
+    led3 = Ledger(":memory:")
+    a3 = SimVenue({"SPY-USD": SPY_META}, name="arcus")
+    r3 = SimVenue({"SPY": RH_META}, name="lighter-rh")
+    t3 = 100.0
+    a3.set_top("SPY-USD", bid=700.0, ask=700.1, notional=1e6, ts=t3)
+    r3.set_top("SPY", bid=700.0, ask=700.1, notional=1e6, ts=t3)
+    alerts3 = []
+
+    async def send3(msg: str) -> None:
+        alerts3.append(msg)
+
+    body = {"corporateActions": []}
+
+    async def actions3():
+        return body
+
+    async def status3():
+        return "active"
+
+    watch3 = CorporateWatch(actions3, status3, market="SPY-USD", holidays=frozenset(),
+                            reviewed_ids=frozenset(), refresh_sec=0.0, max_age_sec=300.0)
+    c3 = Core(a3, r3, led3, _spy_core_cfg(), clock=lambda: t3, alert=send3,
+              decider=decide, order_chain=True, boost_window=win, corporate=watch3)
+    asyncio.run(c3.start())
+    asyncio.run(c3.step())
+    a3.on_trade("SPY-USD", ts=t3, px=700.0, notional=700.0 * 1.0, aggressor="sell")
+    t3 = a3.now = r3.now = 101.0
+    a3.set_top("SPY-USD", bid=700.0, ask=700.1, notional=1e6, ts=t3)
+    r3.set_top("SPY", bid=700.0, ask=700.1, notional=1e6, ts=t3)
+    asyncio.run(c3.step())
+    body = {"corporateActions": [{
+        "id": "ca-split", "marketDisplayName": "SPY-USD", "type": "SPLIT",
+        "status": "APPLIED", "version": 1, "exDate": "2026-11-26",
+        "effectiveTime": "2026-11-26T01:05:00Z", "splitTime": "1970-01-01T00:02:00Z",
+        "ratioNumerator": 2, "ratioDenominator": 1,
+    }]}
+    a3.inject_position("SPY-USD", 1.0)
+    t3 = a3.now = r3.now = 125.0
+    a3.set_top("SPY-USD", bid=350.0, ask=350.1, notional=1e6, ts=t3)
+    r3.set_top("SPY", bid=700.0, ask=700.1, notional=1e6, ts=t3)
+    asyncio.run(c3.step())
+    assert any("L3" in a and "corporate_event" in a for a in alerts3)
+    assert not any("reconcile" in a.lower() for a in alerts3)
+    assert any(e.get("source") == "arcus_split" for e in led3.events("reconcile_adjust"))
+
+    # 6. Ondo mode (reduce_only_mode=False) preserves original behavior: periodic_reconcile does NOT push Telegram
+    ondo_alerts = []
+
+    async def send_ondo(msg: str) -> None:
+        ondo_alerts.append(msg)
+
+    ondo = SimVenue({"SNDK-USD.P": SPY_META}, name="ondo")
+    l_main = SimVenue({"SNDK": RH_META}, name="lighter")
+    t4 = 100.0
+    ondo.set_top("SNDK-USD.P", bid=700.0, ask=700.1, notional=1e6, ts=t4)
+    l_main.set_top("SNDK", bid=700.0, ask=700.1, notional=1e6, ts=t4)
+    ondo_cfg = {
+        "maker": {"instance": "ondo1", "market": "SNDK-USD.P", "ledger": ":memory:"},
+        "quote": {"size_usd": 1000.0, "pos_cap_usd": 2000.0, "d_target_bps": 3.0,
+                  "d_cap_bps": 4.5, "d_min_bps": 2.0, "d_max_bps": 4.0,
+                  "ahead_depth_min_usd": 1000.0, "t_stale_book_sec": 90.0},
+        "lifecycle": {"t_min_rest_sec": 5.0, "min_reprice_bps": 0.5, "n_reject": 3,
+                      "t_backoff_sec": 60.0, "qty_tol": 0.0, "unknown_window_sec": 30.0},
+        "core": {"reconcile_sec": 30.0, "reconcile_tol": 0.001},
+        "risk": {"t_cool_sec": 60.0, "ondo_push_gap_sec": 10.0, "hedge_push_gap_sec": 5.0,
+                 "n_err": 3, "unhedged_alarm_usd": 500.0, "t_hedge_timeout_sec": 10.0,
+                 "vol_1m_bps": 50.0, "vol_cool_sec": 300.0, "basis_dev_bps": 40.0,
+                 "basis_window_sec": 3600.0, "basis_cool_sec": 300.0, "margin_l2": 0.6,
+                 "t_force_sec": 300.0, "weekly_loss_usd": 40.0, "total_loss_usd": 300.0},
+        "loss": {"ondo_exit_bps": 15.0, "hedge_exit_bps": 5.0},
+        "hedge": {"market": "SNDK", "slip_bps": 5.0, "push_confirm_sec": 10.0, "unwind_slip_bps": 10.0},
+    }
+    c_ondo = Core(ondo, l_main, Ledger(":memory:"), ondo_cfg, clock=lambda: t4, alert=send_ondo)
+    asyncio.run(c_ondo.start())
+    ondo.inject_position("SNDK-USD.P", 0.1)
+    for dt_s in (0.0, 31.0, 62.0):
+        t4 = ondo.now = l_main.now = 100.0 + dt_s
+        ondo.set_top("SNDK-USD.P", bid=700.0, ask=700.1, notional=1e6, ts=t4)
+        l_main.set_top("SNDK", bid=700.0, ask=700.1, notional=1e6, ts=t4)
+        asyncio.run(c_ondo.step())
+    assert ondo_alerts == []

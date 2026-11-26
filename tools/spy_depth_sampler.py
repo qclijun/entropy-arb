@@ -29,7 +29,9 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCUS = 'https://api.arcus.xyz/v1'
@@ -355,34 +357,76 @@ def depth_wear(args):
               f'max {max(xs) if xs else float("nan"):.2f}')
 
 
-def coverage(args):
-    rows = list(csv.DictReader(open(args.out)))
-    by_min = {}
+@dataclass(frozen=True)
+class CoverageStats:
+    """Two-venue aligned minute coverage and freshness over a depth CSV."""
+
+    total_both: int
+    by_session: dict[str, int]
+    gaps: list[tuple[int, int, int]]
+    first_ts: Optional[int]
+    last_ts: Optional[int]
+    age_min: Optional[float]
+    ok: bool
+
+
+def check_coverage(
+    path: str | Path,
+    *,
+    gap_min: int = 5,
+    max_age_min: int = 10,
+    now: Optional[float] = None,
+) -> CoverageStats:
+    """Compute aligned two-venue minute coverage and gaps from `path`."""
+    src = Path(path)
+    empty = {"rth": 0, "offhours": 0, "weekend": 0}
+    if not src.exists():
+        return CoverageStats(0, empty, [], None, None, None, False)
+    with src.open() as f:
+        rows = list(csv.DictReader(f))
+    by_min: dict[int, set[str]] = {}
+    parse_iso = dt.datetime.fromisoformat
     for r in rows:
-        t = int(time.mktime(time.strptime(r['time_utc'], '%Y-%m-%dT%H:%M:%SZ'))
-                - time.timezone)
+        t = int(parse_iso(r['time_utc']).timestamp())
         by_min.setdefault(t, set()).add(r['venue'])
     mins = sorted(by_min)
-    if not mins:
-        print('no samples')
-        return
     need = {'arcus', 'rh'}
     both = [m for m in mins if by_min[m] >= need]
-    print(f'minutes with both venues: {len(both)}  '
-          f'{time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(both[0]))} .. '
-          f'{time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(both[-1]))}')
-    for name in ('rth', 'offhours', 'weekend'):
-        print(f'  {name:9s} {sum(1 for m in both if session_of(m) == name):5d} min')
+    if not both:
+        return CoverageStats(0, empty, [], None, None, None, False)
+    by_session = {name: sum(1 for m in both if session_of(m) == name) for name in empty}
     gaps = [(a, b, (b - a) // 60) for a, b in zip(both, both[1:])
-            if (b - a) > args.gap_min * 60]
-    print(f'gaps > {args.gap_min} min: {len(gaps)}')
-    for a, b, m in gaps:
+            if (b - a) > gap_min * 60]
+    ref_now = time.time() if now is None else now
+    age = (ref_now - both[-1]) / 60.0
+    return CoverageStats(
+        total_both=len(both),
+        by_session=by_session,
+        gaps=gaps,
+        first_ts=both[0],
+        last_ts=both[-1],
+        age_min=age,
+        ok=age <= max_age_min,
+    )
+
+
+def coverage(args) -> int:
+    stats = check_coverage(args.out, gap_min=args.gap_min, max_age_min=args.max_age_min)
+    if not stats.total_both or stats.first_ts is None or stats.last_ts is None or stats.age_min is None:
+        print('no samples')
+        return 1
+    print(f'minutes with both venues: {stats.total_both}  '
+          f'{time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(stats.first_ts))} .. '
+          f'{time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(stats.last_ts))}')
+    for name in ('rth', 'offhours', 'weekend'):
+        print(f'  {name:9s} {stats.by_session[name]:5d} min')
+    print(f'gaps > {args.gap_min} min: {len(stats.gaps)}')
+    for a, b, m in stats.gaps:
         print(f'  {time.strftime("%m-%d %H:%M", time.gmtime(a))} -> '
               f'{time.strftime("%m-%d %H:%M", time.gmtime(b))}  {m} min '
               f'({session_of(a)})')
-    age = (time.time() - both[-1]) / 60
-    print(f'last sample {age:.0f} min ago')
-    return 1 if age > args.max_age_min else 0
+    print(f'last sample {stats.age_min:.0f} min ago')
+    return 0 if stats.ok else 1
 
 
 def trades(args):
