@@ -8,7 +8,7 @@
 
 ## 0. 现状快照（2026-10-22 00:41）
 
-- 单进程只读采集 `tools/collect.py --list record/hedge-markets.json` 在跑（11 组，每组一把配对锁）；`tools/watchdog.sh` 的项目路径仍是旧目录且未挂 cron，**当前没有自动保活**
+- 单进程只读采集 `tools/collect.py --list record/hedge-markets.json` 在跑（11 组，每组一把配对锁）；2026-11-27 起由 systemd 用户服务 `entropy-collect.service` 保活（`Restart=always`，开机自启；此前无保活，10-25→11-08、11-10→11-27 两次断档），`tools/watchdog.sh` 已删除
 - 前向回放已冻结参数：`logs/forward/20261022-0050/`（拟合区间为此前 48h，费率按本账户实测 0.864bps：基础 4.5bps、推荐返佣 4%；`20261022-0041` 按默认档 0.8bps 冻结，已作废）；每日 09:00 由 systemd 用户定时器 `entropy-forward-replay.timer` 自动运行 `tools/forward_replay.py run`（日志：`journalctl --user -u entropy-forward-replay`）
 - `.env`（权限 600）：`HL_PRIVATE_KEY`、`HL_ACCOUNT_ADDRESS` 已填（是否为 agent 钱包私钥待确认）；Lighter RH 已填并于 2026-10-22 核验：账户编号与钱包见 `.env`（与 HL 不是同一钱包）、API key index 4 与链上公钥一致、`accountLimits` 为 standard（taker/maker 0）。lighter SDK 已装入 `.venv`
 - 未提交：`tools/venue_costs.py`、`tools/forward_replay.py`（以及采集相关的未跟踪文件）

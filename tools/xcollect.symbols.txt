@@ -3,38 +3,53 @@
 # 为什么需要它：Lighter / Arcus 的盘口是**持续推送**的 WebSocket 流，每个订阅都在
 # 24/7 烧流量。实测（2026-11-20）全量 533 个市场 ≈ 94.6 GB/天，其中
 # lighter 38.7 + arcus 27.5 + lighter-rh 15.1 ≈ 81 GB/天。--interval / --depth-usd
-# 只影响落盘，不影响下载量；**市场数量才是配额旋钮**。
+# 只影响落盘，不影响下载量；**市场数量才是配额旋钮**。只有 lighter-rh 走 JMS
+# （见 entropy-xcollect.service 的 NO_PROXY），其余场所走直连口。
 #
-# 本清单：按 2026-11-20 记录量（盘口更新频率）排序取前 30 个多场所符号。
-# 预估 ≈ 17 GB/天（95 个市场）。加减一行就线性加减流量。
+# 本清单（2026-11-27）：134 个市场，按场所均值估 ≈ 27 GB/天，其中 RH 24 个 ≈ 6 GB/天走 JMS。
+# 1) 非加密：xbacktest 回放 2026-11-18..20 全量数据（$2000/腿，15/25bp），
+#    配对的较薄一腿 24h 成交额 ≥ $0.5M（2026-11-27 各场所接口），每个标的取最好配对，
+#    要求 $/天 > 0 且 ≥ 3 笔，按 $/天 排序。ANT 与 ANTHROPIC 都是 Anthropic（单位不同，
+#    见 record/aliases.yaml）；SKHY 与 SKHX 同理。
+# 2) 加密：CoinGecko 市值前 20（去稳定币/RWA）中在 ≥2 个场所上市的 18 个；LEO、WBT 无配对。
 # 用法: .venv/bin/python tools/xcollect.py --symbols tools/xcollect.symbols.txt
-ANSEM
-USELESS
-CASHCAT
-PONS
-OPENAI
-LIT
-SHEIN
-AAVE
-SKY
-ZRO
-SKR
-BIO
-XTEN
-LINK
-STABLE
-ZEC
-MEGA
-APEX
-MRNA
-CRCL
-ZORA
-STBL
-XMR
-TAO
-BOT
-UNI
-WLD
+# 非加密（20）
+SNDK
 ANT
-XPL
-SUI
+ANTHROPIC
+DRAM
+AMD
+XAG
+MU
+SPCX
+SKHY
+COIN
+SOXL
+PLTR
+META
+AMZN
+CRCL
+HOOD
+NBIS
+CRWV
+SKHX
+MRNA
+# 加密（18）
+BTC
+ETH
+BNB
+XRP
+SOL
+TRX
+HYPE
+ZEC
+DOGE
+XMR
+LINK
+ADA
+XLM
+BCH
+NEAR
+LTC
+CC
+AVAX
