@@ -3,16 +3,20 @@
 # 为什么需要它：Lighter / Arcus 的盘口是**持续推送**的 WebSocket 流，每个订阅都在
 # 24/7 烧流量。实测（2026-11-20）全量 533 个市场 ≈ 94.6 GB/天，其中
 # lighter 38.7 + arcus 27.5 + lighter-rh 15.1 ≈ 81 GB/天。--interval / --depth-usd
-# 只影响落盘，不影响下载量；**市场数量才是配额旋钮**。只有 lighter-rh 走 JMS
+# 只影响落盘，不影响下载量；**市场数量才是配额旋钮**。lighter-rh 和 arcus 走 JMS
 # （见 entropy-xcollect.service 的 NO_PROXY），其余场所走直连口。
 #
-# 本清单（2026-11-27）：142 个市场，按场所均值估 ≈ 28 GB/天，其中 RH 26 个 ≈ 6.5 GB/天走 JMS。
+# 本清单（2026-11-27 晚）：只采非加密，且不采 hl、hl-para（见 service 的 --skip-venues）。
+# 148 个市场，按场所均值估 ≈ 29 GB/天；走 JMS 的是 RH 26 个 ≈ 6.4 GB/天、
+# Arcus 33 个 ≈ 11.6 GB/天。
 # 1) 非加密：xbacktest 回放 2026-11-18..20 全量数据（$2000/腿，15/25bp），
 #    配对的较薄一腿 24h 成交额 ≥ $0.5M（2026-11-27 各场所接口），$/天 > 0 且 ≥ 3 笔，
 #    每个标的取满足条件的配对中 $/天 最高者，按 $/天 排序。ANT 与 ANTHROPIC 都是 Anthropic（单位不同，
 #    见 record/aliases.yaml）；SKHY 与 SKHX 同理。
-# 2) 加密：CoinGecko 市值前 20（去稳定币/RWA）中在 ≥2 个场所上市的 18 个；LEO、WBT 无配对。
-# 由 tools/xsymbols.py 生成（用法见其文件头）。
+# 2) 加密：2026-11-27 起暂停（集中美股）。恢复时用 tools/xsymbols.py 的加密部分。
+# 3) 补充美股（2026-11-27）：在 arcus/hl-io/hl-xyz/lighter/lighter-rh 中能配对、尚未入选的美股个股，
+#    按最活跃配对较薄一腿的 24h 成交额排序取前 20（多数没过 $0.5M 门槛，先采数据再评估）。
+# 1)、2) 由 tools/xsymbols.py 生成（用法见其文件头）。
 # 用法: .venv/bin/python tools/xcollect.py --symbols tools/xcollect.symbols.txt
 # 非加密（21）
 SNDK
@@ -36,22 +40,24 @@ CRWV
 SKHX
 MRNA
 NVDA
-# 加密（18）
-BTC
-ETH
-BNB
-XRP
-SOL
-TRX
-HYPE
-ZEC
-DOGE
-XMR
-LINK
-ADA
-XLM
-BCH
-NEAR
-LTC
-CC
-AVAX
+# 补充美股（20）
+AAPL
+TSLA
+GOOGL
+MSFT
+INTC
+MSTR
+IBM
+BE
+BB
+STRC
+BABA
+ORCL
+LLY
+CBRS
+MRVL
+TSM
+USAR
+GME
+CRWD
+NFLX

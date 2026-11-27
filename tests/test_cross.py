@@ -198,3 +198,21 @@ def test_discover_with_an_allowlist_keeps_the_alias_check_and_warns_on_misses(mo
     out = capsys.readouterr().out
     assert "recording 1 of 2 symbols" in out
     assert out.strip().endswith("DOGE")              # AAVE is cut by --symbols, not alone
+
+
+def test_skipped_venues_drop_out_and_take_their_only_pairs_with_them(monkeypatch):
+    import asyncio
+    import os
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+    import xcollect
+    found = [Market("hl-io", "NVDA", "io:NVDA"), Market("hl-xyz", "NVDA", "xyz:NVDA"),
+             Market("lighter", "NVDA", "NVDA"), Market("hl", "AAVE", "AAVE"),
+             Market("arcus", "AAVE", "AAVE-USD")]
+
+    async def discover(_session):
+        return found
+    monkeypatch.setattr(xcollect.venues, "discover", discover)
+    monkeypatch.setattr(xcollect, "load_aliases", lambda: ALIASES)
+    markets, by_symbol, _ = asyncio.run(xcollect.universe(None, None, frozenset({"hl", "hl-io"})))
+    assert sorted(m.id for m in markets) == ["hl-xyz.NVDA", "lighter.NVDA"] and set(by_symbol) == {"NVDA"}

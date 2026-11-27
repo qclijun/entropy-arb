@@ -43,10 +43,10 @@ def load_symbols(path: Path) -> set[str]:
     return {n for n in names if n}
 
 
-async def universe(session: aiohttp.ClientSession,
-                   only: set[str] | None = None) -> tuple[list[Market], dict, list[Market]]:
-    """(markets worth recording, their groups, every listing found)."""
-    found = await venues.discover(session)
+async def universe(session: aiohttp.ClientSession, only: set[str] | None = None,
+                   skip: frozenset[str] = frozenset()) -> tuple[list[Market], dict, list[Market]]:
+    """(markets worth recording, their groups, every listing found outside `skip` venues)."""
+    found = [m for m in await venues.discover(session) if m.venue not in skip]
     by_symbol = groups(found, load_aliases(), only)   # re-read: aliases can change while running
     missing = sorted((only or set()) - set(by_symbol))
     if missing:  # a typo or a one-venue symbol would otherwise drop out silently
@@ -109,7 +109,7 @@ async def sample(session, markets: list[Market], feed_of: dict, args, stop: asyn
         if time.time() >= recheck:
             recheck = time.time() + args.rediscover
             try:
-                fresh, _, _ = await universe(session, args.only)
+                fresh, _, _ = await universe(session, args.only, args.skip)
             except Exception as e:      # keep what we have; a venue's API blip is not a delisting
                 log.warning("rediscovery failed, keeping the current universe: %r", e)
                 continue
@@ -125,7 +125,7 @@ async def collect(args) -> None:
     async with aiohttp.ClientSession(trust_env=True) as session:
         while not stop.is_set():
             try:
-                markets, by_symbol, _ = await universe(session, args.only)
+                markets, by_symbol, _ = await universe(session, args.only, args.skip)
             except Exception as e:
                 # shortcut: one venue's API being down blocks startup, switch to
                 # per-venue degradation if that ever lasts longer than a blip.
@@ -156,8 +156,12 @@ def main() -> None:
     ap.add_argument("--symbols", type=Path, default=None,
                     help="only record these canonical symbols (one per line, '#' comments); "
                          "each lighter/arcus subscription costs quota, so this is the traffic dial")
+    ap.add_argument("--skip-venues", default="",
+                    help="comma-separated venues to leave out entirely, e.g. hl,hl-para; "
+                         "a symbol then needs two other venues to be recorded")
     ap.add_argument("--discover", action="store_true", help="print the universe and exit")
     args = ap.parse_args()
+    args.skip = frozenset(v for v in args.skip_venues.split(",") if v)
     args.only = None
     if args.symbols is not None:
         if not args.symbols.is_file():
@@ -170,7 +174,7 @@ def main() -> None:
     if args.discover:
         async def show() -> None:
             async with aiohttp.ClientSession(trust_env=True) as session:
-                print_universe(*await universe(session, args.only))
+                print_universe(*await universe(session, args.only, args.skip))
         asyncio.run(show())
         return
 
