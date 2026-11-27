@@ -48,6 +48,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 from entropy_arb.backtest import load_minute_bars, run_backtest, write_trades_csv  # noqa: E402
 from entropy_arb.config import load_config  # noqa: E402
+from entropy_arb.cross import store  # noqa: E402
+from entropy_arb.recorder import HEADER, _MinuteAgg  # noqa: E402
 from analyze import pctl  # noqa: E402
 import venue_costs as vc  # noqa: E402
 
@@ -58,6 +60,20 @@ MIN_FIT_MINUTES = 360
 MIN_TEST_MINUTES = 60
 GAP_SEC = 180
 LAST_RUN = "last_run.json"
+XBOOKS = ROOT / "logs/xbooks"
+XB_ENTROPY = "hl-io"                       # Entropy is Hyperliquid's io dex
+XB_HEDGE = {"tradexyz": "hl-xyz", "lighter": "lighter", "lighter-rh": "lighter-rh"}
+XB_MAX_AGE_MS = 10_000                     # the engine's staleness_sec
+XB_MAX_MID_GAP = 0.05                      # legs this far apart: one leg mid-split or a bad book
+# Price columns before ts are divided by ratio so the whole test is in post-split units
+# (bps columns and USD sizing are unaffected). SNDK 8:1: hl-io 752.15 at 2026-11-19 21:01Z,
+# no quotes, then 95.2 at 22:21Z; no source has quotes in between.
+SPLITS = {"SNDK": (1795125600, 8.0)}      # 2026-11-19T22:00Z
+# Minutes left out of one symbol's test, [start, end) UTC. They count as a recording gap.
+# SNDK 2026-11-18..20 (crash, 8:1 split, reopening): fills at minute L1 with assumed depth
+# are not credible there, and they carried nearly all of SNDK's backfilled profit.
+# Decided by the user 2026-11-27 for gate 1.1; other symbols keep these days.
+EXCLUDE = {"SNDK": [(1794960000, 1795219200)]}  # 2026-11-18T00:00Z .. 2026-11-21T00:00Z
 SUPERSEDED = "SUPERSEDED.txt"
 
 
@@ -91,30 +107,86 @@ def manifest_pairs():
 
 
 def clean_rows(path: Path):
-    """Valid minutes, one per timestamp (most samples, then last row), sorted."""
+    """(header, valid minutes of one CSV) — see clean()."""
     with path.open(newline="") as fh:
         reader = csv.DictReader(fh)
-        header = reader.fieldnames
-        best = {}
-        for row in reader:
-            try:
-                ts = int(row["minute_ts"])
-                if int(row["samples"]) < MIN_SAMPLES:
-                    continue
-                eb, ea, hb, ha = (float(row[k]) for k in
-                                  ("entropy_bid", "entropy_ask", "hedge_bid", "hedge_ask"))
-                extra = [float(row[k]) for k in
-                         ("premium_close_bps", "sell_edge_max_bps", "buy_edge_max_bps")]
-            except (KeyError, ValueError):
+        return reader.fieldnames, clean(reader)
+
+
+def clean(rows) -> list:
+    """Valid minutes, one per timestamp (most samples, then last row), sorted."""
+    best = {}
+    for row in rows:
+        try:
+            ts = int(row["minute_ts"])
+            if int(row["samples"]) < MIN_SAMPLES:
                 continue
-            if not all(math.isfinite(x) for x in (eb, ea, hb, ha, *extra)):
+            eb, ea, hb, ha = (float(row[k]) for k in
+                              ("entropy_bid", "entropy_ask", "hedge_bid", "hedge_ask"))
+            extra = [float(row[k]) for k in
+                     ("premium_close_bps", "sell_edge_max_bps", "buy_edge_max_bps")]
+        except (KeyError, ValueError):
+            continue
+        if not all(math.isfinite(x) for x in (eb, ea, hb, ha, *extra)):
+            continue
+        if not (0 < eb <= ea and 0 < hb <= ha):
+            continue
+        if ts in best and int(best[ts]["samples"]) > int(row["samples"]):
+            continue
+        best[ts] = row
+    return [best[t] for t in sorted(best)]
+
+
+def xbooks_rows(symbol: str, hedge: str, root: Path = XBOOKS) -> list:
+    """collect.py-format minute rows rebuilt from xcollect's sampled books.
+
+    Only the 10 s ticks where both books are fresh count; `samples` is those
+    ticks times the interval, i.e. seconds covered, the unit of collect.py's
+    ~1/s count, so MIN_SAMPLES means the same thing for both sources.
+    """
+    if hedge not in XB_HEDGE or not root.exists():
+        return []
+    out = []
+    for day in store.days(root):
+        interval = store.read_manifest(root, day)[0].get("interval", 10)
+        ent = {ts: (age, b, a) for ts, age, b, a in store.read(root, day, f"{XB_ENTROPY}.{symbol}")}
+        agg = None
+        for ts, age, b, a in store.read(root, day, f"{XB_HEDGE[hedge]}.{symbol}"):
+            e = ent.get(ts)
+            if not (e and b and a and e[1] and e[2] and 0 <= age <= XB_MAX_AGE_MS
+                    and 0 <= e[0] <= XB_MAX_AGE_MS):
                 continue
-            if not (0 < eb <= ea and 0 < hb <= ha):
+            eb, ea, hb, ha = (store.decode(x)[0][0] for x in (e[1], e[2], b, a))
+            if abs((eb + ea) / (hb + ha) - 1) > XB_MAX_MID_GAP:
                 continue
-            if ts in best and int(best[ts]["samples"]) > int(row["samples"]):
-                continue
-            best[ts] = row
-    return header, [best[t] for t in sorted(best)]
+            if agg and agg.minute != ts // 60:
+                out.append(_xbooks_row(agg, interval))
+                agg = None
+            agg = agg or _MinuteAgg(ts // 60)
+            agg.add(eb, ea, hb, ha)
+        if agg:
+            out.append(_xbooks_row(agg, interval))
+    return out
+
+
+def _xbooks_row(agg: _MinuteAgg, interval: int) -> dict:
+    row = agg.row()
+    row[-1] = agg.n * interval
+    return dict(zip(HEADER, map(str, row)))
+
+
+def excluded(symbol: str, ts: int) -> bool:
+    return any(a <= ts < b for a, b in EXCLUDE.get(symbol, ()))
+
+
+def split_adjust(symbol: str, rows: list) -> list:
+    """Copies of rows with pre-split prices divided by the split ratio (see SPLITS)."""
+    if symbol not in SPLITS:
+        return rows
+    at, ratio = SPLITS[symbol]
+    cols = ("entropy_bid", "entropy_ask", "hedge_bid", "hedge_ask")
+    return [r if int(r["minute_ts"]) >= at else
+            {**r, **{k: f"{float(r[k]) / ratio:.10g}" for k in cols}} for r in rows]
 
 
 def write_rows(path: Path, header, rows) -> None:
@@ -307,8 +379,16 @@ def run(args) -> Optional[Path]:
             raise SystemExit(f"{key}: frozen config {p['research_config']} was modified")
         src = ROOT / p.get("csv", f"logs/minutes-{p['hedge']}-{p['symbol']}.csv")
         header, rows = clean_rows(src)
-        data[key] = (src, header, [r for r in rows if int(r["minute_ts"]) > start])
-    ends = {k: int(rows[-1]["minute_ts"]) for k, (_, _, rows) in data.items() if rows}
+        assert header == HEADER, f"{src}: unexpected columns"
+        have = {r["minute_ts"] for r in rows}
+        extra = [r for r in clean(xbooks_rows(p["symbol"], p["hedge"]))
+                 if r["minute_ts"] not in have and int(r["minute_ts"]) > start]
+        rows = sorted([r for r in rows if int(r["minute_ts"]) > start] + extra,
+                      key=lambda r: int(r["minute_ts"]))
+        kept = [r for r in rows if not excluded(p["symbol"], int(r["minute_ts"]))]
+        n_xbooks = sum(not excluded(p["symbol"], int(r["minute_ts"])) for r in extra)
+        data[key] = (src, header, split_adjust(p["symbol"], kept), n_xbooks, len(rows) - len(kept))
+    ends = {k: int(rows[-1]["minute_ts"]) for k, (_, _, rows, _, _) in data.items() if rows}
     advanced = {k for k, e in ends.items() if e > last.get(k, start)}
     if not advanced:
         print(f"no new minutes since the previous run of {fdir.name}; nothing written")
@@ -320,9 +400,10 @@ def run(args) -> Optional[Path]:
     summary = dict(created_at=datetime.now(timezone.utc).isoformat(), freeze=fdir.name,
                    freeze_as_of=meta["as_of"], test_start=iso(start),
                    newest_minute=iso(newest), pairs={})
-    for key, (src, header, rows) in data.items():
+    for key, (src, header, rows, n_xbooks, n_excluded) in data.items():
         p = meta["pairs"][key]
-        base_entry = dict(minutes=len(rows), params=p["params"],
+        base_entry = dict(minutes=len(rows), minutes_from_xbooks=n_xbooks,
+                          minutes_excluded=n_excluded, params=p["params"],
                           fees_bps=[p["entropy_fee_bps"], p["hedge_fee_bps"]],
                           source_csv_sha256=sha(src))
         if key not in advanced:
