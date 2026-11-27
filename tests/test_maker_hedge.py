@@ -171,3 +171,49 @@ def test_touch_anchored_limit_is_capped_at_mid_plus_max_slip():
     sim, led, h = touch_setup(bid=990.0, ask=1010.0)   # ask is 100 bps above mid 1000
     run(h.step(0.011))
     assert sends(led) == [("buy", 1002.5, 0.011)] and held(led) == 0.0  # mid + 25 bps, no fill
+
+
+def refuse(sim, times, exc):
+    real, left = sim.place, [times]
+
+    async def place(req):
+        if left[0] > 0:
+            left[0] -= 1
+            raise exc
+        return await real(req)
+
+    sim.place = place
+
+
+def test_a_venue_refusal_is_retried_on_the_next_book_not_after_the_unknown_window():
+    from entropy_arb.maker.venue import VenueRejected
+    sim, led, h = setup()
+    refuse(sim, 1, VenueRejected("tx rejected code=21120 msg=invalid nonce"))
+    run(h.step(0.5))
+    assert held(led) == 0.0 and not h.has_unknown and h.errors == 1
+    sim.now = 1.0
+    sim.set_top("SNDK", bid=999.9, ask=1000.1, notional=1e6, ts=1.0)
+    run(h.step(0.5))                                 # 1 s later, not unknown_window (10 s)
+    assert len(sends(led)) == 2 and held(led) == 0.5 and h.errors == 0
+
+
+def test_repeated_refusals_back_off_and_count_toward_n_err():
+    from entropy_arb.maker.venue import VenueRejected
+    sim, led, h = setup()
+    refuse(sim, 99, VenueRejected("insufficient margin"))
+    for t in (0.0, 0.5, 1.0, 2.0, 3.0):              # backoff 1 s then 2 s: sends at 0, 1, 3
+        sim.now = t
+        sim.set_top("SNDK", bid=999.9, ask=1000.1, notional=1e6, ts=t)
+        run(h.step(0.5))
+    assert len(sends(led)) == 3 and h.errors == 3 and held(led) == 0.0
+
+
+def test_a_transport_error_still_waits_as_unknown():
+    from entropy_arb.maker.venue import VenueError
+    sim, led, h = setup()
+    refuse(sim, 1, VenueError("lighter place: TimeoutError"))
+    run(h.step(0.5))
+    sim.now = 1.0
+    sim.set_top("SNDK", bid=999.9, ask=1000.1, notional=1e6, ts=1.0)
+    run(h.step(0.5))
+    assert len(sends(led)) == 1 and h.has_unknown    # may have reached the venue: no resend yet

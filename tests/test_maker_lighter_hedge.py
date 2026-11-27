@@ -972,3 +972,32 @@ def test_recorded_empty_mainnet_account_fixtures_map_cleanly():
     base.responses["/api/v1/trades"] = trades_payload
     assert asyncio.run(v.query_order("h-empty")) is None
     assert asyncio.run(v.fetch_fills(MARKET, "ts:1794000000000")) == ([], "ts:1794000000000")
+
+
+def test_real_send_taker_refusal_is_venue_rejected_but_an_sdk_error_is_not():
+    from entropy_arb.config import LIGHTER_PROFILES, LighterCreds, VenueConf
+    from entropy_arb.maker.venue import VenueError, VenueRejected
+    from entropy_arb.venue_lighter import LighterVenue
+
+    conf = VenueConf(key="hedge", kind="lighter", label="LIGHTER", symbol=MARKET,
+                     fee_bps=0.0, cap_usd=0.0, orders_per_min=60,
+                     lighter_profile=LIGHTER_PROFILES["lighter"],
+                     lighter_creds=LighterCreds(ACCOUNT, 4, "0x1"))
+    base = LighterVenue(conf, session=object(), settle_timeout_sec=0.03)
+    base.market_id, base.size_decimals, base.price_decimals = 139, 4, 2
+    base.min_base, base.min_quote = 0.0035, 10.0
+    reply = []
+
+    class FakeTxSigner(Signer):
+        async def create_order(self, **kw):
+            return reply[0]
+
+    base.signer = FakeTxSigner()
+    adapter = LighterHedgeVenue(base, MARKET)
+    reply[:] = [(None, SimpleNamespace(code=21120, message="invalid nonce"), None)]
+    with pytest.raises(VenueRejected):
+        asyncio.run(adapter.place(req("h-refused")))
+    reply[:] = [(None, None, "ClientConnectorError: connection reset")]  # may have gone out
+    with pytest.raises(VenueError) as e:
+        asyncio.run(adapter.place(req("h-sdk-err")))
+    assert not isinstance(e.value, VenueRejected)

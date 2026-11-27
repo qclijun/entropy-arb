@@ -398,8 +398,9 @@ class LighterVenue:
                 f"tx rejected code={resp.code} msg={getattr(resp, 'message', None)}"
             if is_rate_limited(code=code, msg=msg):
                 msg = "RATE_LIMITED: " + msg
+            # err set: the SDK caught an exception, the tx may have gone out; code only: refused
             return {"status": "send-failed", "filled_base": 0.0, "avg_px": None,
-                    "err": msg, "unresolved": False}
+                    "err": msg, "unresolved": False, "rejected": err is None}
         if feed is None or fut is None:
             return {"status": "sent-unconfirmed", "filled_base": 0.0,
                     "avg_px": None, "err": None, "unresolved": True}

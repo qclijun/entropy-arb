@@ -20,8 +20,8 @@ from typing import Any, Awaitable, Callable, NamedTuple, Optional
 
 from entropy_arb.book import floor_step
 from entropy_arb.maker.ledger import Ledger
-from entropy_arb.maker.venue import (LOST, RATE_LIMITED, TERMINAL, UNKNOWN, OrderRequest,
-                                     RateLimited, Venue, VenueError, coid_part)
+from entropy_arb.maker.venue import (LOST, RATE_LIMITED, REJECTED, TERMINAL, UNKNOWN, OrderRequest,
+                                     RateLimited, Venue, VenueError, VenueRejected, coid_part)
 
 
 class _Sent(NamedTuple):
@@ -54,6 +54,7 @@ class Hedger:
         self._late: Optional[str] = None  # coid already logged as fill_late
         self._wait_book_after: Optional[float] = None  # book ts of the last short IOC
         self.errors = 0  # consecutive place transport failures (risk: N_err)
+        self._retry_at = 0.0  # after a venue refusal: back off 1, 2, 4 .. 30 s
 
     def _log(self, kind: str, coid: str, **data: Any) -> None:
         self.ledger.append(kind, ts=self.clock(), market=self.market, venue=self.venue.name,
@@ -150,8 +151,8 @@ class Hedger:
             return
         book, meta = self.venue.book(self.market), self.venue.meta(self.market)
         mid = book.mid()
-        if mid is None or (self._wait_book_after is not None
-                           and book.last_update_ts <= self._wait_book_after):
+        if mid is None or self.clock() < self._retry_at or (
+                self._wait_book_after is not None and book.last_update_ts <= self._wait_book_after):
             return
         booked = self.ledger.inventory(self.market, self.venue.name)
         diff = target - booked
@@ -184,13 +185,19 @@ class Hedger:
             result = await self.venue.place(OrderRequest(coid, self.market, side, px, qty,
                                                          post_only=False, reduce_only=order_reduce_only))
             self.errors = 0
+            self._retry_at = 0.0
+        except VenueRejected as e:  # refused: certainly not placed, retry on a fresh book
+            self.errors += 1
+            self._retry_at = self.clock() + min(30.0, 2.0 ** (self.errors - 1))
+            self._log("venue_error", coid, call="place", error=str(e), rejected=True)
+            result = REJECTED
         except VenueError as e:  # it may have reached the venue: treat as unknown
             self.errors += 1
             self._log("venue_error", coid, call="place", error=str(e))
             result = UNKNOWN
         self._log("place_result", coid, result=result)
-        if result == RATE_LIMITED:  # never sent: re-price on the next hedge-venue book
-            self._log("order_final", coid, state=RATE_LIMITED, filled=0.0)
+        if result in (RATE_LIMITED, REJECTED):  # never placed: re-price on the next hedge-venue book
+            self._log("order_final", coid, state=result, filled=0.0)
             self._wait_book_after = book.last_update_ts
             return
         self._pending = _Sent(coid, qty, book.last_update_ts, self.clock() + self.unknown_window_sec)

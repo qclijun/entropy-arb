@@ -33,7 +33,8 @@ import aiohttp
 from entropy_arb.book import OrderBook
 from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, OPEN, RATE_LIMITED,
                                      REJECTED, REJECTED_POST_ONLY, UNKNOWN, Fill, MarketMeta,
-                                     OrderRequest, OrderStatus, RateLimited, VenueError)
+                                     OrderRequest, OrderStatus, RateLimited, VenueError,
+                                     VenueRejected)
 
 Transport = Callable[[str, str, Mapping[str, str], bytes], Awaitable[Tuple[int, Dict[str, Any]]]]
 SANDBOX_BASE = "https://api.ondoperps-sandbox.xyz"
@@ -43,7 +44,7 @@ PROD_WS = "wss://api.ondoperps.xyz/ws"
 log = logging.getLogger(__name__)
 
 
-class OndoError(VenueError):
+class OndoError(VenueRejected):  # a 4xx / success=false answer; 5xx and timeouts stay VenueError
     def __init__(self, code: str, message: str = "", status: int = 0) -> None:
         super().__init__(f"{code}: {message}" if message else code)
         self.code, self.status = code, status

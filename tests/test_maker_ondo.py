@@ -379,3 +379,12 @@ def test_rewards_schedule_is_public():
     assert (method, path) == ("GET", "/v1/rewards/v2/schedule")
     assert "ONDO-KEY-ID" not in headers  # public endpoint: no signature
     assert payload == {"success": True, "result": {"weeks": []}}
+
+
+def test_a_business_refusal_is_venue_rejected_and_a_5xx_is_unknown():
+    from entropy_arb.maker.venue import VenueRejected
+    v, _ = venue((400, {"success": False, "error": "bad id", "error_code": "clientOrderID_chars_invalid"}))
+    with pytest.raises(VenueRejected):
+        asyncio.run(v.place(order_req()))
+    v, _ = venue((502, {}))
+    assert asyncio.run(v.place(order_req())) == UNKNOWN

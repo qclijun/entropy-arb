@@ -30,6 +30,10 @@ class VenueError(Exception):
     """A request failed in transport; for a place, the order may or may not exist."""
 
 
+class VenueRejected(VenueError):
+    """The venue answered and refused the request: for a place, the order certainly does not exist."""
+
+
 class RateLimited(Exception):
     """The venue refused a request for rate (HTTP 429); safe to retry later."""
 

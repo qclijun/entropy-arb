@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, List, Mapping, NoReturn, Optional, Tuple
 from entropy_arb.book import OrderBook
 from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, OPEN, RATE_LIMITED, TERMINAL,
                                      UNKNOWN, Fill, MarketMeta, OrderRequest, OrderStatus,
-                                     RateLimited, VenueError)
+                                     RateLimited, VenueError, VenueRejected)
 from entropy_arb.maker.corporate import SETTLEMENT  # Lighter trade type == our coid tag
 from entropy_arb.venue_lighter import LighterVenue, OPEN_STATUSES, is_rate_limited
 
@@ -195,7 +195,7 @@ class LighterHedgeVenue:
         if err.startswith("RATE_LIMITED") or is_rate_limited(msg=err):
             return RATE_LIMITED
         if status == "send-failed":
-            raise VenueError(err or "lighter send-failed")
+            raise (VenueRejected if result.get("rejected") else VenueError)(err or "lighter send-failed")
         filled = float(result.get("filled_base") or 0.0)
         if result.get("unresolved") or status in ("timeout", "sent-unconfirmed"):
             self._results.pop(req.coid, None)
