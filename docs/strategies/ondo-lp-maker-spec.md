@@ -128,7 +128,7 @@
 1. **场所**：只用 Lighter Core，杠杆 5x。
 2. **逐笔**：对冲目标量 = −(Ondo 净持仓，按 SNDK 个数)。差额 ≥ Lighter 最小单量（0.0035 SNDK 且 ≥ $10）就对冲，否则累积到下一笔。减仓侧成交使 Ondo 净持仓下降，对冲目标量随之下降。
 3. **触发**：WS 成交推送立即触发对冲 IOC，记为待核对；REST 按 fill id 核对后入账；两者不一致时以 REST 为准重算对冲目标量。
-4. **IOC 价格**：限价 = 发送时 Lighter mid ± `hedge_slip_bps`。部分成交或未成交不追价，下一次 Lighter 盘口更新后按新差额重发。
+4. **IOC 价格**：限价 = 发送时 Lighter 对手价（买取卖一、卖取买一）± `hedge_slip_bps`，并封顶在 mid ± `hedge_max_slip_bps`（防过期或异常盘口）。部分成交或未成交不追价，下一次 Lighter 盘口更新后按新差额重发。（2026-11-28 由 mid ± 5 bps 改：价差 > 10 bps 时 mid 锚点够不到卖一，回放出现 49 s 未对冲 → L2。）
 5. **数量对齐**：按基础币数量，不按 USD 名义额换算。平仓后 Lighter 上低于最小单量的残余记为容差。
 6. **库存上限** = 对冲死区（Lighter 最小单量）。未对冲已成交敞口 > `unhedged_alarm_usd` 持续 `T_hedge_timeout` 时交给风控（6.3）。
 
@@ -234,12 +234,13 @@ L3 平仓目标量：两所都能交易时为 0；Lighter 不可用时取 −(Li
 | `d_target` | 3 bps | 06；按 k 校准 |
 | `d_cap` | 4.5 bps | 06 |
 | `ahead_depth_min` | `impactPriceQuoteSize`（当前 1000 USDC） | 06、11 |
-| `d_min`、`d_max`、`T_min_rest` | 待定 | 06；回放确定 |
-| 窗口起点偏移、`t_end_buffer` | 待定 | 06；须在 19:45 ET 检查前完成全撤与对冲核对 |
-| `N_reject`、`T_backoff` | 待定 | 06、10 |
+| `d_min`、`d_max`、`T_min_rest` | 2 / 4.5 bps、5 s（2026-11-28 用户签字） | 06、build 11 回放 |
+| 窗口起点偏移、`t_end_buffer` | 300 s、10800 s（周日 17:00 ET 收窗；2026-11-28 用户签字） | 06、build 11；须在 19:45 ET 检查前完成全撤与对冲核对 |
+| `N_reject`、`T_backoff` | 3、60 s（占位未校准，2026-11-28 用户签字接受） | 06、10 |
 | Ondo 限频预算 | 30 次/秒，429 退避 | 11 |
 | Ondo 最小名义额 / 数量步长 | $10 / 0.001 | 11 |
-| `hedge_slip_bps` | 5 bps | 07 |
+| `hedge_slip_bps` | 2 bps（越过对手价） | 07；2026-11-28 改 |
+| `hedge_max_slip_bps` | 25 bps（距 mid 封顶） | 2026-11-28 新增 |
 | `unwind_slip_bps` | 10 bps | 07 |
 | `t_unwind_deadline` | 15:30 ET | 07 |
 | Lighter 杠杆 | 5x | 07 |

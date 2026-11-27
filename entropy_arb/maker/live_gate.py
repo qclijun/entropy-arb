@@ -322,7 +322,8 @@ async def lighter_round_trip(venue: Venue, ledger: Ledger, cfg: Dict[str, Any], 
         close_px = meta.round_px(mid * (1 - unwind / 1e4), up=False)
         qty = _gate_qty(meta, min(open_px, close_px), size_usd)  # both legs clear $10
         hedger = Hedger(venue, ledger, market, instance, clock=time.time, slip_bps=slip,
-                        unknown_window_sec=cfg["lifecycle"]["unknown_window_sec"])
+                        unknown_window_sec=cfg["lifecycle"]["unknown_window_sec"],
+                        max_slip_bps=cfg["hedge"]["max_slip_bps"])
         await hedger.sync_fills()  # seed the cursor before trading, as the live core does
         await sleep(1.5)
 

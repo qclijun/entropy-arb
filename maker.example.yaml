@@ -44,7 +44,7 @@ risk:                      # spec 6.3 initial values
   total_loss_usd: 300
 loss:                      # spec 6.3: exit-marked P&L; rewards are never netted
   ondo_exit_bps: 15        # taker 5 bps + unwind_slip_bps 10 to flatten the Ondo leg
-  hedge_exit_bps: 5        # Lighter taker 0 + hedge slip 5 to flatten the hedge leg
+  hedge_exit_bps: 5        # Lighter taker 0 + half spread (~1.4) + slip 2 to flatten the hedge leg
 rate_limit:                # live adapters only; the replay calls the simulator directly
   ondo_per_sec: 30         # spec: 30/s, tune on real 429s
   lighter_per_sec: 10      # Lighter Standard 60/min (1/s), Plus 24k weighted/min (trades=200w, accountOrders=100w); tune down for live
@@ -55,7 +55,8 @@ sim:                       # simulated venue market metadata
   price_tick: 0.01
 hedge:                     # Lighter Core leg (spec 6.1)
   market: SNDK
-  slip_bps: 5              # IOC limit = Lighter mid +/- this
+  slip_bps: 2              # IOC limit = opposite Lighter touch +/- this ...
+  max_slip_bps: 25         # ... capped at Lighter mid +/- this (stale/broken book guard)
   push_confirm_sec: 10     # a pushed fill REST has not confirmed by then is dropped
   unwind_slip_bps: 10      # L3: Ondo reduce-only IOC limit = Ondo mid +/- this
 sim_hedge:                 # simulated Lighter market metadata

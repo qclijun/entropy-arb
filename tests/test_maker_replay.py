@@ -232,3 +232,12 @@ def test_load_hedge_book_supports_legacy_sampler_and_xbooks(tmp_path):
 
     got = load_hedge_book(str(xroot), 1795046380.0, 1795046420.0, market_id="lighter.SNDK")
     assert got == [(1795046390.0, 833.8, 834.0), (1795046410.0, 834.1, 834.3)]
+
+
+def test_a_hedged_fill_does_not_arm_the_unhedged_timer_for_the_next_one():
+    # the risk check runs before the hedge in a step; the 1 s tick (as live) must clear it
+    cfg = {**CFG, "risk": {**CFG["risk"], "unhedged_alarm_usd": 30.0}}
+    trades = [(10.0, 999.70, 40.0, "sell"), (25.0, 999.70, 40.0, "sell")]  # $40 each, 15 s apart
+    led, _ = run(cfg, trades)
+    assert len(hedge_fills(led)) == 2
+    assert not [e for e in led.events("risk_level") if e["active"] and e["trigger"] == "unhedged"]

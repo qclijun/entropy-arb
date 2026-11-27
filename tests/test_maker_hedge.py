@@ -151,3 +151,23 @@ def test_a_fill_listed_after_the_window_is_still_waited_for_never_resent():
     assert len(sends(led)) == 1 and held(led) == 0.5 and not h.has_unknown
     (final,) = led.events("order_final")
     assert final["filled"] == 0.5
+
+
+def touch_setup(bid, ask):
+    sim, led, _ = setup(bid=bid, ask=ask)
+    return sim, led, Hedger(sim, led, "SNDK", "t1", clock=lambda: sim.now, slip_bps=2.0,
+                            unknown_window_sec=10.0, max_slip_bps=25.0)
+
+
+def test_touch_anchored_limit_crosses_a_spread_wider_than_the_slip():
+    sim, led, h = touch_setup(bid=999.0, ask=1001.0)   # 20 bps wide: mid + 5 bps would miss
+    run(h.step(0.011))
+    assert sends(led) == [("buy", 1001.2, 0.011)] and held(led) == 0.011   # ask + 2 bps
+    run(h.step(-0.011))
+    assert sends(led)[-1] == ("sell", 998.81, 0.022) and held(led) == -0.011  # bid - 2 bps, toward mid
+
+
+def test_touch_anchored_limit_is_capped_at_mid_plus_max_slip():
+    sim, led, h = touch_setup(bid=990.0, ask=1010.0)   # ask is 100 bps above mid 1000
+    run(h.step(0.011))
+    assert sends(led) == [("buy", 1002.5, 0.011)] and held(led) == 0.0  # mid + 25 bps, no fill

@@ -127,7 +127,7 @@ async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trad
         await core.refuse_window(refused)
     trace: List[Step] = []
     fired = set()
-    for ts, kind, i in events:
+    for n, (ts, kind, i) in enumerate(events):
         now = ondo.now = lighter.now = ts
         if faults and ts in faults and ts not in fired:
             fired.add(ts)
@@ -157,6 +157,12 @@ async def replay(cfg: Dict[str, Any], cfg_hash: str, depth: List[DepthRow], trad
                           _bad_quotes(ondo, market, cfg["quote"]), len(unwind),
                           sum(booked != 0 and (r.side == "buy") == (booked > 0) for r in unwind),
                           mid, quote_bps))
+        # the live runner also steps on a 1 s tick: without it a timer armed before this step's
+        # hedge (risk `unhedged`) is only re-read at the next market event, possibly much later
+        nxt = events[n + 1][0] if n + 1 < len(events) else None
+        if len(trace) > 1 and trace[-1][1:5] != trace[-2][1:5] and (nxt is None or nxt > ts + 1.0):
+            now = ondo.now = lighter.now = ts + 1.0
+            await core.step()
     missed = set(faults or ()) - fired
     if missed:
         raise RuntimeError(f"fault hooks never ran: {sorted(missed)}")

@@ -38,7 +38,7 @@ SNDK 首版：只用 Lighter Core 对冲，逐笔对冲，周末结束只撤单�
 1. **对冲场所**：只用 Lighter Core（0 费；$5k/$20k 往返 1.23/1.58 bps；±25 bps 单边 $0.7–1.1M；周日切换时基差变化中位 |2.7| bps）。Binance 不建适配器，作为备选：规模超出 Lighter 深度或 Lighter 出故障时再评估（taker 7.5 bps、USDT 计价约 11 bps 偏差需要另行处理）。
 2. **对冲触发——逐笔**：对冲目标量 = −(Ondo 净持仓，按 SNDK 个数)。差额 ≥ Lighter 最小单量（0.0035 SNDK 且 ≥ $10）就对冲，否则累积到下一笔。理由：周末内部漂移中位 |65| bps、最大 416 bps，$5k 未对冲库存的中位漂移约 $32，与周末奖励同一量级；Lighter 对冲几乎免费。"maker 回补"由双边挂单自然完成：减仓侧成交 → Ondo 净持仓下降 → 对冲目标量随之下降。
 3. **触发时机**：WS 成交推送立即触发对冲 IOC，记为待核对；REST 按 fill id 核对后入账。两者不一致时以 REST 为准重算对冲目标量（05 的生命周期硬规则）。
-4. **IOC 价格**：限价 = 发送时 Lighter mid ± `hedge_slip_bps`。部分成交或未成交不追价，下一次 Lighter 盘口更新后按新差额重发。
+4. **IOC 价格**：限价 = 发送时 Lighter 对手价（买取卖一、卖取买一）± `hedge_slip_bps`，并封顶在 mid ± `hedge_max_slip_bps`（防过期或异常盘口）。部分成交或未成交不追价，下一次 Lighter 盘口更新后按新差额重发。（2026-11-28 由 mid ± 5 bps 改：价差 > 10 bps 时 mid 锚点够不到卖一，回放出现 49 s 未对冲 → L2。）
 5. **数量对齐**：按基础币数量对齐，不按 USD 名义额换算（避开两所约 8 bps 价差）。Ondo 单位 0.001 是 Lighter 0.0001 的整数倍，总能精确对齐。平仓后 Lighter 上低于最小单量的残余记为容差，不强行处理。
 6. **两个上限**：
    - **持仓上限** `pos_cap_usd`：口径为 Ondo 已成交净持仓 + 加仓侧未终态挂单剩余量，按名义额计。达到后停挂加仓侧，减仓侧照常。这替换 06 规则 5 的判断量（已在 06 留评论）。
@@ -53,7 +53,8 @@ SNDK 首版：只用 Lighter Core 对冲，逐笔对冲，周末结束只撤单�
 | --- | --- | --- |
 | `pos_cap_usd` | $15k（3 × `size_usd`） | 保证金：Ondo 5x 时 $15k 持仓 + $5k 挂单约占 $4k，Lighter 设 5x 约占 $3k；一个交易日内用 maker 平完 |
 | `unhedged_alarm_usd` / `T_hedge_timeout` | $1k / 10 s | 动作由工单 08 定 |
-| `hedge_slip_bps` | 5 bps | $5k 往返实测约 1.2 bps |
+| `hedge_slip_bps` | 2 bps（越过对手价；原 mid ± 5 bps） | $5k 往返实测约 1.2 bps；2026-11-28 改为对手价锚点 |
+| `hedge_max_slip_bps` | 25 bps（距 mid 封顶） | 2026-11-28 新增，防过期 / 异常盘口 |
 | `t_unwind_deadline` | 15:30 ET | 等工单 04 的工作日深度数据复核 |
 | `unwind_slip_bps` | 10 bps | Ondo taker 5 bps 另计 |
 | Lighter 杠杆 | 5x | 保证金与强平阈值由工单 08 复核 |

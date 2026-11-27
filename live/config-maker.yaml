@@ -12,8 +12,8 @@ quote:                            # 2026-11-23 用户确认：每侧资金 $500 
   pos_cap_usd: 900
   d_target_bps: 3
   d_cap_bps: 4.5
-  d_min_bps: 2                    # 待工单 11 签字，回放建议保持
-  d_max_bps: 4                    # 待工单 11 签字，回放建议 4.5
+  d_min_bps: 2                    # 工单 11，2026-11-28 签字
+  d_max_bps: 4.5                  # 工单 11 回放建议，2026-11-28 签字
   ahead_depth_min_usd: 1000       # Ondo impactPriceQuoteSize
   t_stale_book_sec: 5             # 实盘：5 s（回放里才是 90）
 lifecycle:                        # 回放闸门定的值（工单 11：其余保持）
@@ -55,7 +55,8 @@ sim:
   price_tick: 0.01
 hedge:
   market: SNDK
-  slip_bps: 5
+  slip_bps: 2                     # 对冲 IOC 限价 = Lighter 对手价 ± 2 bps（2026-11-28 改，原 mid ± 5）
+  max_slip_bps: 25                # 封顶 mid ± 25 bps，防过期 / 异常盘口
   push_confirm_sec: 10
   unwind_slip_bps: 10
 sim_hedge:
@@ -66,7 +67,7 @@ sim_hedge:
   top_notional_usd: 500000
 window:
   start_offset_sec: 300
-  t_end_buffer_sec: 10800         # 17:00 ET 收窗（工单 11 回放建议，待你签字；示例里是 1800）
+  t_end_buffer_sec: 10800         # 17:00 ET 收窗（工单 11 回放建议，2026-11-28 签字；示例里是 1800）
   min_weekly_budget_usd: 2500
   eligible_markets: [SNDK]
   eligible_count: 20

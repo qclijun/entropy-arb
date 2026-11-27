@@ -2,7 +2,8 @@
 
 The target (desired hedge-venue position, base units) comes from the strategy;
 this module only makes it true without duplicates: one IOC at a time, priced
-at the hedge venue mid +/- slip, quantities in base units. A short or empty
+at the hedge venue mid +/- slip (or, with `max_slip_bps`, the opposite touch +/- slip
+capped at mid +/- max_slip_bps, so a wide spread still crosses), quantities in base units. A short or empty
 IOC is not chased: the next attempt waits for a fresh hedge-venue book. A
 timed-out IOC is queried, never blindly resent; if the venue still does not
 know it after `unknown_window_sec`, it is declared lost and the diff resent.
@@ -36,13 +37,15 @@ class Hedger:
                  reduce_only: bool = False, tag: str = "hedge",
                  pull_fills: Optional[Callable[[], Awaitable[None]]] = None,
                  reconcile_on_lost: bool = False,
-                 dynamic_reduce_only: bool = False) -> None:
+                 dynamic_reduce_only: bool = False,
+                 max_slip_bps: Optional[float] = None) -> None:
         self.venue, self.ledger, self.market = venue, ledger, market
         self.instance, self.clock, self.slip_bps = instance, clock, slip_bps
         self.unknown_window_sec = unknown_window_sec
         self.reduce_only, self.tag = reduce_only, tag
         self.reconcile_on_lost = reconcile_on_lost
         self.dynamic_reduce_only = dynamic_reduce_only
+        self.max_slip_bps = max_slip_bps
         self._pull = pull_fills or self.sync_fills  # the passive venue's fills go through the core
         self._seq = len(ledger.events("intent"))
         self._cursor = ledger.last_cursor(venue.name, market)
@@ -163,9 +166,16 @@ class Hedger:
                 or (booked > half_step and side == "sell" and qty <= booked + half_step)
             )
         )
+        sign = 1 if side == "buy" else -1
+        if self.max_slip_bps is None:
+            raw = mid * (1 + sign * self.slip_bps / 1e4)
+        else:  # anchor on the touch we take; the mid cap guards a stale or broken book
+            touch = (book.best_ask() if side == "buy" else book.best_bid()) or mid  # mid set => both exist
+            raw = touch * (1 + sign * self.slip_bps / 1e4)
+            cap = mid * (1 + sign * self.max_slip_bps / 1e4)
+            raw = min(raw, cap) if side == "buy" else max(raw, cap)
         # round toward mid so the limit never exceeds the slip cap
-        px = meta.round_px(mid * (1 + (1 if side == "buy" else -1) * self.slip_bps / 1e4),
-                           up=side != "buy")
+        px = meta.round_px(raw, up=side != "buy")
         self._seq += 1
         coid = f"{self.instance}-{coid_part(self.market)}-{self.tag}-{self._seq}"
         self._log("intent", coid, action="place", side=side, px=px, qty=qty, ioc=True,

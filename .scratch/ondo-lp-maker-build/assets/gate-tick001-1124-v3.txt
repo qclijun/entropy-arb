@@ -1,0 +1,9 @@
+coverage: full (depth Tue 11-24 18:30 ET..Thu 11-26 20:00 ET, hedge Tue 11-24 18:30 ET..Fri 11-27 16:00 ET, trades Tue 11-24 18:31 ET..Fri 11-27 15:58 ET); session Tue 11-24 18:30 ET -> close Thu 11-26 17:00 ET -> cash close Fri 11-27 16:00 ET
+baseline           PASS  ok | 51270 steps, 2415 quotes, 1847 ondo fills, 1164 hedges, bps p50/max 3.89/4.44, risk {'basis/L1': 85, 'stale_book/L1': 30, 'vol/L1': 98}, final L0
+stale-book         PASS  ok | 193 steps, 7 quotes, 1 ondo fills, 1 hedges, bps p50/max 3.27/3.92, risk {'stale_book/L1': 1, 'vol/L1': 1}, final L0
+push-down          PASS  ok | 164 steps, 5 quotes, 0 ondo fills, 0 hedges, bps p50/max 3.91/3.92, risk {'push_down/L1': 1, 'vol/L1': 1}, final L0
+post-only-reject   FAIL  consecutive post-only rejects did not trigger a side backoff | 134 steps, 5 quotes, 0 ondo fills, 0 hedges, bps p50/max 3.91/3.92, risk {'vol/L1': 1}, final L0
+unknown-place      PASS  ok | 134 steps, 5 quotes, 0 ondo fills, 0 hedges, bps p50/max 3.91/3.92, risk {'vol/L1': 1}, final L0
+hedge-fail         PASS  ok | 191 steps, 5 quotes, 9 ondo fills, 13 hedges, bps p50/max 3.91/3.92, risk {'api_errors/L2': 1, 'hedge_failed/L3': 1, 'unhedged/L2': 1, 'vol/L1': 1}, final L3
+sunday-check       PASS  ok | 1083 steps, 6 quotes, 2 ondo fills, 1 hedges, bps p50/max 3.96/3.96, risk {'basis/L1': 3, 'hedge_failed/L3': 1, 'stale_book/L1': 1, 'unhedged/L2': 1, 'vol/L1': 4, 'weekend_close/L3': 1}, final L3
+exit=1
