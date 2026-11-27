@@ -1,0 +1,21 @@
+# 安装: cp deploy/systemd/entropy-collect.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now entropy-collect
+[Unit]
+Description=entropy-arb Entropy-vs-hedge minute recorders for forward replay (public data, read-only)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/workspace/GitHub/entropy-arb
+# 2026-11-27: 11-10 退出后无人拉起，SNDK 前向回放断档；由 systemd 保活，取代 tools/watchdog.sh + cron
+ExecStart=%h/workspace/GitHub/entropy-arb/.venv/bin/python tools/collect.py --list record/hedge-markets.json
+Environment=PYTHONUNBUFFERED=1
+# 代理设置同 entropy-xcollect.service：公共行情走 mihomo DIRECT 口省 JMS 流量，RH 绕开代理
+Environment=HTTPS_PROXY=http://127.0.0.1:7898
+Environment=NO_PROXY=api.rh.lighter.xyz,localhost,127.0.0.1
+Restart=always
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=entropy-collect
+
+[Install]
+WantedBy=default.target

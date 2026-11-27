@@ -6,14 +6,15 @@
 # 只影响落盘，不影响下载量；**市场数量才是配额旋钮**。只有 lighter-rh 走 JMS
 # （见 entropy-xcollect.service 的 NO_PROXY），其余场所走直连口。
 #
-# 本清单（2026-11-27）：134 个市场，按场所均值估 ≈ 27 GB/天，其中 RH 24 个 ≈ 6 GB/天走 JMS。
+# 本清单（2026-11-27）：142 个市场，按场所均值估 ≈ 28 GB/天，其中 RH 26 个 ≈ 6.5 GB/天走 JMS。
 # 1) 非加密：xbacktest 回放 2026-11-18..20 全量数据（$2000/腿，15/25bp），
-#    配对的较薄一腿 24h 成交额 ≥ $0.5M（2026-11-27 各场所接口），每个标的取最好配对，
-#    要求 $/天 > 0 且 ≥ 3 笔，按 $/天 排序。ANT 与 ANTHROPIC 都是 Anthropic（单位不同，
+#    配对的较薄一腿 24h 成交额 ≥ $0.5M（2026-11-27 各场所接口），$/天 > 0 且 ≥ 3 笔，
+#    每个标的取满足条件的配对中 $/天 最高者，按 $/天 排序。ANT 与 ANTHROPIC 都是 Anthropic（单位不同，
 #    见 record/aliases.yaml）；SKHY 与 SKHX 同理。
 # 2) 加密：CoinGecko 市值前 20（去稳定币/RWA）中在 ≥2 个场所上市的 18 个；LEO、WBT 无配对。
+# 由 tools/xsymbols.py 生成（用法见其文件头）。
 # 用法: .venv/bin/python tools/xcollect.py --symbols tools/xcollect.symbols.txt
-# 非加密（20）
+# 非加密（21）
 SNDK
 ANT
 ANTHROPIC
@@ -34,6 +35,7 @@ NBIS
 CRWV
 SKHX
 MRNA
+NVDA
 # 加密（18）
 BTC
 ETH

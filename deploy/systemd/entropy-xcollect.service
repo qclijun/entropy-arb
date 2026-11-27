@@ -1,0 +1,22 @@
+# 安装: cp deploy/systemd/entropy-xcollect.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now entropy-xcollect
+[Unit]
+Description=entropy-arb cross-venue order book collector (public data, read-only)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/workspace/GitHub/entropy-arb
+# 2026-11-20: 全量 533 市场 ≈ 94.6 GB/天，把机场 500 GB/月 配额跑爆（jms 被停用）。
+# --symbols 按 canonical symbol 白名单限流，清单见 tools/xcollect.symbols.txt。
+ExecStart=%h/workspace/GitHub/entropy-arb/.venv/bin/python tools/xcollect.py --symbols tools/xcollect.symbols.txt
+Environment=PYTHONUNBUFFERED=1
+# 公共行情走 mihomo 的 DIRECT 监听口省 JMS 流量；RH 直连超时（2026-11-23 实测），绕开代理变量后落回 TUN → exchange 规则 → JA
+Environment=HTTPS_PROXY=http://127.0.0.1:7898
+Environment=NO_PROXY=api.rh.lighter.xyz,localhost,127.0.0.1
+Restart=always
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=entropy-xcollect
+
+[Install]
+WantedBy=default.target
