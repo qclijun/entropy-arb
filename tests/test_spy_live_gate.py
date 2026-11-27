@@ -20,6 +20,7 @@ from entropy_arb.maker.live_gate import FAIL, PASS, SKIP, GateReport  # noqa: E4
 from entropy_arb.maker.sim import SimVenue  # noqa: E402
 from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, OPEN, REJECTED_POST_ONLY,  # noqa: E402
                                      MarketMeta, OrderStatus)
+from tests.fixtures import clone_recorded, load_spy_fixtures  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 LIVE_CFG = ROOT / "live" / "config-spy.yaml"
@@ -231,8 +232,8 @@ def test_arcus_u1_and_fee_probe_detects_multiplier_mismatch_and_fee_discount(spy
         del open_coid
         return {
             "size": qty,
-            "avgEntryPrice": 720.0,
-            "markPrice": 721.0,
+            "averageEntryPrice": 720.0,
+            "markPx": 721.0,
             "positionValueNotional": qty * 721.0,
             "unrealizedPnl": qty * (721.0 - 720.0),
             "taker_fee": qty * 720.0 * 2.1375 / 1e4,
@@ -256,8 +257,8 @@ def test_arcus_u1_and_fee_probe_detects_multiplier_mismatch_and_fee_discount(spy
         del open_coid
         return {
             "size": qty,
-            "avgEntryPrice": 720.0,
-            "markPrice": 721.0,
+            "averageEntryPrice": 720.0,
+            "markPx": 721.0,
             "positionValueNotional": 10.0 * qty * 721.0,  # multiplier != 1
             "unrealizedPnl": 10.0 * qty * 1.0,
             "taker_fee": qty * 720.0 * 2.25 / 1e4,
@@ -404,62 +405,75 @@ def test_spy_dry_run_cli_routes_with_spy_config(tmp_path, capsys, monkeypatch, g
     assert data["gate"] == gate and data["ok"] is True
 
 
-def test_arcus_default_u1_fee_probe_parses_position_schema_and_catches_upnl_error():
-    class _FakeRest:
+def _make_recorded_arcus_venue(positions_payload: Dict[str, Any], fx: Dict[str, Any], *, info: Dict[str, Any]):
+    class _RecordedArcusRest:
         class creds:
-            address = "0x" + "11" * 20
+            address = "0x1234567890abcdef1234567890abcdef12345678"
 
         async def get_positions(self):
-            return {
-                "positions": {
-                    "23": {
-                        "marketId": 23,
-                        "marketDisplayName": "SPY-USD",
-                        "size": "0.008",
-                        "averageEntryPrice": "720.95",
-                        "markPx": "720.90",
-                        "positionValueNotional": "5.7672",
-                        "unrealizedPnl": "-0.0004",
-                    }
-                }
-            }
+            return positions_payload
 
         async def get_fills(self, market: str, limit: int = 15):
             del market, limit
-            return {
-                "fills": [
-                    {
-                        "orderId": "ord-1",
-                        "clientId": "spy-open-1",
-                        "size": "0.008",
-                        "price": "720.95",
-                        "fee": "0.001228498",
-                    }
-                ]
-            }
+            return fx["arcus_fills"]
 
         async def _request(self, method: str, path: str, *, allow_404: bool = False):
             del method, path, allow_404
-            return 200, {"tradingFeeTier": {"level": 0, "feeDiscountPpm": 50000}}
+            return 200, fx["arcus_account_stats"]
 
-    class _FakeArcus:
-        market = "SPY-USD"
+    class _RecordedArcusVenue:
+        market = MARKET
         market_id = 23
-        info = {"markPrice": "720.88"}
-        rest = _FakeRest()
-        _coid_to_oid = {"spy-open-1": "ord-1"}
+        rest = _RecordedArcusRest()
+        _coid_to_oid = {"spy-live-g719897-open": "b71d28c2856d47ef"}
 
-    probe = live_gate._default_arcus_u1_fee_probe(_FakeArcus(), noop)
-    data = run(probe("spy-open-1", 0.008))
-    ok = live_gate._evaluate_u1_and_fee(data)
+    venue = _RecordedArcusVenue()
+    venue.info = info  # type: ignore[attr-defined]
+    return venue
+
+
+def test_arcus_default_u1_fee_probe_parses_position_schema_and_catches_upnl_error():
+    fx = load_spy_fixtures()
+    pos_23 = clone_recorded(
+        fx["arcus_positions_open"]["positions"]["23"],
+        averageEntryPrice="720.95",
+        markPx="720.90",
+        positionValueNotional="5.7672",
+        unrealizedPnl="-0.0004",
+    )
+    def _eval_pos(pos_payload: Dict[str, Any], *, info: Dict[str, Any]) -> Any:
+        v = _make_recorded_arcus_venue({"positions": {"23": pos_payload}, "total": 1}, fx, info=info)
+        res_data = run(live_gate._default_arcus_u1_fee_probe(v, noop)("spy-live-g719897-open", 0.008))
+        return res_data, live_gate._evaluate_u1_and_fee(res_data)
+
+    data, ok = _eval_pos(pos_23, info={"markPrice": "720.88"})
     assert ok.status == PASS
     assert "2.1300 bps" in ok.detail and "5% discount APPLIED" in ok.detail
     assert "uPnL=-0.000400" in ok.detail
 
     # Tiny uPnL deviation (> 1e-4) must be caught as FAIL.
-    bad_data = {**data, "unrealizedPnl": -0.002}
-    bad = live_gate._evaluate_u1_and_fee(bad_data)
+    bad = live_gate._evaluate_u1_and_fee({**data, "unrealizedPnl": -0.002})
     assert bad.status == FAIL and "uPnL=" in bad.detail
+
+    # Missing markPx alone MUST FAIL rather than falling back to markPrice or venue.info["markPrice"].
+    no_mark_pos = {k: v for k, v in pos_23.items() if k != "markPx"}
+    no_mark_pos["markPrice"] = "720.90"
+    _, no_mark_res = _eval_pos(no_mark_pos, info={"markPrice": "720.90"})
+    assert no_mark_res.status == FAIL and "incomplete position telemetry" in no_mark_res.detail
+
+    # Missing averageEntryPrice alone MUST FAIL rather than falling back to avgEntryPrice.
+    no_entry_pos = {k: v for k, v in pos_23.items() if k != "averageEntryPrice"}
+    no_entry_pos["avgEntryPrice"] = "720.95"
+    _, no_entry_res = _eval_pos(no_entry_pos, info={})
+    assert no_entry_res.status == FAIL and "incomplete position telemetry" in no_entry_res.detail
+
+    # Direct _evaluate_u1_and_fee rejects legacy avgEntryPrice / markPrice keys independently.
+    legacy_direct = live_gate._evaluate_u1_and_fee({
+        "size": 0.008, "avgEntryPrice": 720.95, "markPrice": 720.90,
+        "positionValueNotional": 5.7672, "unrealizedPnl": -0.0004,
+        "taker_notional": 5.76, "taker_fee": 0.0012,
+    })
+    assert legacy_direct.status == FAIL and "incomplete position telemetry" in legacy_direct.detail
 
 
 def test_arcus_batch_exit_fails_when_hedge_residual_blocks_four_cond_completion(spy_cfg):
@@ -606,31 +620,9 @@ def test_u1_fee_probe_rejects_missing_taker_notional_and_rh_rejects_wrong_chain_
 
 
 def test_recorded_mainnet_fixtures_validate_u1_fee_and_rh_u5_u7():
-    fixtures = json.loads((ROOT / "tests" / "fixtures" / "spy_recorded_responses.json").read_text())
-
-    class _RecordedArcusRest:
-        class creds:
-            address = "0x1111111111111111111111111111111111111111"
-
-        async def get_positions(self):
-            return fixtures["arcus_positions"]
-
-        async def get_fills(self, market: str, limit: int = 15):
-            del market, limit
-            return fixtures["arcus_fills"]
-
-        async def _request(self, method: str, path: str, *, allow_404: bool = False):
-            del method, path, allow_404
-            return 200, fixtures["arcus_account_stats"]
-
-    class _RecordedArcusVenue:
-        market = MARKET
-        market_id = 23
-        info: Dict[str, Any] = {}
-        rest = _RecordedArcusRest()
-        _coid_to_oid = {"spy-live-g719897-open": "ord-recorded-1"}
-
-    arcus_data = run(live_gate._default_arcus_u1_fee_probe(_RecordedArcusVenue(), noop)("spy-live-g719897-open", 0.008))
+    fixtures = load_spy_fixtures()
+    venue = _make_recorded_arcus_venue(fixtures["arcus_positions_open"], fixtures, info={})
+    arcus_data = run(live_gate._default_arcus_u1_fee_probe(venue, noop)("spy-live-g719897-open", 0.008))
     u1_check = live_gate._evaluate_u1_and_fee(arcus_data)
     assert u1_check.status == PASS
     assert "notional=5.7672==size*mark" in u1_check.detail

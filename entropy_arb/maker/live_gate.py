@@ -717,8 +717,8 @@ def _default_arcus_u1_fee_probe(
 
         return {
             "size": abs(float(pos.get("size") or 0.0)),
-            "averageEntryPrice": float(pos.get("averageEntryPrice") or pos.get("avgEntryPrice") or 0.0),
-            "markPx": float(pos.get("markPx") or pos.get("markPrice") or venue.info.get("markPrice") or 0.0),
+            "averageEntryPrice": float(pos.get("averageEntryPrice") or 0.0),
+            "markPx": float(pos.get("markPx") or 0.0),
             "positionValueNotional": abs(float(pos.get("positionValueNotional") or 0.0)),
             "unrealizedPnl": float(pos.get("unrealizedPnl") or 0.0),
             "taker_fee": taker_fee,
@@ -737,8 +737,8 @@ def _spy_arcus_grid(meta: MarketMeta) -> Tuple[float, MarketMeta]:
 
 def _evaluate_u1_and_fee(data: Mapping[str, Any]) -> Check:
     size = float(data.get("size") or 0.0)
-    entry = float(data.get("averageEntryPrice") or data.get("avgEntryPrice") or 0.0)
-    mark = float(data.get("markPx") or data.get("markPrice") or 0.0)
+    entry = float(data.get("averageEntryPrice") or 0.0)
+    mark = float(data.get("markPx") or 0.0)
     notional = float(data.get("positionValueNotional") or 0.0)
     upnl = float(data.get("unrealizedPnl") or 0.0)
     if size <= 0 or mark <= 0 or entry <= 0:
