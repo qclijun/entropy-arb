@@ -25,12 +25,16 @@ RH `SPY`（market 26）默认初始保证金率为 `50%`（`2x` 杠杆），在 
 
 ### 第 3 步：配置 Telegram 告警并验通
 
-1. 编辑仓库根 `.env`（保持 `chmod 600`，绝不提交）：
+1. 先只配好 `TELEGRAM_BOT_TOKEN`，若未知 `chat_id` 可先在 Telegram 给 bot 发一条 `/start` 后运行一键探测：
+   ```bash
+   .venv/bin/python -m entropy_arb.maker.spy_runner --find-telegram-chat
+   ```
+2. 编辑仓库根 `.env`（保持 `chmod 600`，绝不提交）：
    ```bash
    TELEGRAM_BOT_TOKEN=<bot_token>
    TELEGRAM_CHAT_ID=<chat_id>
    ```
-2. 跑一条命令 preflight 并真实发一次测试消息：
+3. 跑一条命令 preflight 并真实发一次测试消息：
    ```bash
    .venv/bin/python -m entropy_arb.maker.spy_runner \
      --config live/config-spy.yaml --preflight --ping-telegram \
@@ -52,6 +56,10 @@ RH `SPY`（market 26）默认初始保证金率为 `50%`（`2x` 杠杆），在 
 
 ## 2. 日常监控命令
 
+- **一条命令只读查账（两所权益、持仓、活动挂单、费率与本地账本状态）**：
+  ```bash
+  .venv/bin/python -m entropy_arb.maker.spy_runner --config live/config-spy.yaml --status
+  ```
 - **一条命令上线前/运行前核验**：
   ```bash
   .venv/bin/python -m entropy_arb.maker.spy_runner --config live/config-spy.yaml --preflight
@@ -106,24 +114,7 @@ journalctl --user -u spy-maker.service -n 100 --no-pager
 
 ### 步骤 3：只读核对两所真实持仓与资金状态
 ```bash
-.venv/bin/python -c '
-import asyncio, aiohttp
-from dotenv import load_dotenv
-from entropy_arb.maker.venue_arcus import ArcusVenue
-from entropy_arb.maker.venue_lighter import LighterHedgeVenue
-
-async def check():
-    load_dotenv()
-    async with aiohttp.ClientSession() as s:
-        a = ArcusVenue.from_env("SPY-USD", s, testnet=False); await a.load()
-        r = LighterHedgeVenue.from_rh_env(s, "SPY"); await r.load(); r.init_signer()
-        try:
-            print("arcus pos:", await a.position("SPY-USD"), "equity:", await a.equity(), "rl:", await a.rate_limit())
-            print("rh pos:", await r.position("SPY"), "equity:", await r.equity(), "imf:", (await r.market_imf())[0], "status:", await r.market_status())
-        finally:
-            await r.close()
-asyncio.run(check())
-'
+.venv/bin/python -m entropy_arb.maker.spy_runner --config live/config-spy.yaml --status
 ```
 
 ### 步骤 4：按告警原因处置根因（含公司行动与强平分支）

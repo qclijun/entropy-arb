@@ -603,3 +603,78 @@ def test_u1_fee_probe_rejects_missing_taker_notional_and_rh_rejects_wrong_chain_
     checks = run(live_gate.rh_round_trip(rh, Ledger(":memory:"), spy_cfg, cross_funding=False, sleep=noop))
     seen = by_name(checks)
     assert seen["open IOC & chain_id"].status == FAIL and "chain_id=300" in seen["open IOC & chain_id"].detail
+
+
+def test_recorded_mainnet_fixtures_validate_u1_fee_and_rh_u5_u7():
+    fixtures = json.loads((ROOT / "tests" / "fixtures" / "spy_recorded_responses.json").read_text())
+
+    class _RecordedArcusRest:
+        class creds:
+            address = "0x1111111111111111111111111111111111111111"
+
+        async def get_positions(self):
+            return fixtures["arcus_positions"]
+
+        async def get_fills(self, market: str, limit: int = 15):
+            del market, limit
+            return fixtures["arcus_fills"]
+
+        async def _request(self, method: str, path: str, *, allow_404: bool = False):
+            del method, path, allow_404
+            return 200, fixtures["arcus_account_stats"]
+
+    class _RecordedArcusVenue:
+        market = MARKET
+        market_id = 23
+        info: Dict[str, Any] = {}
+        rest = _RecordedArcusRest()
+        _coid_to_oid = {"spy-live-g719897-open": "ord-recorded-1"}
+
+    arcus_data = run(live_gate._default_arcus_u1_fee_probe(_RecordedArcusVenue(), noop)("spy-live-g719897-open", 0.008))
+    u1_check = live_gate._evaluate_u1_and_fee(arcus_data)
+    assert u1_check.status == PASS
+    assert "notional=5.7672==size*mark" in u1_check.detail
+    assert "uPnL=+0.000560==size*(mark-entry)" in u1_check.detail
+    assert "5% discount APPLIED" in u1_check.detail
+
+    class _RecordedRhBase:
+        market_id = 26
+
+        class profile:
+            chain_id = 466324
+
+        def __init__(self) -> None:
+            self._acct_calls = 0
+
+        async def _account(self):
+            self._acct_calls += 1
+            key = "lighter_rh_pre_account" if self._acct_calls == 1 else "lighter_rh_post_funding_account"
+            return fixtures[key]["accounts"][0]
+
+        async def _get(self, path: str, params=None):
+            del params
+            if path == "/api/v1/funding-rates":
+                return fixtures["lighter_rh_funding_rates"]
+            if path == "/api/v1/fundings":
+                return fixtures["lighter_rh_fundings_1h"]
+            raise AssertionError(f"unexpected RH path {path}")
+
+    class _RecordedRhVenue:
+        name = "lighter-rh"
+        _account_index = 47768
+        base = _RecordedRhBase()
+
+        async def _get_auth(self, path: str, params):
+            del params
+            if path == "/api/v1/positionFunding":
+                return fixtures["lighter_rh_position_funding"]
+            raise AssertionError(f"unexpected auth path {path}")
+
+    rh_venue: Any = _RecordedRhVenue()
+    probe = live_gate._default_rh_funding_probe(rh_venue, 1_795_719_600, noop)
+    pre_snap = run(probe("pre", 0.0146, 720.82))
+    funding_snap = run(probe("funding", 0.0146, 720.82))
+    rh_check = live_gate._evaluate_rh_funding(funding_snap, pre_snap, 1_795_719_600, rh_venue, Ledger(":memory:"), HEDGE)
+    assert rh_check.status == PASS
+    assert "asset=USDG(id=3)" in rh_check.detail
+    assert "28.00x" in rh_check.detail and "1h_hist=0.0004/long" in rh_check.detail

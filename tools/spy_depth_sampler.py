@@ -192,7 +192,7 @@ def live_wear(rounds=30, q_usd=2000, fee_bps=(0.0, 0.0, 2.25, 0.0)):
     notional; defaults are Arcus Base SPY maker 0 / RH Standard taker 0 with the
     conservative Arcus taker exit at 2.25 bps (research/spy-economics.md, 2026-11-07).
     """
-    wear = {'buy': [], 'sell': []}
+    wear: dict[str, list[float]] = {'buy': [], 'sell': []}
     for _ in range(rounds):
         a = get(ARCUS, f'/l2OrderBook/{ARCUS_MARKET}', {'nLevels': 100})
         r = get(RH, '/orderBookOrders', {'market_id': RH_MARKET_ID, 'limit': 100})
@@ -267,7 +267,7 @@ def analyze(args):
           f'p75 {pct(spans,.75):.0f} p90 {pct(spans,.9):.0f}')
 
     # session split: RTH is 09:30-16:00 ET = 14:30-21:00 UTC in November
-    buckets = {'rth': ([], []), 'offhours': ([], []), 'weekend': ([], [])}
+    buckets: dict[str, tuple[list[float], list[float]]] = {'rth': ([], []), 'offhours': ([], []), 'weekend': ([], [])}
     for i, k in enumerate(keys):
         t = time.gmtime(k * 60)
         wd, hhmm = t.tm_wday, t.tm_hour * 100 + t.tm_min
@@ -339,10 +339,10 @@ def book_wear(arcus, rh, side, q_usd, at='mid', exit_fee_bps=2.25):
 
 
 def depth_wear(args):
-    by_min = {}
+    by_min: dict[str, dict[str, dict[str, str]]] = {}
     for r in csv.DictReader(open(args.out)):
         by_min.setdefault(r['time_utc'], {})[r['venue']] = r
-    out = {}
+    out: dict[str, list[Optional[float]]] = {}
     for t, v in by_min.items():
         if v.keys() < {'arcus', 'rh'}:
             continue

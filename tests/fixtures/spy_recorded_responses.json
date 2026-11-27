@@ -1,0 +1,129 @@
+{
+  "_comment": "Sanitized OpenAPI-conformant mainnet payloads observed during Ticket 10 SPY live gates (2026-11-26/27).",
+  "arcus_positions": {
+    "positions": {
+      "23": {
+        "marketId": 23,
+        "marketDisplayName": "SPY-USD",
+        "side": "LONG",
+        "size": "0.008",
+        "averageEntryPrice": "720.83",
+        "markPx": "720.9",
+        "positionValueNotional": "5.7672",
+        "unrealizedPnl": "0.00056"
+      }
+    }
+  },
+  "arcus_fills": {
+    "fills": [
+      {
+        "orderId": "ord-recorded-1",
+        "clientId": "spy-live-g719897-open",
+        "marketDisplayName": "SPY-USD",
+        "size": "0.008",
+        "price": "720.83",
+        "fee": "0.001228294",
+        "side": "BUY",
+        "createdAt": 1795719897000000
+      }
+    ]
+  },
+  "arcus_account_stats": {
+    "tradingFeeTier": {
+      "level": 0,
+      "feeDiscountPpm": 50000
+    }
+  },
+  "lighter_rh_pre_account": {
+    "code": 200,
+    "accounts": [
+      {
+        "account_index": 47768,
+        "collateral": "9.981000",
+        "total_asset_value": "9.981000",
+        "available_balance": "4.720000",
+        "assets": [
+          {
+            "symbol": "USDG",
+            "asset_id": 3,
+            "margin_mode": "enabled",
+            "margin_balance": "9.981000"
+          }
+        ],
+        "positions": [
+          {
+            "market_id": 26,
+            "symbol": "SPY",
+            "initial_margin_fraction": "50.00",
+            "margin_set_flag": 0,
+            "position": "0.0146"
+          }
+        ]
+      }
+    ]
+  },
+  "lighter_rh_post_funding_account": {
+    "code": 200,
+    "accounts": [
+      {
+        "account_index": 47768,
+        "collateral": "9.980957",
+        "total_asset_value": "9.980957",
+        "available_balance": "4.719957",
+        "assets": [
+          {
+            "symbol": "USDG",
+            "asset_id": 3,
+            "margin_mode": "enabled",
+            "margin_balance": "9.980957"
+          }
+        ],
+        "positions": [
+          {
+            "market_id": 26,
+            "symbol": "SPY",
+            "initial_margin_fraction": "50.00",
+            "margin_set_flag": 0,
+            "position": "0.0146"
+          }
+        ]
+      }
+    ]
+  },
+  "lighter_rh_position_funding": {
+    "code": 200,
+    "position_fundings": [
+      {
+        "timestamp": 1795719600,
+        "market_id": 26,
+        "funding_id": 188933,
+        "change": "-0.000042",
+        "rate": "0.000004",
+        "position_size": "0.0146",
+        "position_side": "long",
+        "discount": "0.000000"
+      }
+    ]
+  },
+  "lighter_rh_fundings_1h": {
+    "code": 200,
+    "fundings": [
+      {
+        "timestamp": 1795719600,
+        "rate": "0.0004",
+        "direction": "long"
+      }
+    ]
+  },
+  "lighter_rh_funding_rates": {
+    "code": 200,
+    "funding_rates": [
+      {
+        "market_id": 26,
+        "symbol": "SPY",
+        "exchange": "lighter",
+        "rate": 0.000112
+      }
+    ]
+  }
+}

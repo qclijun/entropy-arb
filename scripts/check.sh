@@ -3,6 +3,9 @@
 # Used by README and by scripts/hooks/pre-commit (git config core.hooksPath scripts/hooks).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [ -z "${TERM:-}" ] || [ "${TERM}" = "dumb" ]; then
+    export TERM=xterm-256color
+fi
 
 PY=.venv/bin/python
 if [ ! -x "$PY" ]; then
@@ -23,5 +26,5 @@ echo "== pytest"
 echo "== mypy"
 # typed scope is the maker core + sampler tracked by docs/strategies tickets;
 # entropy_arb/engine.py (the older Ondo path) still carries pre-existing errors
-"$MYPY" --python-executable "$PY" --ignore-missing-imports \
+"$MYPY" --python-executable "$PY" --ignore-missing-imports --check-untyped-defs \
     entropy_arb/maker tools/spy_depth_sampler.py

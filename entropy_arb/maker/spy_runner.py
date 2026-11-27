@@ -3,10 +3,13 @@
 Runs one asyncio process for Arcus `SPY-USD` maker + Lighter RH `SPY` taker hedge:
 
     python -m entropy_arb.maker.spy_runner --config live/config-spy.yaml --preflight
+    python -m entropy_arb.maker.spy_runner --config live/config-spy.yaml --status
+    python -m entropy_arb.maker.spy_runner --find-telegram-chat
     python -m entropy_arb.maker.spy_runner --config live/config-spy.yaml [--ack-risk]
 
 Exit codes:
-- `--preflight`: 0 all checks PASS/WARN, 1 any FAIL.
+- `--preflight` / `--status`: 0 all checks PASS/healthy, 1 any FAIL/unreadable.
+- `--find-telegram-chat`: 0 >=1 chat discovered, 1 empty/error.
 - Live daemon: 0 clean shutdown, 2 startup refused (reconcile gap or unacknowledged L2/L3/HALT),
   3 preflight or venue initialization failed.
 """
@@ -33,7 +36,7 @@ from zoneinfo import ZoneInfo
 import aiohttp
 from dotenv import load_dotenv
 
-from entropy_arb.maker.alert import telegram_from_env
+from entropy_arb.maker.alert import discover_telegram_chats, render_telegram_discovery, telegram_from_env
 from entropy_arb.maker.config import load_spy_config, spy_boost_window, spy_corporate_watch
 from entropy_arb.maker.core import Core, StartupError, git_commit, latched_risk, record_run
 from entropy_arb.maker.corporate import CorporateWatch
@@ -824,6 +827,231 @@ def _install_signal_handlers(stop: asyncio.Event, wake: asyncio.Event) -> None:
             asyncio.get_running_loop().add_signal_handler(sig, _stopped)
 
 
+async def _probe_arcus_status(arcus: Optional[Any], market: str, init_error: Optional[str]) -> Dict[str, Any]:
+    snap: Dict[str, Any] = {
+        "ok": False, "market": market, "equity": None, "free_collateral": None,
+        "margin_ratio": None, "position": None, "open_order_count": None,
+        "order_pool_rem": None, "cancel_pool_rem": None,
+        "fee_tier_level": None, "fee_discount_ppm": None, "error": init_error,
+    }
+    if arcus is None:
+        snap["error"] = init_error or "Arcus venue unavailable"
+        return snap
+    try:
+        eq = await arcus.equity()
+        snap["margin_ratio"] = await arcus.margin_ratio()
+        snap["position"] = await arcus.position(market)
+        if eq is not None:
+            snap["equity"], snap["free_collateral"] = eq
+        if hasattr(arcus, "rest"):
+            oo = await arcus.rest.get_open_orders(market)
+            snap["open_order_count"] = len(oo.get("orders") or [])
+            if hasattr(arcus.rest, "_request") and hasattr(arcus.rest, "creds"):
+                try:
+                    st_code, stats = await arcus.rest._request(
+                        "GET",
+                        f"/v1/account/stats?address={arcus.rest.creds.address}&include=feeTier",
+                        allow_404=True,
+                    )
+                    if st_code == 200 and isinstance(stats, Mapping):
+                        tier = stats.get("tradingFeeTier") or {}
+                        snap["fee_tier_level"] = tier.get("level")
+                        snap["fee_discount_ppm"] = tier.get("feeDiscountPpm")
+                except Exception:  # noqa: BLE001
+                    pass
+        if hasattr(arcus, "rate_limit"):
+            rl = await arcus.rate_limit()
+            snap["order_pool_rem"] = _arcus_pool_remaining(rl, "order")
+            snap["cancel_pool_rem"] = _arcus_pool_remaining(rl, "cancel")
+        snap["ok"] = eq is not None
+        if eq is None:
+            snap["error"] = "Arcus account unreadable or uninitialized"
+    except Exception as exc:  # noqa: BLE001
+        snap["error"] = str(exc)
+    return snap
+
+
+async def _probe_rh_status(rh: Optional[Any], hmarket: str, init_error: Optional[str]) -> Dict[str, Any]:
+    snap: Dict[str, Any] = {
+        "ok": False, "market": hmarket, "equity": None, "free_collateral": None,
+        "margin_ratio": None, "position": None, "imf": None, "leverage": None,
+        "open_order_count": None, "user_tier": None, "volume_quota_remaining": None,
+        "error": init_error,
+    }
+    if rh is None:
+        snap["error"] = init_error or "Lighter RH venue unavailable"
+        return snap
+    try:
+        eq = await rh.equity()
+        snap["margin_ratio"] = await rh.margin_ratio()
+        snap["position"] = await rh.position(hmarket)
+        if eq is not None:
+            snap["equity"], snap["free_collateral"] = eq
+        if hasattr(rh, "market_imf"):
+            imf, _ = await rh.market_imf()
+            snap["imf"] = imf
+            snap["leverage"] = (1.0 / imf) if imf > 0 else None
+        if hasattr(rh, "account_limits"):
+            rrl = await rh.account_limits()
+            snap["user_tier"] = rrl.get("user_tier")
+            snap["volume_quota_remaining"] = rrl.get("volume_quota_remaining")
+        if hasattr(rh, "_get_auth") and hasattr(rh, "_account_index") and hasattr(rh, "base"):
+            ao = await rh._get_auth(
+                "/api/v1/accountActiveOrders",
+                {"account_index": rh._account_index, "market_id": rh.base.market_id},
+            )
+            snap["open_order_count"] = len(ao.get("orders") or [])
+        snap["ok"] = eq is not None
+        if eq is None:
+            snap["error"] = "Lighter RH account unreadable or uninitialized"
+    except Exception as exc:  # noqa: BLE001
+        snap["error"] = str(exc)
+    return snap
+
+
+def _probe_ledger_status(cfg: Mapping[str, Any]) -> Dict[str, Any]:
+    path_str = str(cfg["maker"]["ledger"])
+    market, hmarket = cfg["maker"]["market"], cfg["hedge"]["market"]
+    if path_str == ":memory:" or not Path(path_str).exists():
+        return {"path": path_str, "exists": False, "latched": [], "arcus_inv": 0.0, "rh_inv": 0.0, "open_batches": []}
+    led = Ledger(path_str)
+    try:
+        events = led.events()
+        arcus_venues = sorted({str(e["venue"]) for e in events if e.get("market") == market and e.get("venue")}) or ["arcus"]
+        rh_venues = sorted({str(e["venue"]) for e in events if e.get("market") == hmarket and e.get("venue")}) or ["lighter-rh"]
+        batches = [led.open_batch(market, v) for v in arcus_venues]
+        open_batches = [b for b in batches if b.get("side") is not None]
+        return {
+            "path": path_str,
+            "exists": True,
+            "latched": [{"level": e.get("level"), "trigger": e.get("trigger")} for e in latched_risk(led)],
+            "arcus_inv": sum(led.inventory(market, v) for v in arcus_venues),
+            "rh_inv": sum(led.inventory(hmarket, v) for v in rh_venues),
+            "open_batches": open_batches,
+        }
+    finally:
+        led.close()
+
+
+async def collect_spy_status(
+    cfg: Mapping[str, Any],
+    arcus: Optional[Any],
+    rh: Optional[Any],
+    *,
+    arcus_init_error: Optional[str] = None,
+    rh_init_error: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Collect a one-shot read-only snapshot across Arcus, Lighter RH, and the local ledger."""
+    market, hmarket = cfg["maker"]["market"], cfg["hedge"]["market"]
+    arcus_snap, rh_snap = await asyncio.gather(
+        _probe_arcus_status(arcus, market, arcus_init_error),
+        _probe_rh_status(rh, hmarket, rh_init_error),
+    )
+    ledger_snap = _probe_ledger_status(cfg)
+    return {
+        "ok": bool(arcus_snap["ok"] and rh_snap["ok"]),
+        "arcus": arcus_snap,
+        "rh": rh_snap,
+        "ledger": ledger_snap,
+    }
+
+
+def render_spy_status(snap: Mapping[str, Any]) -> str:
+    """Format the read-only two-venue + ledger status summary."""
+    a, r, led = snap["arcus"], snap["rh"], snap["ledger"]
+    lines = [f"[status] ok={snap['ok']}"]
+    if a["ok"]:
+        lines.append(
+            f"  arcus({a['market']}): eq=${a['equity']:.2f} free=${a['free_collateral']:.2f} "
+            f"mr={a['margin_ratio']:.1%} pos={a['position']:g} open_orders={a['open_order_count']} "
+            f"rl={a['order_pool_rem']}/{a['cancel_pool_rem']} "
+            f"fee_tier={a['fee_tier_level']}(disc_ppm={a['fee_discount_ppm']})"
+        )
+    else:
+        lines.append(f"  arcus({a['market']}): ERROR {a['error']}")
+    if r["ok"]:
+        imf_txt = f"{r['imf']:.1%}({r['leverage']:.1f}x)" if r.get("imf") and r.get("leverage") else "n/a"
+        lines.append(
+            f"  rh({r['market']}): eq=${r['equity']:.2f} free=${r['free_collateral']:.2f} "
+            f"mr={r['margin_ratio']:.1%} pos={r['position']:g} imf={imf_txt} "
+            f"open_orders={r['open_order_count']} tier={r['user_tier']} quota={r['volume_quota_remaining']}"
+        )
+    else:
+        lines.append(f"  rh({r['market']}): ERROR {r['error']}")
+    if led["exists"]:
+        latched = ", ".join(f"{e['level']}:{e['trigger']}" for e in led["latched"]) or "none"
+        lines.append(
+            f"  ledger({led['path']}): arcus_inv={led['arcus_inv']:g} rh_inv={led['rh_inv']:g} "
+            f"open_batches={len(led['open_batches'])} latched={latched}"
+        )
+    else:
+        lines.append(f"  ledger({led['path']}): missing (not created yet)")
+    return "\n".join(lines)
+
+
+def _write_json_out(path_str: Optional[str], payload: Mapping[str, Any]) -> None:
+    if not path_str:
+        return
+    out_path = Path(path_str)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, indent=2))
+
+
+async def _run_find_telegram_cli(args: argparse.Namespace) -> int:
+    async with aiohttp.ClientSession() as session:
+        try:
+            info = await discover_telegram_chats(session)
+        except Exception as exc:  # noqa: BLE001
+            log.error("telegram discovery failed: %s", exc)
+            _write_json_out(args.json_out, {"ok": False, "error": str(exc), "chats": []})
+            return 1
+    print(render_telegram_discovery(info))
+    _write_json_out(args.json_out, {"ok": bool(info["chats"]), **info})
+    return 0 if info["chats"] else 1
+
+
+async def _try_load_arcus(
+    cfg: Mapping[str, Any], session: aiohttp.ClientSession,
+) -> Tuple[Optional[ArcusVenue], Optional[str]]:
+    try:
+        arcus = ArcusVenue.from_env(cfg["maker"]["market"], session, testnet=False)
+        await arcus.load()
+        return arcus, None
+    except Exception as exc:  # noqa: BLE001
+        return None, str(exc)
+
+
+async def _try_load_rh(
+    cfg: Mapping[str, Any], session: aiohttp.ClientSession,
+) -> Tuple[Optional[LighterHedgeVenue], Optional[str]]:
+    rh: Optional[LighterHedgeVenue] = None
+    try:
+        rh = LighterHedgeVenue.from_rh_env(session, cfg["hedge"]["market"])
+        await rh.load()
+        rh.init_signer()
+        return rh, None
+    except Exception as exc:  # noqa: BLE001
+        if rh is not None:
+            await rh.close()
+        return None, str(exc)
+
+
+async def _run_status_cli(cfg: Mapping[str, Any], args: argparse.Namespace) -> int:
+    async with aiohttp.ClientSession() as session:
+        arcus, arcus_err = await _try_load_arcus(cfg, session)
+        rh, rh_err = await _try_load_rh(cfg, session)
+        try:
+            snap = await collect_spy_status(
+                cfg, arcus, rh, arcus_init_error=arcus_err, rh_init_error=rh_err,
+            )
+        finally:
+            if rh is not None:
+                await rh.close()
+    print(render_spy_status(snap))
+    _write_json_out(args.json_out, snap)
+    return 0 if snap["ok"] else 1
+
+
 async def _run_preflight_cli(
     cfg: Dict[str, Any],
     cfg_hash: str,
@@ -844,9 +1072,7 @@ async def _run_preflight_cli(
         )
         print(render_preflight(rep))
         if args.json_out:
-            out_path = Path(args.json_out)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps({"ok": rep.ok, **asdict(rep)}, indent=2))
+            _write_json_out(args.json_out, {"ok": rep.ok, **asdict(rep)})
         return 0 if rep.ok else 1
     finally:
         stop.set()
@@ -861,8 +1087,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--config", default="live/config-spy.yaml")
     parser.add_argument("--preflight", action="store_true",
                         help="run one-shot go-live preflight checks and exit 0/1")
+    parser.add_argument("--status", action="store_true",
+                        help="print read-only Arcus/RH balances, positions, open orders, and ledger state")
+    parser.add_argument("--find-telegram-chat", action="store_true",
+                        help="query Telegram bot updates once (short timeout) to discover TELEGRAM_CHAT_ID")
     parser.add_argument("--json", dest="json_out", metavar="FILE",
-                        help="write JSON preflight report (with --preflight)")
+                        help="write JSON report (--preflight / --status / --find-telegram-chat)")
     parser.add_argument("--ping-telegram", action="store_true",
                         help="send a live test message to Telegram during --preflight")
     parser.add_argument("--ack-risk", action="store_true",
@@ -873,7 +1103,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     load_dotenv()
     logging.basicConfig(level=args.log_level.upper(),
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    if args.find_telegram_chat:
+        return asyncio.run(_run_find_telegram_cli(args))
     cfg, cfg_hash = load_spy_config(args.config)
+    if args.status:
+        return asyncio.run(_run_status_cli(cfg, args))
     if Path(cfg["maker"]["ledger"]).name in REPLAY_LEDGER_NAMES:
         raise SystemExit(
             f"maker.ledger points at the replay ledger ({cfg['maker']['ledger']}); "
@@ -882,18 +1116,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     async def go() -> int:
         async with aiohttp.ClientSession() as session:
-            try:
-                arcus = ArcusVenue.from_env(cfg["maker"]["market"], session, testnet=False)
-                await arcus.load()
-            except Exception as exc:  # noqa: BLE001
-                log.error("passive venue unusable: %s", exc)
+            arcus, arcus_err = await _try_load_arcus(cfg, session)
+            if arcus is None:
+                log.error("passive venue unusable: %s", arcus_err)
                 return 1 if args.preflight else 3
-            try:
-                rh = LighterHedgeVenue.from_rh_env(session, cfg["hedge"]["market"])
-                await rh.load()
-                rh.init_signer()
-            except Exception as exc:  # noqa: BLE001
-                log.error("hedge venue unusable: %s", exc)
+            rh, rh_err = await _try_load_rh(cfg, session)
+            if rh is None:
+                log.error("hedge venue unusable: %s", rh_err)
                 return 1 if args.preflight else 3
             try:
                 if args.preflight:

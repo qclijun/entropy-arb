@@ -641,3 +641,209 @@ def test_spy_runner_unprobed_defaults_wiring(tmp_path, monkeypatch):
     assert any("POST /v1/scheduleCancel" in c for c in arcus_calls)
     assert any("GET /v1/rateLimit" in c for c in arcus_calls)
     assert any("GET /v1/corporateActions/SPY-USD" in c for c in arcus_calls)
+
+
+def test_discover_telegram_chats_parses_chats_handles_empty_and_redacts_token(monkeypatch):
+    from entropy_arb.maker import alert as alert_mod
+
+    seen_calls: List[tuple[str, Any]] = []
+
+    class _FakeResp:
+        def __init__(self, status: int, payload: Dict[str, Any]):
+            self.status = status
+            self._payload = payload
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def json(self, content_type=None):
+            del content_type
+            return self._payload
+
+    class _FakeSession:
+        def __init__(self, updates: List[Dict[str, Any]], raise_on_get: bool = False):
+            self._updates = updates
+            self._raise = raise_on_get
+
+        def get(self, url, params=None, timeout=None):
+            seen_calls.append((url, params))
+            if self._raise:
+                raise RuntimeError(f"GET {url} HTTP 401")
+            if url.endswith("/getMe"):
+                return _FakeResp(200, {"ok": True, "result": {"id": 9010, "username": "spy_test_bot"}})
+            if url.endswith("/getUpdates"):
+                assert params is None or "timeout" not in params
+                return _FakeResp(200, {"ok": True, "result": self._updates})
+            raise AssertionError(f"unexpected url {url}")
+
+    updates = [
+        {"update_id": 1, "message": {"chat": {"id": 111222, "type": "private", "username": "alice"}}},
+        {"update_id": 2, "message": {"chat": {"id": 111222, "type": "private", "username": "alice"}}},
+        {"update_id": 3, "edited_message": {"chat": {"id": -100999, "type": "supergroup", "title": "Desk"}}},
+        {"update_id": 4, "channel_post": {"chat": {"id": -100888, "type": "channel", "title": "Alerts"}}},
+        {"update_id": 5, "my_chat_member": {"chat": {"id": 333444, "type": "private", "first_name": "Bob"}}},
+    ]
+    info = asyncio.run(alert_mod.discover_telegram_chats(_FakeSession(updates), token="123:ABC"))
+    assert [u for u, _ in seen_calls] == [
+        "https://api.telegram.org/bot123:ABC/getMe",
+        "https://api.telegram.org/bot123:ABC/getUpdates",
+    ]
+    assert info["bot_username"] == "spy_test_bot"
+    assert info["update_count"] == 5
+    assert info["chats"] == [
+        {"chat_id": "111222", "type": "private", "label": "alice"},
+        {"chat_id": "-100999", "type": "supergroup", "label": "Desk"},
+        {"chat_id": "-100888", "type": "channel", "label": "Alerts"},
+        {"chat_id": "333444", "type": "private", "label": "Bob"},
+    ]
+    rendered = alert_mod.render_telegram_discovery(info)
+    assert "@spy_test_bot" in rendered and "TELEGRAM_CHAT_ID=111222" in rendered
+
+    empty_info = asyncio.run(alert_mod.discover_telegram_chats(_FakeSession([]), token="123:ABC"))
+    empty_txt = alert_mod.render_telegram_discovery(empty_info)
+    assert empty_info["chats"] == [] and "@spy_test_bot" in empty_txt and "--find-telegram-chat" in empty_txt
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "SECRET_TOK_123")
+    with pytest.raises(RuntimeError) as exc_info:
+        asyncio.run(alert_mod.discover_telegram_chats(_FakeSession([], raise_on_get=True)))
+    assert "SECRET_TOK_123" not in str(exc_info.value)
+
+
+def test_spy_runner_cli_find_telegram_chat_exit_codes(tmp_path, capsys, monkeypatch):
+    state: Dict[str, Any] = {
+        "result": {"bot_id": 1, "bot_username": "spy_bot", "configured_chat_id": None, "update_count": 0, "chats": []}
+    }
+
+    async def fake_discover(_session):
+        if "err" in state:
+            raise RuntimeError(state["err"])
+        return state["result"]
+
+    monkeypatch.setattr(spy_runner, "discover_telegram_chats", fake_discover)
+
+    assert spy_runner.main(["--find-telegram-chat"]) == 1
+    assert "--find-telegram-chat" in capsys.readouterr().out
+
+    out_json = tmp_path / "tg.json"
+    state["result"] = {
+        "bot_id": 1,
+        "bot_username": "spy_bot",
+        "configured_chat_id": "777",
+        "update_count": 1,
+        "chats": [{"chat_id": "777", "type": "private", "label": "jerel"}],
+    }
+    assert spy_runner.main(["--find-telegram-chat", "--json", str(out_json)]) == 0
+    import json as _json
+    ok_payload = _json.loads(out_json.read_text())
+    assert ok_payload["ok"] is True and ok_payload["chats"][0]["chat_id"] == "777"
+
+    err_json = tmp_path / "tg-err.json"
+    state["err"] = "token unset"
+    assert spy_runner.main(["--find-telegram-chat", "--json", str(err_json)]) == 1
+    err_payload = _json.loads(err_json.read_text())
+    assert err_payload["ok"] is False and "token unset" in err_payload["error"]
+
+
+def test_collect_spy_status_and_cli_status_healthy_and_partial_failure(tmp_path, capsys, monkeypatch):
+    import json as _json
+    import yaml
+
+    cfg, _ = _live_like_cfg(tmp_path)
+    cfg_path = tmp_path / "cfg.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg))
+
+    led = Ledger(cfg["maker"]["ledger"])
+    led.append("risk_level", ts=1_795_000_000.0, market=MARKET, trigger="margin", level="L2", active=True)
+    led.close()
+
+    seed = "33" * 32
+    addr = "0x1111111111111111111111111111111111111111"
+    creds = ArcusCredentials(addr, 0, seed, derive_ed25519_public_hex(seed))
+
+    async def fake_arcus_transport(method, path, headers, body):
+        del method, headers, body
+        if path.startswith("/v1/markets"):
+            return 200, {"markets": [{
+                "marketId": 23, "marketDisplayName": "SPY-USD", "status": "ONLINE",
+                "tickSize": "0.01", "stepSize": "0.0000001", "minOrderNotional": "5", "minOrderSize": "0.001",
+            }]}
+        if path.startswith("/v1/account/stats"):
+            return 200, {"tradingFeeTier": {"level": 0, "feeDiscountPpm": 50000}}
+        if path.startswith("/v1/account"):
+            return 200, {"equity": "1012.5", "freeCollateral": "1000.0", "marginState": "healthy"}
+        if path.startswith("/v1/positions"):
+            return 200, {"positions": {}}
+        if path.startswith("/v1/openOrders"):
+            return 200, {"orders": [{"orderId": "o1"}]}
+        if path.startswith("/v1/rateLimit"):
+            return 200, {"order": {"used": 5, "cap": 20000}, "cancel": {"used": 10, "cap": 40000}}
+        raise AssertionError(f"unexpected arcus path {path}")
+
+    arcus = ArcusVenue(ArcusRest(creds, transport=fake_arcus_transport, clock_ns=lambda: 1_795_000_000_000_000_000), MARKET)
+
+    rh = LighterHedgeVenue.from_rh_env(object(), HEDGE, env={
+        "LIGHTER_ACCOUNT_INDEX": "47768", "LIGHTER_API_KEY_INDEX": "4", "LIGHTER_API_PRIVATE_KEY": "0xrh",
+    })
+    rh.base.market_id = 26
+
+    class _FakeSigner:
+        def create_auth_token_with_expiry(self):
+            return "tok", None
+
+    rh.base.signer = _FakeSigner()
+    rh.base.init_signer = lambda: None  # type: ignore[method-assign]
+    rh.base.close = lambda: asyncio.sleep(0)  # type: ignore[method-assign]
+
+    async def fake_rh_get(path, params=None, headers=None):
+        del params, headers
+        if path == "/api/v1/orderBooks":
+            return {"order_books": [{
+                "symbol": "SPY", "market_id": 26, "status": "active",
+                "supported_price_decimals": 2, "supported_size_decimals": 4,
+                "min_base_amount": "0.01", "min_quote_amount": "10.0",
+            }]}
+        if path == "/api/v1/orderBookDetails":
+            return {"order_book_details": [{
+                "symbol": "SPY", "market_id": 26, "market_type": "perp", "status": "active",
+                "is_frozen": False, "multiplier": "1.0", "default_initial_margin_fraction": 5000,
+                "tick_size": 2, "size_decimals": 4, "price_decimals": 2,
+                "min_base_amount": "0.01", "min_quote_amount": "10.0",
+                "market_config": {"force_reduce_only": False},
+            }]}
+        if path == "/api/v1/account":
+            return {"code": 200, "accounts": [{
+                "total_asset_value": "998.0", "available_balance": "900.0",
+                "positions": [{"market_id": 26, "initial_margin_fraction": "20.00", "margin_set_flag": 1, "position": "0"}],
+            }]}
+        if path == "/api/v1/accountLimits":
+            return {"code": 200, "user_tier": "standard", "volume_quota_remaining": "950"}
+        if path == "/api/v1/accountActiveOrders":
+            return {"code": 200, "orders": [{"order_index": 1}]}
+        raise AssertionError(f"unexpected rh path {path}")
+
+    rh.base._get = fake_rh_get  # type: ignore[method-assign]
+    monkeypatch.setattr(spy_runner.ArcusVenue, "from_env", classmethod(lambda cls, *a, **kw: arcus))
+    monkeypatch.setattr(spy_runner.LighterHedgeVenue, "from_rh_env", classmethod(lambda cls, *a, **kw: rh))
+
+    out_json = tmp_path / "status.json"
+    code = spy_runner.main(["--config", str(cfg_path), "--status", "--json", str(out_json)])
+    out_txt = capsys.readouterr().out
+    assert code == 0 and "[status]" in out_txt
+    snap = _json.loads(out_json.read_text())
+    assert snap["ok"] is True
+    assert snap["arcus"]["equity"] == 1012.5 and snap["arcus"]["open_order_count"] == 1
+    assert snap["arcus"]["fee_discount_ppm"] == 50000
+    assert snap["rh"]["equity"] == 998.0 and snap["rh"]["imf"] == 0.2 and snap["rh"]["open_order_count"] == 1
+    assert snap["ledger"]["exists"] is True and snap["ledger"]["latched"][0]["trigger"] == "margin"
+
+    # Partial failure: RH unavailable -> Arcus still rendered and exit code is 1.
+    def broken_rh(*_a, **_kw):
+        raise RuntimeError("missing LIGHTER_API_PRIVATE_KEY")
+
+    monkeypatch.setattr(spy_runner.LighterHedgeVenue, "from_rh_env", classmethod(lambda cls, *a, **kw: broken_rh()))
+    code2 = spy_runner.main(["--config", str(cfg_path), "--status"])
+    out_txt2 = capsys.readouterr().out
+    assert code2 == 1 and "arcus" in out_txt2 and "1012.50" in out_txt2 and "missing LIGHTER_API_PRIVATE_KEY" in out_txt2
