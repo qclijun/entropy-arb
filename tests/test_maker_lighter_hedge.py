@@ -974,7 +974,7 @@ def test_recorded_empty_mainnet_account_fixtures_map_cleanly():
     assert asyncio.run(v.fetch_fills(MARKET, "ts:1794000000000")) == ([], "ts:1794000000000")
 
 
-def test_real_send_taker_refusal_is_venue_rejected_but_an_sdk_error_is_not():
+def test_real_send_taker_refusal_is_venue_rejected_but_a_transport_exception_is_not():
     from entropy_arb.config import LIGHTER_PROFILES, LighterCreds, VenueConf
     from entropy_arb.maker.venue import VenueError, VenueRejected
     from entropy_arb.venue_lighter import LighterVenue
@@ -990,14 +990,20 @@ def test_real_send_taker_refusal_is_venue_rejected_but_an_sdk_error_is_not():
 
     class FakeTxSigner(Signer):
         async def create_order(self, **kw):
+            if isinstance(reply[0], Exception):
+                raise reply[0]
             return reply[0]
 
     base.signer = FakeTxSigner()
     adapter = LighterHedgeVenue(base, MARKET)
+    # the SDK turns an HTTP 400 (BadRequestException) into (None, None, err): never executed
+    reply[:] = [(None, None, "(400) Reason: Bad Request ... invalid nonce")]
+    with pytest.raises(VenueRejected):
+        asyncio.run(adapter.place(req("h-400")))
     reply[:] = [(None, SimpleNamespace(code=21120, message="invalid nonce"), None)]
     with pytest.raises(VenueRejected):
         asyncio.run(adapter.place(req("h-refused")))
-    reply[:] = [(None, None, "ClientConnectorError: connection reset")]  # may have gone out
+    reply[:] = [ConnectionResetError("connection reset by peer")]  # raised: may have gone out
     with pytest.raises(VenueError) as e:
-        asyncio.run(adapter.place(req("h-sdk-err")))
+        asyncio.run(adapter.place(req("h-transport")))
     assert not isinstance(e.value, VenueRejected)

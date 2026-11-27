@@ -60,3 +60,23 @@
 - ~~Hedger 对确定性拒单仍按结果不明处理，等满 `unknown_window_sec`（30 s）再重发。~~ 2026-11-28 已修：场所明确拒单（`VenueRejected`）按新盘口退避重发并计入 `N_err`；Ondo 挂单（Lifecycle）遇明确拒单仍按结果不明等 30 s（无敞口，未改）。
 - `runner.py` 只经模拟器 / 假场所验证，真实场所首跑即本工单。
 - Lighter 私有回报（成交 / 部分成交 / 超时）无真实样本（工单 13），首个周末补录。
+
+## 审查修正与变异证明（2026-11-28，提交 cd1f762 / 4ac35d8 的测试）
+
+- **修正**：Lighter SDK（`lighter/signer_client.py:285-304`）把 HTTP 400 `BadRequestException`（invalid nonce、保证金不足等）吞成 `(None, None, err)`，签名失败也是 `(None, None, err)`；网络错误直接抛出。原判定 `rejected = err is None` 把这些真实拒单全判成结果不明。改为：`send_taker` 返回的失败（err 或 `code≠200`）一律 `rejected: True`，只有 `except Exception` 分支（可能已发出）保持结果不明。测试改为真实形态：400 返回值 / `code=21120` → `VenueRejected`，抛 `ConnectionResetError` → 普通 `VenueError`。
+- **变异证明**（改坏一行 → 断言变红 → 还原；脚本见会话，逐条跑 `pytest -k`）：
+
+| 测试 | 变异点（文件:行，改成） | 期望失败 |
+| --- | --- | --- |
+| `test_maker_hedge::test_touch_anchored_limit_crosses_a_spread_wider_than_the_slip`（买） | `hedge.py:175` 锚点 `touch` → `mid` | `[('buy', 1000.2, …)] == [('buy', 1001.2, …)]` |
+| 同上（卖） | `hedge.py:174` 卖侧 `book.best_bid()` → `mid` | `('sell', 999.8, …) == ('sell', 998.81, …)` |
+| `test_touch_anchored_limit_is_capped_at_mid_plus_max_slip` | `hedge.py:177` 去掉 `min/max(raw, cap)` | `[('buy', 1010.2, …)] == [('buy', 1002.5, …)]` |
+| `test_a_venue_refusal_is_retried_on_the_next_book_not_after_the_unknown_window`（终态） | `hedge.py:189` 不捕获 `VenueRejected` | `assert (0.0 == 0.0 and not True)`（成了结果不明） |
+| 同上（1 s 后重发） | `hedge.py:191` 退避改固定 5 s | `assert (1 == 2)` |
+| `test_repeated_refusals_back_off_and_count_toward_n_err` | `hedge.py:191` 退避改 0 | `assert (5 == 3)` |
+| `test_a_transport_error_still_waits_as_unknown` | `hedge.py:189` 改捕获 `VenueError`（全当拒单） | `assert (2 == 1)`（盲目重发） |
+| `test_maker_lighter_hedge::test_real_send_taker_refusal_is_venue_rejected_but_a_transport_exception_is_not`（400 / code≠200） | `venue_lighter.py:405` `rejected: True` → `False` | `VenueError: (400) Reason: Bad Request ... invalid nonce`（未抛 `VenueRejected`）；400 与 code≠200 共用这一行，先红者即 400 |
+| 同上（传输异常） | `maker/venue_lighter.py:198` 一律抛 `VenueRejected` | `assert not True` |
+| `test_maker_ondo::test_a_business_refusal_is_venue_rejected_and_a_5xx_is_unknown` | `venue_ondo.py:47` `OndoError(VenueRejected)` → `(VenueError)` | `OndoError: clientOrderID_chars_invalid: bad id`（未被 `VenueRejected` 捕获） |
+| `test_maker_replay::test_a_hedged_fill_does_not_arm_the_unhedged_timer_for_the_next_one` | `replay.py:163` 补 tick 条件 → `False` | `assert not [{… 'ts': 25.0, 'kind': 'risk_level' …}]` |
+| `test_maker_config`（`max_slip_bps` 必填） | 未单独变异：schema 缺键由既有 `_require` 测试覆盖 | — |
