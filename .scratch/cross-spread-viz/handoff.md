@@ -4,6 +4,8 @@
 
 ## 前沿
 
-- [决定调参界面的防过拟合约束](issues/07-decide-tuning-overfit-guard.md)（grilling，未阻塞）
+01–07 全部编号工单已于 2026-11-28 结案，当前剩余两项收尾工作：
+1. 敲定「采集健康」页（变体 B 独立视图）的具体指标口径、断档判定与告警阈值；
+2. 将 `map.md` 与 01–07 全部结论整合为最终开发规格 `docs/strategies/cross-spread-viz-spec.md`。
 
-已完成：01 测量、02 调研、03 架构（2026-11-28，[ADR 0001](../../docs/adr/0001-cross-spread-viz-architecture.md)）、04 缓存（2026-11-28，报价层 parquet+snappy，界面与 xbacktest 共用并默认中枢预热）、05 近实时通路（2026-11-28，不改 xcollect，纯只读增量 tail CSV + SSE + 抽取 sim.py 增量中枢）、06 页面原型（2026-11-28，选定变体 B：三栏量化终端 + 偏离归零三联图 + 顶栏内联参数条）。每个会话最多一张非研究票；07 须遵守 ADR 0001 的只读边界与「前端不算派生数」，完成后继续收口采集健康指标口径并整合为最终 `docs/strategies/cross-spread-viz-spec.md`。
+已完成：01 测量、02 调研、03 架构（[ADR 0001](../../docs/adr/0001-cross-spread-viz-architecture.md)）、04 缓存（报价层 parquet+snappy，界面与 xbacktest 共用并默认中枢预热）、05 近实时通路（不改 xcollect，纯只读增量 tail CSV + SSE + 抽取 sim.py 增量中枢）、06 页面原型（选定变体 B：三栏量化终端 + 偏离归零三联图 + 顶栏内联参数条）、07 防过拟合约束（强制样本内标注与默认对照、冻结单与 72h 样本外前向检验、禁跨回归配对寻优与多档取优、资金费/小样本/`ex-best` 提示、后端 `lag >= 1` 参数硬护栏）。
