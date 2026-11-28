@@ -27,10 +27,11 @@ Label: wayfinder:map
 - [决定应用架构与技术栈](issues/03-decide-app-architecture.md)：aiohttp.web + 免构建前端 + 仅 uPlot；规则搬进 `entropy_arb/cross/` 由 CLI 与界面共用，前端不算派生数；单配对详情进程内现算、全量重跑子进程跑 `xbacktest --out`；`entropy_arb/xviz/`，systemd user service 只绑 `127.0.0.1:8765`。见 [ADR 0001](../../docs/adr/0001-cross-spread-viz-architecture.md)（注：`.venv` 实为 Python 3.12）。
 - [决定派生数据缓存方案](issues/04-decide-derived-cache.md)：只缓存报价层（每个市场每天一份），放在共用的 `load_quotes` 里，界面和 xbacktest 共用；价差、中枢、进出场记录现算。当天文件不缓存；缓存键含参数、源文件和源码哈希。格式为 parquet + snappy，放在 `logs/xcache/quotes/`，不自动清理。界面和 xbacktest 都默认多读 `window` 秒做中枢预热。
 - [决定近实时监控的数据通路](issues/05-decide-realtime-path.md)：不改 `xcollect`，`xviz` 纯只读按 `(inode, 字节偏移量)` 增量 tail 当日 `.csv`（`+1 s` 扫盘、`+3 s` 补扫、残行跳过）+ SSE 推送（每 30 s 心跳）；把 `sim.py` 滑动中位数抽成可增量状态机实现实时与回测共用；内存热区保留今日全天加昨日预热窗口，总览只算瞬时偏离、不维护虚拟持仓，冷启动先绑定端口后台加载。
+- [页面与交互原型](issues/06-prototype-pages.md)：审阅 A/B/C 三变体后选定**变体 B（三栏量化终端 + 偏离归零三联图）**；左导轨分 `研究台` / `采集健康` / `重跑队列`，`研究台` 内 Master-Detail 零跳转，右栏顶部内联参数条调参，三联图含绝对价差与可成交双轨、偏离归零视图（`mid - 中枢` + 对称阈值带 + 按 revert/stop/time/open 区分标记）、回合盈亏柱与累计 PnL。
 
 ## Not yet specified
 
-- 采集健康页的具体指标口径（覆盖率、断档、age_ms 分布怎么算、阈值多少），等页面原型定了再看。
+- 采集健康页的具体指标口径（覆盖率、断档、age_ms 分布怎么算、阈值多少），原型已定为变体 B 独立页，待定具体指标口径与阈值。
 - 规格的整合：各票结论如何汇成一份 spec 与 ADR、交给哪张开发地图。
 - 日后接交易时的接缝细节（下单入口放哪、与 live/maker 进程的关系）：本地图只保证不排除，细节等交易 effort。
 
