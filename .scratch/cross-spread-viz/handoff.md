@@ -4,8 +4,9 @@
 
 ## 前沿
 
-- [测量现有数据规模与回测耗时](issues/01-measure-data-and-backtest-cost.md)：已于 2026-11-28 完成
-- [调研图表库与应用框架](issues/02-survey-chart-libs-and-frameworks.md)：已于 2026-11-28 完成
-- [决定调参界面的防过拟合约束](issues/07-decide-tuning-overfit-guard.md)（grilling，未阻塞，可先做）
+- [决定派生数据缓存方案](issues/04-decide-derived-cache.md)（grilling，已解锁）
+- [决定近实时监控的数据通路](issues/05-decide-realtime-path.md)（grilling，已解锁）
+- [页面与交互原型](issues/06-prototype-pages.md)（prototype，已解锁）
+- [决定调参界面的防过拟合约束](issues/07-decide-tuning-overfit-guard.md)（grilling，未阻塞）
 
-两票已完成，已解锁 [决定应用架构与技术栈](issues/03-decide-app-architecture.md)。
+已完成：01 测量、02 调研、03 架构（2026-11-28，[ADR 0001](../../docs/adr/0001-cross-spread-viz-architecture.md)）。每个会话最多一张非研究票；04 与 05 都要遵守 ADR 0001 的只读边界与「前端不算派生数」。

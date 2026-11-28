@@ -24,6 +24,7 @@ Label: wayfinder:map
 
 - [测量现有数据规模与回测耗时](issues/01-measure-data-and-backtest-cost.md)：单配对全历史现算约 0.6 s（九成耗在 `store.decode`），全量回测 545 配对 `--jobs 8` 墙钟 24.5 s、单进程 ≤143 MiB；解压后 4.4 GB / 1660 万行，每条序列全历史中位 2.3 万点、最多 7.8 万点；当前约 207 个市场，每日新增 gz 约 60–90 MB（估算）。
 - [调研图表库与应用框架](issues/02-survey-chart-libs-and-frameworks.md)：uPlot 最快最小、自带联动但无标记 API；ECharts 联动/标记/降采样齐全但折线不能增量追加；lightweight-charts 有标记与追加、需署名 TradingView；Plotly 体积大且受 WebGL 上下文数限制。Streamlit 无推送、整页重跑；NiceGUI 基于 FastAPI 带 WS 与进程任务助手；FastAPI + 免构建前端最灵活、长任务自理。Pool 在 `tools/xbacktest.py`，Python 3.14 默认 forkserver。
+- [决定应用架构与技术栈](issues/03-decide-app-architecture.md)：aiohttp.web + 免构建前端 + 仅 uPlot；规则搬进 `entropy_arb/cross/` 由 CLI 与界面共用，前端不算派生数；单配对详情进程内现算、全量重跑子进程跑 `xbacktest --out`；`entropy_arb/xviz/`，systemd user service 只绑 `127.0.0.1:8765`。见 [ADR 0001](../../docs/adr/0001-cross-spread-viz-architecture.md)（注：`.venv` 实为 Python 3.12）。
 
 ## Not yet specified
 
