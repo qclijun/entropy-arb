@@ -48,6 +48,7 @@
             <span class="muted small" id="d-status"></span>
             <span class="grow"></span>
             <span class="sse"><span class="dot" id="sse-dot"></span><span class="muted small" id="sse-text">SSE</span></span>
+            <button class="btn btn-sm" id="freeze-btn" title="冻结图上当前参数，进入样本外前向检验">❄ 冻结当前参数</button>
             <button class="btn btn-sm btn-primary" id="quick-rerun" title="用当前 Run 的全局参数、全部已录天数重跑全量">▶ 重跑全量</button>
           </div>
           <form class="row tune" id="tune">
@@ -112,6 +113,25 @@
     <div class="card">
       <div class="card-head"><b>历史 Run</b><span class="muted small">点「设为排行数据源」切换研究台排行</span></div>
       <div class="rounds-wrap" id="run-history"></div>
+    </div>
+  </div>
+
+  <div id="mode-forward" class="rerun" hidden>
+    <div class="card pad">
+      <div class="row"><b>前向检验</b><span class="badge badge-blue">样本外前向 Out-of-Sample</span><span class="badge badge-gray">不含资金费</span>
+        <span class="muted small">冻结单只增不改：重冻自动作废旧单；freeze_ts 由服务端取该配对最新已落盘 tick；只统计 freeze_ts 之后开平的回合；72h 为上线清单参考线。</span></div>
+    </div>
+    <div class="card"><div class="card-head"><b>active</b><span class="muted small" id="fz-count"></span></div><div class="rounds-wrap" id="fz-active"></div></div>
+    <details class="card"><summary class="card-head"><b>已作废 superseded</b><span class="muted small" id="fz-sup-count"></span></summary><div class="rounds-wrap" id="fz-sup"></div></details>
+    <div id="fwd-detail" class="card pad" hidden>
+      <div class="row"><b class="mono" id="fd-title"></b><span class="badge badge-blue">样本外前向</span><span class="badge badge-gray">不含资金费</span>
+        <span class="warn" id="fd-fee" hidden></span></div>
+      <div id="fd-kpi"></div>
+      <div class="warn" id="fd-funding" hidden>⚠ 平均持仓 ≥ 60 分钟或存在 time 超时平仓：收益未计资金费，上线前须另行核对两腿资金费。</div>
+      <div class="readout mono" id="f-readout">—</div>
+      <div class="pane-wrap"><span class="pane-title">Pane 1 · 绝对价差 · 中枢 (bp) · 蓝竖线为 freeze_ts</span><div id="f1"></div></div>
+      <div class="pane-wrap"><span class="pane-title">Pane 2 · 偏离归零 · 阈值带 · 前向进出场 (bp)</span><div id="f2"></div></div>
+      <div class="pane-wrap"><span class="pane-title">Pane 3 · 前向单回合净盈亏 · 累计 ($，不含资金费)</span><div id="f3"></div></div>
     </div>
   </div>
 

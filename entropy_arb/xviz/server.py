@@ -20,7 +20,7 @@ from typing import Any, Mapping, Optional
 from aiohttp import web
 
 from entropy_arb.cross import sim, store
-from entropy_arb.cross.backtest import PairReplay, backtest_pair, replay_pair
+from entropy_arb.cross.backtest import FEES_PATH, PairReplay, backtest_pair, replay_pair
 from entropy_arb.cross.quotes import (
     DEFAULT_DATA_ROOT,
     ROOT,
@@ -32,6 +32,7 @@ from entropy_arb.cross.quotes import (
 )
 
 from . import guard, views
+from .freezes import FREEZES_DIR, TARGET_HOURS, FreezeError, Freezes, current_fees
 from .live import Live
 from .reruns import XBACKTEST, Busy, Reruns, cli_args
 
@@ -47,6 +48,7 @@ DATA_KEY = web.AppKey("data_root", Path)
 SUBS_KEY: web.AppKey[set[Any]] = web.AppKey("subscribers")
 RERUNS_KEY = web.AppKey("reruns", Reruns)
 LIVE_KEY = web.AppKey("live", Live)
+FREEZES_KEY = web.AppKey("freezes", Freezes)
 
 
 @lru_cache(maxsize=8)
@@ -248,6 +250,67 @@ async def events(req: web.Request) -> web.StreamResponse:
     return resp
 
 
+async def get_freezes(req: web.Request) -> web.Response:
+    fz = req.app[FREEZES_KEY]
+
+    def build() -> dict[str, Any]:
+        recs = fz.records()
+        return {"target_hours": TARGET_HOURS,
+                "superseded_total": sum(r["status"] == "superseded" for r in recs),
+                "freezes": [fz.summary(r, with_forward=r["status"] == "active") for r in recs]}
+
+    return _json(await asyncio.to_thread(build))
+
+
+async def get_freeze(req: web.Request) -> web.Response:
+    fz, fid = req.app[FREEZES_KEY], req.match_info["id"]
+
+    def build() -> dict[str, Any]:
+        rec = fz.get(fid)
+        return {**fz.summary(rec, with_forward=False), "forward": fz.forward(rec)}
+
+    try:
+        return _json(await asyncio.to_thread(build))
+    except FreezeError as e:
+        raise web.HTTPBadRequest(text=str(e)) from None
+    except KeyError:
+        raise web.HTTPNotFound(text=f"no freeze {fid!r}") from None
+
+
+async def post_freeze(req: web.Request) -> web.Response:
+    """Freeze one pair's params at the newest tick on disk (never a client-chosen time)."""
+    try:
+        body = await req.json()
+    except ValueError:
+        raise web.HTTPBadRequest(text="body must be JSON") from None
+    if not isinstance(body, dict) or not body.get("run") or not body.get("pair"):
+        raise web.HTTPBadRequest(text="need {run, pair, ...params}")
+    if "freeze_ts" in body:
+        raise web.HTTPBadRequest(text="freeze_ts 由服务端取该配对最新已落盘 tick，不接受客户端指定")
+    run_id, pair_id = str(body["run"]), str(body["pair"])
+    run = await asyncio.to_thread(load_run, req.app[RUNS_KEY], run_id)
+    row = next((r for r in run["rows"] if r["id"] == pair_id), None)
+    if row is None:
+        raise web.HTTPNotFound(text=f"pair {pair_id!r} not in run")
+    try:
+        p, entry = tuning(run, body)
+        guard.check(p, [entry], float(run["params"]["depth_usd"]))
+    except guard.ParamError as e:
+        raise web.HTTPBadRequest(text=str(e)) from None
+    fz, live = req.app[FREEZES_KEY], req.app[LIVE_KEY]
+
+    def build() -> dict[str, Any]:
+        fees = current_fees(fz.data_root, row["a"], row["b"], fz.fees_path)
+        at_now = {**run, "rows": [{**row, "fee_rt": 2 * (fees[row["a"]] + fees[row["b"]])}]}
+        baseline = compute_pair(at_now, pair_id, p, entry, live)["kpi"]   # in-sample, at the frozen fees
+        return fz.create(run_id, row, p, entry, baseline, run["days"])
+
+    try:
+        return _json(await asyncio.to_thread(build))
+    except FreezeError as e:
+        raise web.HTTPBadRequest(text=str(e)) from None
+
+
 async def _on_shutdown(app: web.Application) -> None:
     subs: set[asyncio.Queue[Any]] = app[SUBS_KEY]
     for q in subs:
@@ -265,14 +328,15 @@ async def _live_loop(app: web.Application) -> AsyncIterator[None]:
         await task
 
 
-def make_app(runs_dir: Path = RUNS_DIR, data_root: Path = DEFAULT_DATA_ROOT,
-             script: Path = XBACKTEST) -> web.Application:
+def make_app(runs_dir: Path = RUNS_DIR, data_root: Path = DEFAULT_DATA_ROOT, script: Path = XBACKTEST,
+             freezes_dir: Path = FREEZES_DIR, fees_path: Path = FEES_PATH) -> web.Application:
     app = web.Application()
     app[RUNS_KEY] = runs_dir
     app[DATA_KEY] = data_root
     app[SUBS_KEY] = set()
     app[RERUNS_KEY] = Reruns(runs_dir, data_root, lambda ev, data: publish(app, ev, data), script)
-    app[LIVE_KEY] = Live(data_root)
+    app[LIVE_KEY] = Live(data_root, fees_path=fees_path)
+    app[FREEZES_KEY] = Freezes(freezes_dir, data_root, fees_path)
     app.on_shutdown.append(_on_shutdown)
     app.cleanup_ctx.append(_live_loop)
     app.router.add_get("/", index)
@@ -282,6 +346,9 @@ def make_app(runs_dir: Path = RUNS_DIR, data_root: Path = DEFAULT_DATA_ROOT,
     app.router.add_delete("/api/runs/{id}", delete_run)
     app.router.add_get("/api/events", events)
     app.router.add_get("/api/live", get_live)
+    app.router.add_get("/api/freezes", get_freezes)
+    app.router.add_post("/api/freezes", post_freeze)
+    app.router.add_get("/api/freezes/{id}", get_freeze)
     app.router.add_get("/api/pair", get_pair)
     app.router.add_static("/static", STATIC_DIR)
     return app

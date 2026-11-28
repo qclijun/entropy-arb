@@ -18,14 +18,15 @@
   function status(msg) { $("d-status").textContent = msg; if (!S.detail) $("detail-empty").textContent = msg; }
 
   // ---- mode rail: only 研究台 is built so far
-  const PLACEHOLDER = { forward: "前向检验：待后续工单实现。", health: "采集健康：待后续工单实现。" };
+  const PLACEHOLDER = { health: "采集健康：待后续工单实现。" };
   function setMode(m) {
     document.querySelectorAll("[data-mode]").forEach(x => x.classList.toggle("active", x.dataset.mode === m));
-    for (const v of ["terminal", "rerun"]) $("mode-" + v).hidden = m !== v;
+    for (const v of ["terminal", "rerun", "forward"]) $("mode-" + v).hidden = m !== v;
     $("mode-placeholder").hidden = !(m in PLACEHOLDER);
     $("placeholder-text").textContent = PLACEHOLDER[m] || "";
     if (m === "terminal") resizePlots();
     if (m === "rerun") refreshRuns();
+    if (m === "forward") loadFreezes().catch(err => { $("fz-active").textContent = `加载失败：${err.message}`; });
   }
   document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
 
@@ -201,6 +202,14 @@
     $("d-funding").hidden = !k.funding_warn;
     $("d-status").textContent = `${d.days[0]}..${d.days[d.days.length - 1]} · ${d.series.t.length} 点`;
     if (!renderDetail.noPlots) fillFields("tp", d.params);   // a tick refresh must not clobber typing
+    $("d-kpi").innerHTML = kpiTable(d.tuned ? [["当前试算", k], ["本 Run 参数（对照）", d.baseline.kpi]] : [["本 Run 参数", k]]) + `
+      <div class="muted small">价差水平 ${fmt(d.stats.level, 2)} bp · 偏离 RMS ${fmt(d.stats.dev_std, 2)} bp · 吃单成本 ${fmt(d.stats.cross, 2)} bp${d.tuned ? " · 试算结果同为样本内，与对照行一起看，勿只挑高的一组" : ""}</div>`;
+    renderRounds();
+    renderBooks();
+    if (!renderDetail.noPlots) buildPlots();
+  }
+
+  function kpiTable(rows) {   // rows: [[label, kpi]]; every value is from the API
     const exits = x => Object.entries(x.exits).map(([r, n]) => `${r} ${n}`).join(" / ") || "—";
     const cols = [
       ["$/天", x => sgn(x.usd_day, 2), x => cls(x.usd_day)], ["累计 $", x => sgn(x.usd, 2), x => cls(x.usd)],
@@ -209,13 +218,8 @@
       ["均持仓 分", x => fmt(x.hold_min, 1), x => x.funding_warn ? "neg" : ""], ["有效时长 h", x => fmt(x.hours, 1)], ["出场", exits],
     ];
     const rowHtml = (label, x) => `<tr><td class="lbl">${label}</td>${cols.map(([, v, c]) => `<td class="num ${c ? c(x) : ""}">${esc(v(x))}</td>`).join("")}</tr>`;
-    $("d-kpi").innerHTML = `<table class="data-table cmp"><thead><tr><th></th>${cols.map(c => `<th class="num">${c[0]}</th>`).join("")}</tr></thead><tbody>
-      ${rowHtml(d.tuned ? "当前试算" : "本 Run 参数", k)}
-      ${d.tuned ? rowHtml("本 Run 参数（对照）", d.baseline.kpi) : ""}</tbody></table>
-      <div class="muted small">价差水平 ${fmt(d.stats.level, 2)} bp · 偏离 RMS ${fmt(d.stats.dev_std, 2)} bp · 吃单成本 ${fmt(d.stats.cross, 2)} bp${d.tuned ? " · 试算结果同为样本内，与对照行一起看，勿只挑高的一组" : ""}</div>`;
-    renderRounds();
-    renderBooks();
-    if (!renderDetail.noPlots) buildPlots();
+    return `<table class="data-table cmp"><thead><tr><th></th>${cols.map(c => `<th class="num">${c[0]}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map(([l, x]) => rowHtml(l, x)).join("")}</tbody></table>`;
   }
 
   function refreshDetail(prev) {        // a new tick: same pair, keep zoom unless the whole range was shown
@@ -273,25 +277,7 @@
     else p2.redraw(false);
   });
 
-  // ---- uPlot panes
-  const sync = uPlot.sync("xviz");
-  let syncing = false;
-  function propagateX(u, key) {      // drag-zoom / dblclick on any pane moves all three
-    if (key !== "x" || syncing) return;
-    syncing = true;
-    const { min, max } = u.scales.x;
-    for (const o of S.plots) if (o !== u && (o.scales.x.min !== min || o.scales.x.max !== max)) o.setScale("x", { min, max });
-    syncing = false;
-  }
-
-  function readout(u) {
-    const i = u.cursor.idx, s = S.detail && S.detail.series;
-    if (i == null || !s) return;
-    $("readout").textContent = `${utc(s.t[i])} UTC   mid ${fmt(s.mid[i], 2)}   中枢 ${fmt(s.center[i], 2)}   偏离 ${sgn(s.dev[i], 2)}   ` +
-      `阈值带 ±${fmt(s.band_hi[i], 2)}   sell ${fmt(s.sell[i], 2)}   buy ${fmt(s.buy[i], 2)}   累计 $${sgn(s.cum_usd[i], 2)}` +
-      (s.pnl_bar[i] != null ? `   本回合 $${sgn(s.pnl_bar[i], 2)}` : "");
-  }
-
+  // ---- uPlot panes: one chart view per page (研究台 uses S itself; 前向检验 has its own)
   function clip(u, ctx) { ctx.beginPath(); ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height); ctx.clip(); }
 
   function zeroLine(u) {
@@ -305,91 +291,129 @@
 
   const ENTRY = { "-1": ["▼", "#7c3aed"], "1": ["▲", "#2563eb"] };
   const EXIT = { revert: ["●", "#16a34a"], stop: ["✕", "#dc2626"], time: ["■", "#d97706"], open: ["○", "#64748b"] };
-
-  function drawMarkers(u) {
-    zeroLine(u);
-    if (!S.layers.markers) return;
-    const ctx = u.ctx, dpr = devicePixelRatio, { min, max } = u.scales.x;
-    ctx.save(); clip(u, ctx);
-    ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    for (const r of S.detail.rounds) {
-      if (r.t_out < min || r.t_in > max) continue;
-      const hl = r.idx === S.hl;
-      const x0 = u.valToPos(r.t_in, "x", true), x1 = u.valToPos(r.t_out, "x", true);
-      const y0 = r.dev_in == null ? null : u.valToPos(r.dev_in, "y", true);
-      const y1 = r.dev_out == null ? null : u.valToPos(r.dev_out, "y", true);
-      if (hl) { ctx.fillStyle = "rgba(37,99,235,.08)"; ctx.fillRect(x0, u.bbox.top, Math.max(x1 - x0, 2 * dpr), u.bbox.height); }
-      if (y0 != null && y1 != null) {
-        ctx.strokeStyle = hl ? "#1e40af" : "rgba(100,116,139,.55)";
-        ctx.setLineDash(hl ? [] : [3 * dpr, 3 * dpr]); ctx.lineWidth = (hl ? 1.6 : 1) * dpr;
-        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
-      }
-      ctx.font = `${(hl ? 17 : 12) * dpr}px sans-serif`;
-      if (y0 != null) { const [g, c] = ENTRY[r.side]; ctx.fillStyle = c; ctx.fillText(g, x0, y0); }
-      if (y1 != null) { const [g, c] = EXIT[r.reason]; ctx.fillStyle = c; ctx.fillText(g, x1, y1); }
-    }
-    ctx.restore();
-  }
-
-  function drawBars(u) {
-    zeroLine(u);
-    const ctx = u.ctx, dpr = devicePixelRatio, y0 = u.valToPos(0, "y", true), { min, max } = u.scales.x;
-    ctx.save(); clip(u, ctx);
-    for (const r of S.detail.rounds) {
-      if (r.t_out < min || r.t_out > max) continue;
-      const x = u.valToPos(r.t_out, "x", true), y = u.valToPos(r.pnl_usd, "y", true), w = (r.idx === S.hl ? 7 : 4) * dpr;
-      ctx.fillStyle = r.pnl_usd >= 0 ? "rgba(22,163,74,.75)" : "rgba(220,38,38,.75)";
-      ctx.fillRect(x - w / 2, Math.min(y, y0), w, Math.max(Math.abs(y0 - y), dpr));
-    }
-    ctx.restore();
-  }
-
   const line = (label, stroke, width, extra) => Object.assign({ label, stroke, width, points: { show: false } }, extra || {});
-  const paneWidth = () => Math.max(320, $("detail").clientWidth - 30);
-
-  function opts(height, series, draw, extra) {
-    return Object.assign({
-      width: paneWidth(), height,
-      tzDate: ts => uPlot.tzDate(new Date(ts * 1e3), "Etc/UTC"),
-      legend: { show: false },
-      cursor: { sync: { key: sync.key, setSeries: false }, drag: { x: true, y: false } },
-      scales: { x: { time: true } },
-      axes: [{ values: (u, splits) => splits.map(t => utc(t).slice(5, 16)) }, { size: 60 }],
-      series: [{}, ...series],
-      hooks: { setScale: [propagateX], setCursor: [readout], draw: [draw] },
-    }, extra || {});
-  }
 
   function plotData(s) {
     return [[s.t, s.mid, s.center, s.sell, s.buy], [s.t, s.band_hi, s.band_lo, s.dev, s.dev_sell, s.dev_buy], [s.t, s.cum_usd, s.pnl_bar]];
   }
 
-  function buildPlots() {
-    S.plots.forEach(u => u.destroy());
-    S.plots = [];
-    const s = S.detail.series, L = S.layers, data = plotData(s);
-    const add = (el, o, data) => { $(el).innerHTML = ""; S.plots.push(new uPlot(o, data, $(el))); };
-    add("p1", opts(180, [
-      line("mid", "#2563eb", 1.5),
-      line("中枢", "#d97706", 1.4, { dash: [4, 4] }),
-      line("sell", "#0891b2", 1, { show: L.sellBuy }),
-      line("buy", "#e11d48", 1, { show: L.sellBuy }),
-    ], () => {}), data[0]);
-    add("p2", opts(230, [
-      line("阈值带+", "rgba(217,119,6,.55)", 1, { show: L.band }),
-      line("阈值带−", "rgba(217,119,6,.55)", 1, { show: L.band }),
-      line("偏离", "#111827", 1.6),
-      line("dev_sell", "#0891b2", 1, { show: L.sellBuy }),
-      line("dev_buy", "#e11d48", 1, { show: L.sellBuy }),
-    ], drawMarkers, { bands: [{ series: [1, 2], fill: "rgba(217,119,6,.08)" }] }),
-    data[1]);
-    add("p3", opts(130, [
-      line("累计$", "#16a34a", 1.7, { paths: uPlot.paths.stepped({ align: 1 }) }),
-      { label: "回合$", paths: () => null, points: { show: false } },   // keeps bar heights inside the y range
-    ], drawBars), data[2]);
+  // V: { plots, hl, detail, ids: [pane1, pane2, pane3], readout, width, key, vline?: detail => ts }
+  function chartView(V) {
+    const sync = uPlot.sync(V.key);
+    let syncing = false;
+    function propagateX(u, key) {      // drag-zoom / dblclick on any pane moves all three
+      if (key !== "x" || syncing) return;
+      syncing = true;
+      const { min, max } = u.scales.x;
+      for (const o of V.plots) if (o !== u && (o.scales.x.min !== min || o.scales.x.max !== max)) o.setScale("x", { min, max });
+      syncing = false;
+    }
+
+    function readout(u) {
+      const i = u.cursor.idx, s = V.detail && V.detail.series;
+      if (i == null || !s) return;
+      $(V.readout).textContent = `${utc(s.t[i])} UTC   mid ${fmt(s.mid[i], 2)}   中枢 ${fmt(s.center[i], 2)}   偏离 ${sgn(s.dev[i], 2)}   ` +
+        `阈值带 ±${fmt(s.band_hi[i], 2)}   sell ${fmt(s.sell[i], 2)}   buy ${fmt(s.buy[i], 2)}   累计 $${sgn(s.cum_usd[i], 2)}` +
+        (s.pnl_bar[i] != null ? `   本回合 $${sgn(s.pnl_bar[i], 2)}` : "");
+    }
+
+    function vline(u) {
+      const t = V.vline && V.detail ? V.vline(V.detail) : null;
+      if (t == null || t < u.scales.x.min || t > u.scales.x.max) return;
+      const ctx = u.ctx, x = Math.round(u.valToPos(t, "x", true));
+      ctx.save();
+      ctx.strokeStyle = "#0ea5e9"; ctx.lineWidth = 2 * devicePixelRatio;
+      ctx.beginPath(); ctx.moveTo(x, u.bbox.top); ctx.lineTo(x, u.bbox.top + u.bbox.height); ctx.stroke();
+      ctx.fillStyle = "#0369a1"; ctx.font = `${11 * devicePixelRatio}px sans-serif`;
+      ctx.fillText("❄ freeze_ts", x + 4 * devicePixelRatio, u.bbox.top + 12 * devicePixelRatio);
+      ctx.restore();
+    }
+
+    function drawMarkers(u) {
+      zeroLine(u);
+      vline(u);
+      if (!S.layers.markers) return;
+      const ctx = u.ctx, dpr = devicePixelRatio, { min, max } = u.scales.x;
+      ctx.save(); clip(u, ctx);
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      for (const r of V.detail.rounds) {
+        if (r.t_out < min || r.t_in > max) continue;
+        const hl = r.idx === V.hl;
+        const x0 = u.valToPos(r.t_in, "x", true), x1 = u.valToPos(r.t_out, "x", true);
+        const y0 = r.dev_in == null ? null : u.valToPos(r.dev_in, "y", true);
+        const y1 = r.dev_out == null ? null : u.valToPos(r.dev_out, "y", true);
+        if (hl) { ctx.fillStyle = "rgba(37,99,235,.08)"; ctx.fillRect(x0, u.bbox.top, Math.max(x1 - x0, 2 * dpr), u.bbox.height); }
+        if (y0 != null && y1 != null) {
+          ctx.strokeStyle = hl ? "#1e40af" : "rgba(100,116,139,.55)";
+          ctx.setLineDash(hl ? [] : [3 * dpr, 3 * dpr]); ctx.lineWidth = (hl ? 1.6 : 1) * dpr;
+          ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        }
+        ctx.font = `${(hl ? 17 : 12) * dpr}px sans-serif`;
+        if (y0 != null) { const [g, c] = ENTRY[r.side]; ctx.fillStyle = c; ctx.fillText(g, x0, y0); }
+        if (y1 != null) { const [g, c] = EXIT[r.reason]; ctx.fillStyle = c; ctx.fillText(g, x1, y1); }
+      }
+      ctx.restore();
+    }
+
+    function drawBars(u) {
+      zeroLine(u);
+      vline(u);
+      const ctx = u.ctx, dpr = devicePixelRatio, y0 = u.valToPos(0, "y", true), { min, max } = u.scales.x;
+      ctx.save(); clip(u, ctx);
+      for (const r of V.detail.rounds) {
+        if (r.t_out < min || r.t_out > max) continue;
+        const x = u.valToPos(r.t_out, "x", true), y = u.valToPos(r.pnl_usd, "y", true), w = (r.idx === V.hl ? 7 : 4) * dpr;
+        ctx.fillStyle = r.pnl_usd >= 0 ? "rgba(22,163,74,.75)" : "rgba(220,38,38,.75)";
+        ctx.fillRect(x - w / 2, Math.min(y, y0), w, Math.max(Math.abs(y0 - y), dpr));
+      }
+      ctx.restore();
+    }
+
+    const paneWidth = () => Math.max(320, $(V.width).clientWidth - 30);
+    function opts(height, series, draw, extra) {
+      return Object.assign({
+        width: paneWidth(), height,
+        tzDate: ts => uPlot.tzDate(new Date(ts * 1e3), "Etc/UTC"),
+        legend: { show: false },
+        cursor: { sync: { key: sync.key, setSeries: false }, drag: { x: true, y: false } },
+        scales: { x: { time: true } },
+        axes: [{ space: 110, values: (u, splits) => splits.map(t => utc(t).slice(5, 16)) }, { size: 60 }],
+        series: [{}, ...series],
+        hooks: { setScale: [propagateX], setCursor: [readout], draw: [draw] },
+      }, extra || {});
+    }
+
+    function build() {
+      V.plots.forEach(u => u.destroy());
+      V.plots.length = 0;
+      const L = S.layers, data = plotData(V.detail.series);
+      const add = (el, o, d) => { $(el).innerHTML = ""; V.plots.push(new uPlot(o, d, $(el))); };
+      add(V.ids[0], opts(180, [
+        line("mid", "#2563eb", 1.5),
+        line("中枢", "#d97706", 1.4, { dash: [4, 4] }),
+        line("sell", "#0891b2", 1, { show: L.sellBuy }),
+        line("buy", "#e11d48", 1, { show: L.sellBuy }),
+      ], vline), data[0]);
+      add(V.ids[1], opts(230, [
+        line("阈值带+", "rgba(217,119,6,.55)", 1, { show: L.band }),
+        line("阈值带−", "rgba(217,119,6,.55)", 1, { show: L.band }),
+        line("偏离", "#111827", 1.6),
+        line("dev_sell", "#0891b2", 1, { show: L.sellBuy }),
+        line("dev_buy", "#e11d48", 1, { show: L.sellBuy }),
+      ], drawMarkers, { bands: [{ series: [1, 2], fill: "rgba(217,119,6,.08)" }] }), data[1]);
+      add(V.ids[2], opts(130, [
+        line("累计$", "#16a34a", 1.7, { paths: uPlot.paths.stepped({ align: 1 }) }),
+        { label: "回合$", paths: () => null, points: { show: false } },   // keeps bar heights inside the y range
+      ], drawBars), data[2]);
+    }
+
+    function resize() { V.plots.forEach(u => u.setSize({ width: paneWidth(), height: u.height })); }
+    return { build, resize };
   }
 
-  function resizePlots() { S.plots.forEach(u => u.setSize({ width: paneWidth(), height: u.height })); }
+  const TV = chartView(Object.assign(S, { ids: ["p1", "p2", "p3"], readout: "readout", width: "detail", key: "xviz" }));
+  function buildPlots() { TV.build(); }
+  function resizePlots() { TV.resize(); }
   window.addEventListener("resize", resizePlots);
 
   // ---- bottom tabs
@@ -495,6 +519,69 @@
   connectEvents();
   renderJob();
 
-  window.xviz = S;   // for the console and browser checks
+  // ---- freeze → forward test
+  $("freeze-btn").onclick = async () => {
+    const d = S.detail;
+    if (!d || !S.run) return;
+    const keys = ["entry", "notional", "window", "exit_bps", "stop_bps", "max_hold", "lag", "max_age_ms"];
+    const shown = keys.map(k => `${k}=${d.params[k]}`).join("  ");
+    if (!confirm(`冻结 ${d.id} 的当前图上参数？\n\n${shown}\n\nfreeze_ts 由服务端取该配对最新已落盘 tick；冻结单不可编辑、不可删除，重冻会作废旧单。`)) return;
+    const body = Object.assign({ run: S.run.id, pair: d.id }, Object.fromEntries(keys.map(k => [k, d.params[k]])));
+    const r = await fetch("/api/freezes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) { $("tune-err").textContent = `冻结失败：${r.status} ${await r.text()}`; return; }
+    const f = await r.json();
+    setMode("forward");
+    openFreeze(f.id);
+  };
+
+  const FV = { plots: [], hl: null, detail: null, ids: ["f1", "f2", "f3"], readout: "f-readout", width: "fwd-detail",
+               key: "xviz-fwd", vline: d => d.freeze_ts };
+  const FVC = chartView(FV);
+  window.addEventListener("resize", () => FVC.resize());
+
+  async function loadFreezes() {
+    const d = await getJSON("/api/freezes");
+    const act = d.freezes.filter(f => f.status === "active"), sup = d.freezes.filter(f => f.status === "superseded");
+    $("fz-count").textContent = `${act.length} 张 · 累计作废 ${d.superseded_total} 次`;
+    $("fz-sup-count").textContent = `${sup.length} 张（默认折叠）`;
+    $("fz-active").innerHTML = !act.length ? `<div class="muted" style="padding:10px">还没有冻结单：在研究台选中配对后点「❄ 冻结当前参数」。</div>` :
+      `<table class="data-table"><thead><tr><th>回归配对</th><th>freeze_ts UTC</th><th>参数</th><th>前向进度（${d.target_hours}h 参考线）</th>
+        <th class="num">前向 $/天</th><th class="num">前向回合</th><th class="num">前向 ex-best $/天</th><th class="num">冻结时样本内 $/天</th><th class="num">作废次数</th><th>提示</th></tr></thead><tbody>
+      ${act.map(f => `<tr class="clickable" data-freeze="${esc(f.id)}">
+        <td class="mono">${esc(f.pair)}</td><td class="mono">${utc(f.freeze_ts)}</td>
+        <td class="mono small">≥${f.params.entry}bp · w${f.params.window} · stop${f.params.stop_bps}</td>
+        <td style="min-width:180px"><div class="progress-track"><div class="progress-fill" style="width:${f.progress_pct}%"></div></div>
+          <span class="small mono">${fmt(f.forward_hours, 1)} / ${d.target_hours}h（墙钟 ${fmt(f.elapsed_hours, 1)}h）</span></td>
+        <td class="num ${cls(f.forward_kpi.usd_day)}">${sgn(f.forward_kpi.usd_day, 2)}</td><td class="num">${f.forward_kpi.rounds}</td>
+        <td class="num ${cls(f.forward_kpi.ex_best_usd_day)}">${sgn(f.forward_kpi.ex_best_usd_day, 2)}</td>
+        <td class="num ${cls(f.baseline.usd_day)}">${sgn(f.baseline.usd_day, 2)}</td><td class="num">${f.superseded_count}</td>
+        <td>${f.fee_changed ? '<span class="badge badge-amber">费率已变，须作废重冻</span>' : ""}${f.forward_kpi.funding_warn ? ' <span class="badge badge-amber">资金费</span>' : ""}</td>
+      </tr>`).join("")}</tbody></table>`;
+    $("fz-sup").innerHTML = !sup.length ? `<div class="muted" style="padding:10px">无。</div>` :
+      `<table class="data-table"><thead><tr><th>回归配对</th><th>freeze_ts UTC</th><th>参数</th><th class="num">冻结时样本内 $/天</th><th>作废于 UTC</th><th>被替代为</th></tr></thead><tbody>
+      ${sup.map(f => `<tr class="clickable" data-freeze="${esc(f.id)}"><td class="mono">${esc(f.pair)}</td><td class="mono">${utc(f.freeze_ts)}</td>
+        <td class="mono small">≥${f.params.entry}bp · w${f.params.window} · stop${f.params.stop_bps}</td>
+        <td class="num">${sgn(f.baseline.usd_day, 2)}</td><td class="mono">${utc(f.superseded.at)}</td><td class="mono small">${esc(f.superseded.by)}</td></tr>`).join("")}</tbody></table>`;
+  }
+  $("mode-forward").addEventListener("click", e => { const tr = e.target.closest("[data-freeze]"); if (tr) openFreeze(tr.dataset.freeze); });
+
+  async function openFreeze(id) {
+    const f = await getJSON(`/api/freezes/${encodeURIComponent(id)}`);
+    await loadFreezes();
+    const fw = f.forward;
+    $("fwd-detail").hidden = false;
+    $("fd-title").textContent = `${f.pair} · ❄ ${utc(f.freeze_ts)} UTC · ${f.status} · 样本外前向（已累计 ${fmt(fw.forward_hours, 1)}h / ${f.target_hours}h）`;
+    $("fd-fee").hidden = !f.fee_changed;
+    $("fd-fee").textContent = f.fee_changed ? `费率已变，须作废重冻（冻结 ${fmt(f.fee_rt, 2)}bp → 现 ${fmt(f.fee_rt_now, 2)}bp）` : "";
+    $("fd-funding").hidden = !fw.kpi.funding_warn;
+    $("fd-kpi").innerHTML = kpiTable([["样本外前向", fw.kpi], ["冻结时样本内基线", f.baseline]]);
+    FV.detail = fw;
+    FV.hl = null;
+    FVC.build();
+    $("fwd-detail").scrollIntoView({ block: "start" });
+  }
+
+  window.xviz = S;
+  S.FV = FV;   // for the console and browser checks
   loadRuns().catch(err => status(`加载失败：${err.message}`));
 })();

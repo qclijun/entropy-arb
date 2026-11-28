@@ -25,7 +25,7 @@ Label: wayfinder:map
 | 02 | [贯穿路径：Web 服务壳、变体 B 终端与 uPlot 三联图回测浏览](issues/02-web-tracer-uplot-backtest.md) | 01 | done |
 | 03 | [单配对交互调参、参数硬护栏与子进程全量重跑队列](issues/03-tuning-guardrails-rerun-queue.md) | 02 | done |
 | 04 | [近实时增量 Tail 通路、今日内存热区与 SSE 10s 监控](issues/04-realtime-tail-hotzone-sse.md) | 02 | done |
-| 05 | [冻结参数与样本外前向检验闭环](issues/05-freeze-forward-testing.md) | 03 | todo |
+| 05 | [冻结参数与样本外前向检验闭环](issues/05-freeze-forward-testing.md) | 03 | done |
 | 06 | [采集健康独立视图、双覆盖率口径与历史摘要缓存](issues/06-collection-health-view.md) | 04 | todo |
 | 07 | [Systemd 常驻部署、只读边界审计与端到端验收](issues/07-systemd-readonly-audit-e2e.md) | 03, 04, 05, 06 | todo |
 
