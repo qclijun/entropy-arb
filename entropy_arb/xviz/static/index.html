@@ -135,6 +135,24 @@
     </div>
   </div>
 
+  <div id="mode-health" class="rerun" hidden>
+    <div class="card pad">
+      <div class="row"><b>采集健康</b>
+        <button class="btn btn-sm active" data-hwin="all">今日累计</button>
+        <button class="btn btn-sm" data-hwin="1h">最近 1 小时</button>
+        <select id="h-day" class="btn btn-sm" title="UTC 日"></select>
+        <span class="muted small" id="h-src"></span>
+      </div>
+      <div class="row" id="h-collector"></div>
+      <div class="muted small" id="h-legend"></div>
+    </div>
+    <div class="card"><div class="card-head"><b>按场所</b><span class="muted small">新鲜盘口率 = 0 ≤ age_ms ≤ 5000 且双边非空 / 该场所已落盘行；不含采集器停机时段</span></div><div class="rounds-wrap" id="h-venues"></div></div>
+    <div class="card"><div class="card-head"><b>异常市场明细</b><span class="muted small" id="h-anom-count"></span></div><div class="rounds-wrap" id="h-anoms"></div></div>
+    <div class="card"><div class="card-head"><b>采集器断档</b><span class="muted small">全市场相邻落盘拍 Δts &gt; 30 s（单拍 20 s 抖动不计）</span></div><div class="rounds-wrap" id="h-gaps"></div></div>
+    <div class="muted small" id="h-notes"></div>
+    <div class="card"><div class="card-head"><b>多日总览</b><span class="muted small">点某日查看；历史日首次查看会扫描一遍（约 1–2 s/日），之后走缓存</span></div><div class="overview" id="h-overview"></div></div>
+  </div>
+
   <div id="mode-placeholder" class="placeholder" hidden><div class="muted" id="placeholder-text"></div></div>
 </div>
 <script src="/static/vendor/uPlot.iife.min.js"></script>

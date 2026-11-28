@@ -18,14 +18,15 @@
   function status(msg) { $("d-status").textContent = msg; if (!S.detail) $("detail-empty").textContent = msg; }
 
   // ---- mode rail: only 研究台 is built so far
-  const PLACEHOLDER = { health: "采集健康：待后续工单实现。" };
+  const PLACEHOLDER = {};
   function setMode(m) {
     document.querySelectorAll("[data-mode]").forEach(x => x.classList.toggle("active", x.dataset.mode === m));
-    for (const v of ["terminal", "rerun", "forward"]) $("mode-" + v).hidden = m !== v;
+    for (const v of ["terminal", "rerun", "forward", "health"]) $("mode-" + v).hidden = m !== v;
     $("mode-placeholder").hidden = !(m in PLACEHOLDER);
     $("placeholder-text").textContent = PLACEHOLDER[m] || "";
     if (m === "terminal") resizePlots();
     if (m === "rerun") refreshRuns();
+    if (m === "health") { loadHealth(); loadOverview(); }
     if (m === "forward") loadFreezes().catch(err => { $("fz-active").textContent = `加载失败：${err.message}`; });
   }
   document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
@@ -491,6 +492,7 @@
     $("stall-bar").hidden = !(ready && snap.stalled);
     if (S.master === "live") renderList();
     renderBooks();
+    if (ready && !$("mode-health").hidden && (!H.day || H.day === snap.day)) loadHealth();
     if (ready && S.detail && S.detail.days.includes(snap.day) && !refreshing) {
       refreshing = true;   // shortcut: refetches the whole pair each tick (~0.3 s, ~650 KB gz); send deltas if that ever matters
       try { await loadPair(S.selected, S.tune, true); } finally { refreshing = false; }
@@ -580,6 +582,59 @@
     FVC.build();
     $("fwd-detail").scrollIntoView({ block: "start" });
   }
+
+  // ---- collector health
+  const H = { win: "all", day: null };
+  const lv = l => l ? `<span class="lv lv-${l}" title="${l}"></span>` : "";
+  const pct = (v, d = 2) => v == null ? "—" : v.toFixed(d) + "%";
+  const HCOLS = [["行", r => r.rows], ["新鲜盘口率", r => lv(r.fresh_level) + pct(r.fresh_pct)], ["无盘口(-1)", r => r.neg1],
+                 ["超龄 >5s", r => r.stale], ["单边空", r => r.one_sided], ["深度不足 $2000", r => `${r.shallow} (${pct(r.shallow_pct)})`],
+                 ["p50", r => r.p50 ?? "—"], ["p95", r => lv(r.p95_level) + (r.p95 ?? "—")], ["p99", r => r.p99 ?? "—"], ["max", r => r.max ?? "—"],
+                 ["断流次数", r => r.outages], ["最长断流 s", r => r.longest_outage_s]];
+  const htable = (rows, first) => !rows.length ? `<div class="muted" style="padding:10px">无。</div>` :
+    `<table class="data-table"><thead><tr>${first.map(f => `<th>${f[0]}</th>`).join("")}${HCOLS.map(c => `<th class="num">${c[0]}</th>`).join("")}</tr></thead>
+     <tbody>${rows.map(r => `<tr>${first.map(f => `<td class="mono">${esc(f[1](r))}</td>`).join("")}${HCOLS.map(c => `<td class="num">${c[1](r)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+
+  async function loadHealth() {
+    const q = new URLSearchParams({ window: H.win });
+    if (H.day) q.set("day", H.day);
+    let d;
+    try { d = await getJSON(`/api/health?${q}`); } catch (err) { $("h-src").textContent = `加载失败：${err.message}`; return; }
+    const sel = $("h-day");
+    sel.innerHTML = d.days.slice().reverse().map(x => `<option value="${esc(x)}">${esc(x)}${x === d.today ? "（今日）" : ""}</option>`).join("");
+    sel.value = H.day || d.today;
+    const today = !H.day || H.day === d.today;
+    document.querySelectorAll("[data-hwin]").forEach(b => { b.disabled = !today; b.classList.toggle("active", b.dataset.hwin === (today ? H.win : "all")); });
+    const s = d.summary;
+    if (s.status === "warming_up") { $("h-src").textContent = "今日热区预热中（warming_up）…"; return; }
+    $("h-src").textContent = `${s.day} · ${s.window === "1h" ? "最近 1 小时" : "全日"} · 来源 ${s.source}`;
+    $("h-collector").innerHTML = `<span>${lv(s.uptime_level)}采集在线率 <b class="mono">${pct(s.uptime_pct)}</b>
+      <span class="muted mono">（${s.ticks} / ${s.expected} 拍）</span></span>
+      <span>${lv(s.gap_level)}采集器断档 <b class="mono">${s.gaps.length}</b> 次</span><span class="muted">市场 ${s.markets}</span>`;
+    const T = s.thresholds;
+    $("h-legend").innerHTML = `阈值（后端常量）：采集在线率 ${lv("green")}≥${T.uptime_pct.green}% ${lv("yellow")}${T.uptime_pct.red}–${T.uptime_pct.green}% ${lv("red")}&lt;${T.uptime_pct.red}% ·
+      新鲜盘口率 ${lv("green")}≥${T.fresh_pct.green}% ${lv("yellow")}${T.fresh_pct.red}–${T.fresh_pct.green}% ${lv("red")}&lt;${T.fresh_pct.red}% ·
+      断档 ${lv("green")}&lt;${T.gap_s.green / 60} 分 ${lv("yellow")}${T.gap_s.green / 60}–${T.gap_s.red / 60} 分 ${lv("red")}≥${T.gap_s.red / 60} 分 ·
+      age p95 ${lv("green")}&lt;${T.age_p95_ms.green} ms ${lv("yellow")}${T.age_p95_ms.green}–${T.age_p95_ms.red} ms ${lv("red")}≥${T.age_p95_ms.red} ms ·
+      分位数只算 age_ms ≥ 0，-1 单列`;
+    $("h-venues").innerHTML = htable(s.venues, [["场所", r => r.venue], ["市场数", r => r.markets]]);
+    $("h-anom-count").textContent = `${s.anomalies.length} 个（新鲜率或 p95 非绿、有断流或深度不足）`;
+    $("h-anoms").innerHTML = htable(s.anomalies, [["市场", r => r.id]]);
+    $("h-gaps").innerHTML = !s.gaps.length ? `<div class="muted" style="padding:10px">无。</div>` :
+      `<table class="data-table"><thead><tr><th>起 UTC</th><th>止 UTC</th><th class="num">时长 s</th><th></th></tr></thead><tbody>
+      ${s.gaps.map(g => `<tr><td class="mono">${utc(g.start)}</td><td class="mono">${utc(g.end)}</td><td class="num">${g.dur_s}</td><td>${lv(g.level)}</td></tr>`).join("")}</tbody></table>`;
+    $("h-notes").textContent = s.notes.join(" ");
+  }
+
+  async function loadOverview() {
+    $("h-overview").innerHTML = `<span class="muted">计算中…</span>`;
+    const days = await getJSON("/api/health/overview");
+    $("h-overview").innerHTML = days.map(o => `<div class="ov-day ov-${o.uptime_level} ${o.day === H.day ? "sel" : ""}" data-hday="${esc(o.day)}">
+      <div class="mono"><b>${esc(o.day.slice(5))}</b></div><div class="mono">${pct(o.uptime_pct, 1)}</div><div class="muted">${o.markets} 市 · 断档 ${o.gaps}</div></div>`).join("");
+  }
+  document.querySelectorAll("[data-hwin]").forEach(b => b.onclick = () => { H.win = b.dataset.hwin; loadHealth(); });
+  $("h-day").onchange = () => { H.day = $("h-day").value; H.win = "all"; loadHealth(); };
+  $("h-overview").onclick = e => { const el = e.target.closest("[data-hday]"); if (el) { H.day = el.dataset.hday; H.win = "all"; loadHealth(); loadOverview(); } };
 
   window.xviz = S;
   S.FV = FV;   // for the console and browser checks

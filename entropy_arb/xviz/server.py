@@ -33,6 +33,7 @@ from entropy_arb.cross.quotes import (
 
 from . import guard, views
 from .freezes import FREEZES_DIR, TARGET_HOURS, FreezeError, Freezes, current_fees
+from .health import HEALTH_CACHE, scan_day
 from .live import Live
 from .reruns import XBACKTEST, Busy, Reruns, cli_args
 
@@ -49,6 +50,7 @@ SUBS_KEY: web.AppKey[set[Any]] = web.AppKey("subscribers")
 RERUNS_KEY = web.AppKey("reruns", Reruns)
 LIVE_KEY = web.AppKey("live", Live)
 FREEZES_KEY = web.AppKey("freezes", Freezes)
+HEALTH_KEY = web.AppKey("health_cache", Path)
 
 
 @lru_cache(maxsize=8)
@@ -311,6 +313,41 @@ async def post_freeze(req: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text=str(e)) from None
 
 
+def _health(app: web.Application, day: Optional[str], window: str, now: float) -> dict[str, Any]:
+    live, root = app[LIVE_KEY], app[DATA_KEY]
+    if day is None or day == live.day:
+        if not live.ready:
+            return {"status": "warming_up"}
+        return live.health_summary(now, window)
+    if day not in store.days(root):
+        raise web.HTTPNotFound(text=f"no recorded day {day!r}")
+    return scan_day(root, day, app[HEALTH_KEY], cache_dir_for(root))
+
+
+async def get_health(req: web.Request) -> web.Response:
+    """?day=YYYY-MM-DD (default today) &window=all|1h (1h: today only)."""
+    day, window = req.query.get("day") or None, req.query.get("window", "all")
+    if window not in ("all", "1h") or (window == "1h" and day not in (None, req.app[LIVE_KEY].day)):
+        raise web.HTTPBadRequest(text="window must be all, or 1h for today")
+    summary = await asyncio.to_thread(_health, req.app, day, window, time.time())
+    return _json({"summary": summary, "today": req.app[LIVE_KEY].day,
+                  "days": await asyncio.to_thread(store.days, req.app[DATA_KEY])})
+
+
+async def get_health_overview(req: web.Request) -> web.Response:
+    """One line per recorded day (scanned once, then cached)."""
+    def build() -> list[dict[str, Any]]:
+        out = []
+        for day in store.days(req.app[DATA_KEY]):
+            s = _health(req.app, day, "all", time.time())
+            if s.get("status") == "warming_up":
+                continue
+            out.append({k: s[k] for k in ("day", "uptime_pct", "uptime_level", "markets", "gap_level", "source")}
+                       | {"gaps": len(s["gaps"])})
+        return out
+    return _json(await asyncio.to_thread(build))
+
+
 async def _on_shutdown(app: web.Application) -> None:
     subs: set[asyncio.Queue[Any]] = app[SUBS_KEY]
     for q in subs:
@@ -329,7 +366,8 @@ async def _live_loop(app: web.Application) -> AsyncIterator[None]:
 
 
 def make_app(runs_dir: Path = RUNS_DIR, data_root: Path = DEFAULT_DATA_ROOT, script: Path = XBACKTEST,
-             freezes_dir: Path = FREEZES_DIR, fees_path: Path = FEES_PATH) -> web.Application:
+             freezes_dir: Path = FREEZES_DIR, fees_path: Path = FEES_PATH,
+             health_cache: Path = HEALTH_CACHE) -> web.Application:
     app = web.Application()
     app[RUNS_KEY] = runs_dir
     app[DATA_KEY] = data_root
@@ -337,6 +375,7 @@ def make_app(runs_dir: Path = RUNS_DIR, data_root: Path = DEFAULT_DATA_ROOT, scr
     app[RERUNS_KEY] = Reruns(runs_dir, data_root, lambda ev, data: publish(app, ev, data), script)
     app[LIVE_KEY] = Live(data_root, fees_path=fees_path)
     app[FREEZES_KEY] = Freezes(freezes_dir, data_root, fees_path)
+    app[HEALTH_KEY] = health_cache
     app.on_shutdown.append(_on_shutdown)
     app.cleanup_ctx.append(_live_loop)
     app.router.add_get("/", index)
@@ -349,6 +388,8 @@ def make_app(runs_dir: Path = RUNS_DIR, data_root: Path = DEFAULT_DATA_ROOT, scr
     app.router.add_get("/api/freezes", get_freezes)
     app.router.add_post("/api/freezes", post_freeze)
     app.router.add_get("/api/freezes/{id}", get_freeze)
+    app.router.add_get("/api/health", get_health)
+    app.router.add_get("/api/health/overview", get_health_overview)
     app.router.add_get("/api/pair", get_pair)
     app.router.add_static("/static", STATIC_DIR)
     return app

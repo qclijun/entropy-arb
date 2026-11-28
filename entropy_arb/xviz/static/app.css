@@ -93,3 +93,10 @@ table.cmp td.lbl { color: var(--muted); font-weight: 600; }
 .legs > div { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
 .legs .mono div { line-height: 1.6; }
 .st-ok { background: var(--green); } .st-stale, .st-shallow { background: var(--amber); } .st-empty, .st-none { background: var(--red); }
+
+.lv { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+.lv-green { background: var(--green); } .lv-yellow { background: #eab308; } .lv-red { background: var(--red); }
+.overview { display: flex; gap: 6px; padding: 8px 10px; overflow-x: auto; }
+.ov-day { border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.ov-day.sel { border-color: var(--primary); background: var(--primary-weak); }
+.ov-green { border-top: 3px solid var(--green); } .ov-yellow { border-top: 3px solid #eab308; } .ov-red { border-top: 3px solid var(--red); }

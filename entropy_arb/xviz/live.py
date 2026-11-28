@@ -25,6 +25,8 @@ from entropy_arb.cross.backtest import FEES_PATH, load_fee_discounts, resolve_fe
 from entropy_arb.cross.quotes import cache_dir_for, day_start_ts, load_day_quotes
 from entropy_arb.cross.symbols import Market, groups, load_aliases, pairs
 
+from .health import Today
+
 log = logging.getLogger(__name__)
 
 LIVE_ENTRY = 15.0     # entry threshold (bps) the overview flags against; xbacktest's first default tier
@@ -94,6 +96,7 @@ class Live:
         self.pairs: dict[str, PairState] = {}
         self.manifest_mtime: Optional[int] = None
         self.latest_tick: Optional[int] = None
+        self.health: Optional[Today] = None
 
     # ---- ingestion (call under no lock; takes it)
 
@@ -104,11 +107,15 @@ class Live:
                 continue                             # an already-read tick (e.g. a .gz re-read)
             self.seen[market], self.last_row[market] = t, (t, age, bids, asks)
             self.latest_tick = max(self.latest_tick or t, t)
+            quote_ok: Optional[bool] = None
             if 0 <= age <= self.p.max_age_ms:
                 quote = sim.quote(store.decode(bids), store.decode(asks), self.p.notional)
+                quote_ok = quote is not None
                 if quote is not None:
                     q[t] = quote
                     ts.append(t)
+            if self.health is not None and t >= self.health.start:
+                self.health.add(market, t, age, bool(bids) and bool(asks), quote_ok)
         return bool(rows)
 
     def _load_manifest(self) -> bool:
@@ -156,6 +163,7 @@ class Live:
                 del ts[:cut]
         self.day, self.tails, self.manifest_mtime = day, {}, None
         self._load_manifest()
+        self.health = Today(day, self.p.interval)
 
     def _warm_yesterday(self) -> None:
         """Cold start: yesterday's last `window` seconds from disk (Parquet cache when compressed)."""
@@ -210,6 +218,12 @@ class Live:
 
     def stalled(self, now: float) -> bool:
         return self.latest_tick is None or now - self.latest_tick > STALL_S
+
+    def health_summary(self, now: float, window: str) -> dict[str, Any]:
+        """Today's health from the tail's own counters (no disk reads)."""
+        with self.lock:
+            assert self.health is not None
+            return self.health.summary(now, window)
 
     def usable_for(self, root: Path, p: sim.Params) -> bool:
         """Whether a replay at `p` over `root` may take today's quotes from the hot zone."""
