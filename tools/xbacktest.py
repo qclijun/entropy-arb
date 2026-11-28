@@ -44,8 +44,8 @@ from entropy_arb.cross.backtest import (  # noqa: E402
 )
 from entropy_arb.cross.quotes import (  # noqa: E402
     DEFAULT_DATA_ROOT,
-    DEFAULT_QUOTE_CACHE,
     atomic_write,
+    cache_dir_for,
 )
 from entropy_arb.cross.symbols import Market, groups, load_aliases  # noqa: E402
 
@@ -132,15 +132,7 @@ def main() -> None:
         ap.error("--entry must contain at least one threshold")
 
     warmup = not args.no_warmup
-    cache_dir = (
-        args.cache_dir
-        if args.cache_dir is not None
-        else (
-            DEFAULT_QUOTE_CACHE
-            if args.data.resolve() == DEFAULT_DATA_ROOT.resolve()
-            else args.data.parent / "xcache" / "quotes"
-        )
-    )
+    cache_dir = args.cache_dir if args.cache_dir is not None else cache_dir_for(args.data)
     jobs = [
         SymbolJob(
             root=args.data,

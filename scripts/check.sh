@@ -24,10 +24,11 @@ fi
 echo "== pytest"
 "$PY" -m pytest -q -rs "$@"
 echo "== mypy"
-# typed scope is the maker core + cross core + samplers tracked by docs/strategies tickets;
+# typed scope is the maker core + cross core + xviz web service + samplers tracked by docs/strategies tickets;
 # entropy_arb/engine.py (the older Ondo path) and entropy_arb/cross/venues.py still carry pre-existing errors
 "$MYPY" --python-executable "$PY" --ignore-missing-imports --check-untyped-defs \
     entropy_arb/maker \
     entropy_arb/cross/sim.py entropy_arb/cross/store.py entropy_arb/cross/symbols.py \
     entropy_arb/cross/quotes.py entropy_arb/cross/backtest.py \
+    entropy_arb/xviz tools/xviz.py \
     tools/xbacktest.py tools/spy_depth_sampler.py

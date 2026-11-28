@@ -19,6 +19,13 @@ DEFAULT_DATA_ROOT = ROOT / "logs" / "xbooks"
 DEFAULT_QUOTE_CACHE = ROOT / "logs" / "xcache" / "quotes"
 
 
+def cache_dir_for(data_root: Path) -> Path:
+    """Quote cache beside `data_root`: the shared default for logs/xbooks, else `<parent>/xcache/quotes`."""
+    if data_root.resolve() == DEFAULT_DATA_ROOT.resolve():
+        return DEFAULT_QUOTE_CACHE
+    return data_root.parent / "xcache" / "quotes"
+
+
 def day_start_ts(day: str) -> int:
     """Return UTC midnight epoch seconds for YYYY-MM-DD."""
     return int(datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())

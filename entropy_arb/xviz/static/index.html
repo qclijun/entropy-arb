@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>xviz · 跨所价差回归</title>
+<link rel="stylesheet" href="/static/vendor/uPlot.min.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="b-shell">
+  <nav class="b-rail">
+    <button class="b-rail-btn active" data-mode="terminal">研究台</button>
+    <button class="b-rail-btn" data-mode="forward">前向检验</button>
+    <button class="b-rail-btn" data-mode="health">采集健康</button>
+    <button class="b-rail-btn" data-mode="rerun">重跑队列</button>
+  </nav>
+
+  <div id="mode-terminal" class="b-workspace">
+    <aside class="b-master">
+      <div class="b-master-head">
+        <select id="run-select" class="btn btn-sm" title="全量回测结果"></select>
+        <div class="badges">
+          <span class="badge badge-amber">样本内 In-Sample</span>
+          <span class="badge badge-gray">不含资金费</span>
+          <span class="badge badge-blue" id="primary-entry"></span>
+        </div>
+        <input id="search" class="btn btn-sm" placeholder="过滤配对（↑/↓ 切换）" autocomplete="off">
+        <label class="muted small"><input type="checkbox" id="hide-small" checked> 默认隐藏小样本（&lt;10 回合或 &lt;48h）</label>
+        <div class="muted small" id="list-count"></div>
+      </div>
+      <div class="b-master-list" id="pair-list"></div>
+    </aside>
+
+    <section class="b-detail" id="detail">
+      <div class="muted" id="detail-empty">选择左侧回归配对。</div>
+      <div id="detail-body" hidden>
+        <div class="b-param-bar">
+          <div class="row">
+            <b class="mono" id="d-id"></b>
+            <span class="badge badge-amber">样本内 In-Sample</span>
+            <span class="badge badge-gray">不含资金费</span>
+            <span class="badge badge-red" id="d-small" hidden>小样本</span>
+            <span class="muted small" id="d-status"></span>
+          </div>
+          <div class="kpis" id="d-kpi"></div>
+          <div class="warn" id="d-funding" hidden>⚠ 平均持仓 ≥ 60 分钟或存在 time 超时平仓：收益未计资金费，上线前须另行核对两腿资金费。</div>
+        </div>
+
+        <div class="chart-toolbar">
+          <div class="row">
+            <button class="btn btn-sm" id="reset-zoom">重置缩放</button>
+            <span class="muted small">任意图拖动缩放 · 双击还原</span>
+          </div>
+          <div class="row">
+            <label><input type="checkbox" data-layer="sellBuy" checked> 可成交双轨</label>
+            <label><input type="checkbox" data-layer="band" checked> 入场阈值带</label>
+            <label><input type="checkbox" data-layer="markers" checked> 进出场标记</label>
+          </div>
+        </div>
+        <div class="readout mono" id="readout">—</div>
+        <div class="marker-key">
+          <span>入场：<b style="color:#7c3aed">▼</b> 卖A买B / <b style="color:#2563eb">▲</b> 买A卖B</span>
+          <span>出场：<b style="color:#16a34a">●</b> revert / <b style="color:#dc2626">✕</b> stop / <b style="color:#d97706">■</b> time / <b style="color:#64748b">○</b> open</span>
+        </div>
+        <div class="pane-wrap"><span class="pane-title">Pane 1 · 绝对价差 · 中枢 · 可成交双轨 (bp)</span><div id="p1"></div></div>
+        <div class="pane-wrap"><span class="pane-title">Pane 2 · 偏离归零 mid − 中枢 · 对称入场阈值带 · 进出场 (bp)</span><div id="p2"></div></div>
+        <div class="pane-wrap"><span class="pane-title">Pane 3 · 单回合净盈亏 · 累计已实现 ($，不含资金费)</span><div id="p3"></div></div>
+
+        <div class="card">
+          <div class="card-head">
+            <b>回合明细</b> <span class="muted small" id="r-count"></span>
+            <span class="badge badge-amber">样本内</span><span class="badge badge-gray">不含资金费</span>
+          </div>
+          <div class="rounds-wrap" id="rounds"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="mode-placeholder" class="placeholder" hidden><div class="muted" id="placeholder-text"></div></div>
+</div>
+<script src="/static/vendor/uPlot.iife.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
