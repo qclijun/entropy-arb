@@ -41,8 +41,18 @@
             <span class="badge badge-gray">不含资金费</span>
             <span class="badge badge-red" id="d-small" hidden>小样本</span>
             <span class="muted small" id="d-status"></span>
+            <span class="grow"></span>
+            <span class="sse"><span class="dot" id="sse-dot"></span><span class="muted small" id="sse-text">SSE</span></span>
+            <button class="btn btn-sm btn-primary" id="quick-rerun" title="用当前 Run 的全局参数、全部已录天数重跑全量">▶ 重跑全量</button>
           </div>
-          <div class="kpis" id="d-kpi"></div>
+          <form class="row tune" id="tune">
+            <span class="muted small">单配对手工试算：</span>
+            <span id="tune-fields" class="row"></span>
+            <button class="btn btn-sm btn-primary" type="submit">试算</button>
+            <button class="btn btn-sm" type="button" id="tune-reset">恢复本 Run 参数</button>
+            <span class="neg small" id="tune-err"></span>
+          </form>
+          <div id="d-kpi"></div>
           <div class="warn" id="d-funding" hidden>⚠ 平均持仓 ≥ 60 分钟或存在 time 超时平仓：收益未计资金费，上线前须另行核对两腿资金费。</div>
         </div>
 
@@ -68,13 +78,34 @@
 
         <div class="card">
           <div class="card-head">
-            <b>回合明细</b> <span class="muted small" id="r-count"></span>
+            <button class="btn btn-sm active" data-btab="rounds">回合明细</button>
+            <button class="btn btn-sm" data-btab="logs">重跑进度与日志 <span id="btab-job"></span></button>
+            <span class="muted small" id="r-count"></span>
             <span class="badge badge-amber">样本内</span><span class="badge badge-gray">不含资金费</span>
           </div>
           <div class="rounds-wrap" id="rounds"></div>
+          <div class="job-pane" id="logs-pane" hidden><div class="job-view"></div></div>
         </div>
       </div>
     </section>
+  </div>
+
+  <div id="mode-rerun" class="rerun" hidden>
+    <div class="card pad">
+      <div class="row"><b>全量重跑</b><span class="badge badge-amber">样本内 In-Sample</span><span class="badge badge-gray">不含资金费</span>
+        <span class="muted small">所有回归配对共用同一套全局参数；排行固定按第一个入场档位排序。不做自动寻优。</span></div>
+      <form class="row tune" id="rerun-form">
+        <span id="rerun-fields" class="row"></span>
+        <button class="btn btn-sm btn-primary" type="submit">▶ 开始重跑</button>
+        <button class="btn btn-sm btn-danger" type="button" id="rerun-cancel">取消</button>
+        <span class="neg small" id="rerun-err"></span>
+      </form>
+    </div>
+    <div class="card pad"><div class="job-view"></div></div>
+    <div class="card">
+      <div class="card-head"><b>历史 Run</b><span class="muted small">点「设为排行数据源」切换研究台排行</span></div>
+      <div class="rounds-wrap" id="run-history"></div>
+    </div>
   </div>
 
   <div id="mode-placeholder" class="placeholder" hidden><div class="muted" id="placeholder-text"></div></div>

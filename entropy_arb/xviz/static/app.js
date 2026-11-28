@@ -1,7 +1,7 @@
 // xviz variant-B terminal. Draws only: every number shown comes from the Python API.
 (function () {
   "use strict";
-  const S = { runs: [], run: null, rows: [], selected: null, detail: null, hl: null, plots: [], seq: 0,
+  const S = { runs: [], run: null, rows: [], selected: null, detail: null, hl: null, plots: [], seq: 0, job: null,
               layers: { sellBuy: true, band: true, markers: true } };
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -18,32 +18,77 @@
   function status(msg) { $("d-status").textContent = msg; if (!S.detail) $("detail-empty").textContent = msg; }
 
   // ---- mode rail: only 研究台 is built so far
-  const PLACEHOLDER = { forward: "前向检验：待后续工单实现。", health: "采集健康：待后续工单实现。", rerun: "重跑队列：待后续工单实现。" };
-  document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
-    document.querySelectorAll("[data-mode]").forEach(x => x.classList.toggle("active", x === b));
-    const m = b.dataset.mode;
-    $("mode-terminal").hidden = m !== "terminal";
-    $("mode-placeholder").hidden = m === "terminal";
+  const PLACEHOLDER = { forward: "前向检验：待后续工单实现。", health: "采集健康：待后续工单实现。" };
+  function setMode(m) {
+    document.querySelectorAll("[data-mode]").forEach(x => x.classList.toggle("active", x.dataset.mode === m));
+    for (const v of ["terminal", "rerun"]) $("mode-" + v).hidden = m !== v;
+    $("mode-placeholder").hidden = !(m in PLACEHOLDER);
     $("placeholder-text").textContent = PLACEHOLDER[m] || "";
     if (m === "terminal") resizePlots();
-  });
+    if (m === "rerun") refreshRuns();
+  }
+  document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
+
+  // ---- parameter inputs (tuning bar and rerun form share the field list)
+  const FIELDS = [["entry", "入场 bp"], ["notional", "名义 $/腿"], ["window", "中枢窗口 s"], ["exit_bps", "出场 bp"],
+                  ["stop_bps", "止损 bp"], ["max_hold", "最长持仓 s"], ["lag", "延迟 tick"], ["max_age_ms", "盘口时效 ms"]];
+  function fieldsHtml(prefix, extra) {
+    return FIELDS.concat(extra || []).map(([k, l]) =>
+      `<label>${l}<input id="${prefix}-${k}" class="${k === "entry" && prefix === "rp" ? "wide" : ""}" inputmode="decimal"></label>`).join("");
+  }
+  $("tune-fields").innerHTML = fieldsHtml("tp");
+  $("rerun-fields").innerHTML = fieldsHtml("rp", [["last", "最近 N 天(空=全部)"]]);
+  function readFields(prefix, keys) {
+    const out = {};
+    for (const k of keys) { const v = $(`${prefix}-${k}`).value.trim(); if (v !== "") out[k] = v; }
+    return out;
+  }
+  function fillFields(prefix, vals) { for (const k in vals) { const el = $(`${prefix}-${k}`); if (el) el.value = vals[k] == null ? "" : vals[k]; } }
+  const runFormVals = p => ({ entry: p.entries.join(","), notional: p.notional, window: p.window, exit_bps: p.exit_bps,
+                              stop_bps: p.stop_bps, max_hold: p.max_hold, lag: p.lag, max_age_ms: p.max_age_ms, last: "" });
 
   // ---- runs and the ranked list
-  async function loadRuns() {
+  async function refreshRuns() {
     S.runs = await getJSON("/api/runs");
+    const sel = $("run-select");
+    sel.innerHTML = S.runs.map(r => `<option value="${esc(r.id)}">${esc(r.id)} · ${esc(r.days[0])}..${esc(r.days[r.days.length - 1])}</option>`).join("");
+    if (S.run) sel.value = S.run.id;
+    renderHistory();
+  }
+
+  function renderHistory() {
+    $("run-history").innerHTML = !S.runs.length ? `<div class="muted" style="padding:10px">暂无。</div>` :
+      `<table class="data-table"><thead><tr><th>Run</th><th>生成 UTC</th><th>天数</th><th>入场档位</th><th class="num">notional</th>
+        <th class="num">window</th><th class="num">stop</th><th class="num">排行对数</th><th class="num">主档 $/天合计</th><th></th></tr></thead><tbody>
+      ${S.runs.map(r => `<tr class="${S.run && S.run.id === r.id ? "selected" : ""}">
+        <td class="mono">${esc(r.id)}</td><td class="mono">${esc(r.generated_at.slice(0, 19).replace("T", " "))}</td>
+        <td class="mono">${esc(r.days[0])}..${esc(r.days[r.days.length - 1])} (${r.days.length})</td>
+        <td class="mono">${esc(r.params.entries.join(","))}</td><td class="num">${r.params.notional}</td><td class="num">${r.params.window}</td>
+        <td class="num">${r.params.stop_bps}</td><td class="num">${r.summary.pairs_ranked}</td>
+        <td class="num ${cls(r.summary.total_usd_day)}">${sgn(r.summary.total_usd_day, 1)}</td>
+        <td><button class="btn btn-sm" data-userun="${esc(r.id)}">设为排行数据源</button></td></tr>`).join("")}</tbody></table>`;
+  }
+  $("run-history").onclick = e => {
+    const b = e.target.closest("[data-userun]");
+    if (b) { setMode("terminal"); loadRun(b.dataset.userun); }
+  };
+
+  async function loadRuns() {
+    await refreshRuns();
     if (!S.runs.length) {
       $("pair-list").innerHTML = `<div class="muted" style="padding:10px">没有回测结果。先运行：<br><code>tools/xbacktest.py --out logs/xviz/runs/&lt;id&gt;/result.json</code></div>`;
       return;
     }
-    const sel = $("run-select");
-    sel.innerHTML = S.runs.map(r => `<option value="${esc(r.id)}">${esc(r.id)} · ${esc(r.days[0])}..${esc(r.days[r.days.length - 1])}</option>`).join("");
-    sel.onchange = () => loadRun(sel.value);
+    $("run-select").onchange = () => loadRun($("run-select").value);
+    fillFields("rp", runFormVals(S.runs[0].params));
     await loadRun(S.runs[0].id);
   }
 
   async function loadRun(id) {
     S.run = await getJSON(`/api/runs/${encodeURIComponent(id)}`);
     S.rows = S.run.rows;
+    $("run-select").value = id;
+    renderHistory();
     $("primary-entry").textContent = `主入场档位 ≥${S.run.params.primary_entry}bp`;
     renderList();
     const rows = visibleRows();
@@ -72,7 +117,7 @@
   $("hide-small").onchange = renderList;
 
   document.addEventListener("keydown", e => {
-    if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || $("mode-terminal").hidden || e.target.tagName === "SELECT") return;
+    if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || $("mode-terminal").hidden || e.target.matches("select, input:not(#search)")) return;
     const rows = visibleRows();
     if (!rows.length) return;
     e.preventDefault();
@@ -89,21 +134,31 @@
     if (el) el.scrollIntoView({ block: "nearest" });
     status(`计算 ${id} …`);
     clearTimeout(pending);
-    pending = setTimeout(() => loadPair(id), 120);   // holding ↑/↓ should not queue a replay per row
+    pending = setTimeout(() => loadPair(id, {}), 120);   // holding ↑/↓ should not queue a replay per row
   }
 
-  async function loadPair(id) {
+  async function loadPair(id, tune) {
     const seq = ++S.seq;
+    $("tune-err").textContent = "";
     try {
-      const det = await getJSON(`/api/pair?run=${encodeURIComponent(S.run.id)}&pair=${encodeURIComponent(id)}`);
+      const q = new URLSearchParams(Object.assign({ run: S.run.id, pair: id }, tune));
+      const det = await getJSON(`/api/pair?${q}`);
       if (seq !== S.seq) return;
       S.detail = det;
       S.hl = null;
       renderDetail();
     } catch (err) {
-      if (seq === S.seq) status(`加载失败：${err.message}`);
+      if (seq !== S.seq) return;
+      status(`加载失败：${err.message}`);
+      $("tune-err").textContent = err.message;
     }
   }
+
+  $("tune").onsubmit = e => {
+    e.preventDefault();
+    if (S.selected) { status(`试算 ${S.selected} …`); loadPair(S.selected, readFields("tp", FIELDS.map(f => f[0]))); }
+  };
+  $("tune-reset").onclick = () => { if (S.selected) loadPair(S.selected, {}); };
 
   // ---- detail: KPIs, rounds, three panes
   function renderDetail() {
@@ -114,15 +169,19 @@
     $("d-small").hidden = !k.small;
     $("d-funding").hidden = !k.funding_warn;
     $("d-status").textContent = `${d.days[0]}..${d.days[d.days.length - 1]} · ${d.series.t.length} 点`;
-    const exits = Object.entries(k.exits).map(([r, n]) => `${r} ${n}`).join(" / ") || "—";
-    const kv = [
-      ["$/天", sgn(k.usd_day, 2), cls(k.usd_day)], ["累计 $", sgn(k.usd, 2), cls(k.usd)],
-      ["ex-best $", sgn(k.ex_best_usd, 2), cls(k.ex_best_usd)], ["ex-best $/天", sgn(k.ex_best_usd_day, 2), cls(k.ex_best_usd_day)],
-      ["回合", String(k.rounds)], ["胜率", fmt(k.win_rate, 1) + "%"], ["最差 $", sgn(k.worst_usd, 2), cls(k.worst_usd)],
-      ["均持仓 分", fmt(k.hold_min, 1), k.funding_warn ? "neg" : ""], ["有效时长 h", fmt(k.hours, 1)], ["出场", exits],
-      ["价差水平 bp", fmt(d.stats.level, 2)], ["偏离 RMS bp", fmt(d.stats.dev_std, 2)], ["吃单成本 bp", fmt(d.stats.cross, 2)],
+    fillFields("tp", d.params);
+    const exits = x => Object.entries(x.exits).map(([r, n]) => `${r} ${n}`).join(" / ") || "—";
+    const cols = [
+      ["$/天", x => sgn(x.usd_day, 2), x => cls(x.usd_day)], ["累计 $", x => sgn(x.usd, 2), x => cls(x.usd)],
+      ["ex-best $", x => sgn(x.ex_best_usd, 2), x => cls(x.ex_best_usd)], ["ex-best $/天", x => sgn(x.ex_best_usd_day, 2), x => cls(x.ex_best_usd_day)],
+      ["回合", x => String(x.rounds)], ["胜率", x => fmt(x.win_rate, 1) + "%"], ["最差 $", x => sgn(x.worst_usd, 2), x => cls(x.worst_usd)],
+      ["均持仓 分", x => fmt(x.hold_min, 1), x => x.funding_warn ? "neg" : ""], ["有效时长 h", x => fmt(x.hours, 1)], ["出场", exits],
     ];
-    $("d-kpi").innerHTML = kv.map(([l, v, c]) => `<div class="k"><span>${l}</span><span class="${c || ""}">${esc(v)}</span></div>`).join("");
+    const rowHtml = (label, x) => `<tr><td class="lbl">${label}</td>${cols.map(([, v, c]) => `<td class="num ${c ? c(x) : ""}">${esc(v(x))}</td>`).join("")}</tr>`;
+    $("d-kpi").innerHTML = `<table class="data-table cmp"><thead><tr><th></th>${cols.map(c => `<th class="num">${c[0]}</th>`).join("")}</tr></thead><tbody>
+      ${rowHtml(d.tuned ? "当前试算" : "本 Run 参数", k)}
+      ${d.tuned ? rowHtml("本 Run 参数（对照）", d.baseline.kpi) : ""}</tbody></table>
+      <div class="muted small">价差水平 ${fmt(d.stats.level, 2)} bp · 偏离 RMS ${fmt(d.stats.dev_std, 2)} bp · 吃单成本 ${fmt(d.stats.cross, 2)} bp${d.tuned ? " · 试算结果同为样本内，与对照行一起看，勿只挑高的一组" : ""}</div>`;
     renderRounds();
     buildPlots();
   }
@@ -283,6 +342,79 @@
 
   function resizePlots() { S.plots.forEach(u => u.setSize({ width: paneWidth(), height: u.height })); }
   window.addEventListener("resize", resizePlots);
+
+  // ---- bottom tabs
+  document.querySelectorAll("[data-btab]").forEach(b => b.onclick = () => {
+    document.querySelectorAll("[data-btab]").forEach(x => x.classList.toggle("active", x === b));
+    $("rounds").hidden = b.dataset.btab !== "rounds";
+    $("logs-pane").hidden = b.dataset.btab !== "logs";
+  });
+
+  // ---- full reruns: one job at a time, progress over SSE
+  const JOB_BADGE = { running: "badge-blue", done: "badge-green", failed: "badge-red", cancelled: "badge-gray" };
+  function renderJob() {
+    const j = S.job;
+    $("btab-job").innerHTML = j ? `<span class="badge ${JOB_BADGE[j.status]}">${j.status}</span>` : "";
+    const html = !j ? `<div class="muted">暂无重跑任务。</div>` : `
+      <div class="row"><b class="mono">${esc(j.id)}</b><span class="badge ${JOB_BADGE[j.status]}">${j.status}</span>
+        <span class="muted small mono">${j.done}/${j.total || "?"} symbols · ${fmt(j.pct, 0)}%</span>
+        ${j.status === "running" ? `<button class="btn btn-sm btn-danger" data-cancel="${esc(j.id)}">取消</button>` : ""}
+        ${j.status === "done" ? `<button class="btn btn-sm btn-primary" data-userun="${esc(j.id)}">设为排行数据源</button>` : ""}</div>
+      <div class="progress-track"><div class="progress-fill" style="width:${j.pct}%"></div></div>
+      <div class="log-box">${j.lines.map(esc).join("\n")}</div>`;
+    document.querySelectorAll(".job-view").forEach(v => {
+      v.innerHTML = html;
+      const box = v.querySelector(".log-box");
+      if (box) box.scrollTop = box.scrollHeight;
+    });
+  }
+  document.addEventListener("click", e => {
+    const c = e.target.closest("[data-cancel]");
+    if (c) fetch(`/api/runs/${encodeURIComponent(c.dataset.cancel)}`, { method: "DELETE" });
+    const u = e.target.closest(".job-view [data-userun]");
+    if (u) { setMode("terminal"); refreshRuns().then(() => loadRun(u.dataset.userun)); }
+  });
+
+  async function startRerun(body, errEl) {
+    errEl.textContent = "";
+    const r = await fetch("/api/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) { errEl.textContent = `${r.status} ${await r.text()}`; return false; }
+    S.job = await r.json();
+    renderJob();
+    return true;
+  }
+  $("rerun-form").onsubmit = e => {
+    e.preventDefault();
+    startRerun(readFields("rp", FIELDS.map(f => f[0]).concat(["last"])), $("rerun-err"));
+  };
+  $("rerun-cancel").onclick = () => { if (S.job && S.job.status === "running") fetch(`/api/runs/${encodeURIComponent(S.job.id)}`, { method: "DELETE" }); };
+  $("quick-rerun").onclick = async () => {
+    if (!S.run) return;
+    const v = runFormVals(S.run.params);
+    delete v.last;
+    if (await startRerun(v, $("tune-err"))) document.querySelector('[data-btab="logs"]').click();
+  };
+
+  function connectEvents() {
+    const es = new EventSource("/api/events");
+    es.onopen = () => { $("sse-dot").className = "dot ok"; $("sse-text").textContent = "SSE 已连接"; };
+    es.onerror = () => { $("sse-dot").className = "dot bad"; $("sse-text").textContent = "SSE 断开，重连中"; };
+    es.addEventListener("rerun", e => {
+      const prev = S.job;
+      S.job = JSON.parse(e.data);
+      renderJob();
+      if (S.job.status !== "running" && prev && prev.status === "running") refreshRuns();
+    });
+    es.addEventListener("rerun_line", e => {
+      const d = JSON.parse(e.data);
+      if (!S.job || S.job.id !== d.id) return;
+      Object.assign(S.job, { status: d.status, done: d.done, total: d.total, pct: d.pct });
+      S.job.lines.push(d.line);
+      renderJob();
+    });
+  }
+  connectEvents();
+  renderJob();
 
   window.xviz = S;   // for the console and browser checks
   loadRuns().catch(err => status(`加载失败：${err.message}`));

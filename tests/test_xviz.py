@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -170,3 +171,145 @@ def test_static_page_has_no_external_requests():
     for f in ("index.html", "app.js", "app.css"):
         text = (STATIC_DIR / f).read_text()
         assert "http://" not in text and "https://" not in text and "//cdn" not in text, f
+
+
+# ---- 03: guardrails, tuning, reruns
+
+import pytest  # noqa: E402
+
+from entropy_arb.xviz import guard  # noqa: E402
+from entropy_arb.xviz.server import RERUNS_KEY  # noqa: E402
+
+
+@pytest.mark.parametrize("raw, entries", [
+    ({"lag": 0}, [15]), ({"exit_bps": -0.1}, [15]), ({"notional": 25000.01}, [15]),
+    ({"notional": 0}, [15]), ({"window": 599}, [15]), ({"max_age_ms": 0}, [15]),
+    ({"max_age_ms": 60001}, [15]), ({"stop_bps": 0}, [15]), ({"max_hold": 0}, [15]), ({}, [0.0]),
+])
+def test_guard_rejects_out_of_range(raw, entries):
+    with pytest.raises(guard.ParamError):
+        guard.check(guard.parse(raw, sim.Params()), entries, 25000)
+
+
+def test_guard_accepts_boundaries_and_rejects_bad_numbers():
+    p = guard.parse({"window": "600", "max_age_ms": "60000", "exit_bps": "0", "notional": "25000",
+                     "lag": "1", "max_hold": "", "stop_bps": None}, sim.Params())
+    guard.check(p, guard.parse_entries("15, 25"), 25000)
+    assert (p.window, p.max_age_ms, p.lag, p.max_hold, p.stop_bps) == (600, 60000, 1, 86400, 30.0)
+    for raw in ({"lag": "1.5"}, {"window": "abc"}, {"exit_bps": "nan"}, {"notional": "inf"}):
+        with pytest.raises(guard.ParamError):
+            guard.parse(raw, sim.Params())
+    with pytest.raises(guard.ParamError):
+        guard.parse_entries(" , ")
+
+
+def _make_run(tmp_path) -> tuple[Path, Path]:
+    data, runs = tmp_path / "xbooks", tmp_path / "runs"
+    _write_fixture(data)
+    subprocess.run([sys.executable, str(ROOT / "tools" / "xbacktest.py"), "--data", str(data),
+                    "--out", str(runs / "r1" / "result.json"), "--entry", "10,25", "--window", "1800",
+                    "--jobs", "1"], check=True, capture_output=True)
+    return data, runs
+
+
+def test_pair_tuning_guard_and_baseline(tmp_path):
+    data, runs = _make_run(tmp_path)
+    pair = "arcus.ZZTEST~hl.ZZTEST"
+
+    async def go() -> None:
+        async with TestClient(TestServer(make_app(runs, data))) as c:
+            base = await (await c.get("/api/pair", params={"run": "r1", "pair": pair})).json()
+            assert not base["tuned"] and base["baseline"]["kpi"] == base["kpi"]
+            for bad in ({"lag": "0"}, {"exit_bps": "-1"}, {"notional": "30000"}, {"window": "599"},
+                        {"max_age_ms": "0"}, {"max_age_ms": "60001"}, {"entry": "0"}, {"lag": "x"}):
+                r = await c.get("/api/pair", params={"run": "r1", "pair": pair, **bad})
+                assert r.status == 400, bad
+            r = await c.get("/api/pair", params={"run": "r1", "pair": pair, "entry": "25", "window": "900"})
+            assert r.status == 200
+            tuned = await r.json()
+            assert tuned["tuned"] and tuned["entry"] == 25.0 and tuned["params"]["window"] == 900
+            assert tuned["baseline"]["kpi"] == base["kpi"]
+            assert tuned["baseline"]["params"]["window"] == 1800
+
+    asyncio.run(go())
+
+
+async def _read_sse(resp, until) -> list[tuple[str, dict]]:
+    got: list[tuple[str, dict]] = []
+    event = None
+    while True:
+        line = (await asyncio.wait_for(resp.content.readline(), 30)).decode().rstrip("\n")
+        if line.startswith("event: "):
+            event = line[7:]
+        elif line.startswith("data: "):
+            got.append((event, json.loads(line[6:])))
+            if until(got[-1]):
+                return got
+
+
+def test_rerun_subprocess_sse_progress_busy_and_result(tmp_path):
+    data, runs = _make_run(tmp_path)
+
+    async def go() -> None:
+        async with TestClient(TestServer(make_app(runs, data))) as c:
+            assert (await c.post("/api/runs", json={"lag": 0})).status == 400
+            assert (await c.post("/api/runs", json={"notional": 1e9})).status == 400
+            assert (await c.post("/api/runs", data="nope")).status == 400
+            sse = await c.get("/api/events")
+            r = await c.post("/api/runs", json={"entry": "10", "window": 1800, "last": 1})
+            assert r.status == 200
+            job = await r.json()
+            assert (await c.post("/api/runs", json={})).status == 409
+            got = await _read_sse(sse, lambda ev: ev[0] == "rerun" and ev[1]["status"] != "running")
+            assert got[-1][1]["status"] == "done" and got[-1][1]["pct"] == 100.0
+            lines = [d for ev, d in got if ev == "rerun_line"]
+            assert any(d["total"] and d["done"] == d["total"] for d in lines)
+            assert (runs / job["id"] / "result.json").is_file()
+            assert (runs / job["id"] / "stderr.log").read_text().strip()
+            listed = [x["id"] for x in await (await c.get("/api/runs")).json()]
+            assert job["id"] in listed and "r1" in listed
+            res = json.loads((runs / job["id"] / "result.json").read_text())
+            assert res["params"]["entries"] == [10.0] and res["params"]["window"] == 1800
+            sse.close()
+
+    asyncio.run(go())
+
+
+def test_rerun_cancel_sigterms_process_group(tmp_path):
+    data, runs = _make_run(tmp_path)
+    pidfile = tmp_path / "grandchild.pid"
+    slow = tmp_path / "slow.py"
+    slow.write_text(
+        "import subprocess, sys, time\n"
+        f"g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pidfile)!r}, 'w').write(str(g.pid))\n"
+        "print('[0/5] starting', file=sys.stderr, flush=True)\n"
+        "time.sleep(60)\n")
+
+    async def go() -> None:
+        app = make_app(runs, data, script=slow)
+        async with TestClient(TestServer(app)) as c:
+            job = await (await c.post("/api/runs", json={})).json()
+            for _ in range(100):
+                if pidfile.exists() and app[RERUNS_KEY].job.lines:
+                    break
+                await asyncio.sleep(0.05)
+            assert (await c.delete("/api/runs/other")).status == 404
+            assert (await c.delete(f"/api/runs/{job['id']}")).status == 200
+            for _ in range(100):
+                if app[RERUNS_KEY].job.status != "running":
+                    break
+                await asyncio.sleep(0.05)
+            assert app[RERUNS_KEY].job.status == "cancelled"
+            gpid = int(pidfile.read_text())
+            for _ in range(40):
+                try:
+                    os.kill(gpid, 0)
+                except ProcessLookupError:
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                raise AssertionError("grandchild survived the cancel")
+            assert not (runs / job["id"] / "result.json").exists()
+
+    asyncio.run(go())

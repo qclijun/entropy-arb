@@ -23,7 +23,7 @@ Label: wayfinder:map
 | --- | --- | --- | --- |
 | 01 | [共享回测核心、报价层缓存与中枢预热](issues/01-shared-core-cache-warmup.md) | 无 | done |
 | 02 | [贯穿路径：Web 服务壳、变体 B 终端与 uPlot 三联图回测浏览](issues/02-web-tracer-uplot-backtest.md) | 01 | done |
-| 03 | [单配对交互调参、参数硬护栏与子进程全量重跑队列](issues/03-tuning-guardrails-rerun-queue.md) | 02 | todo |
+| 03 | [单配对交互调参、参数硬护栏与子进程全量重跑队列](issues/03-tuning-guardrails-rerun-queue.md) | 02 | done |
 | 04 | [近实时增量 Tail 通路、今日内存热区与 SSE 10s 监控](issues/04-realtime-tail-hotzone-sse.md) | 02 | todo |
 | 05 | [冻结参数与样本外前向检验闭环](issues/05-freeze-forward-testing.md) | 03 | todo |
 | 06 | [采集健康独立视图、双覆盖率口径与历史摘要缓存](issues/06-collection-health-view.md) | 04 | todo |
