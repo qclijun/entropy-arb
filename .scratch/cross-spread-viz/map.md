@@ -23,6 +23,7 @@ Label: wayfinder:map
 <!-- 一行一张已关闭票：摘要 + 链接；答案只存票内 -->
 
 - [测量现有数据规模与回测耗时](issues/01-measure-data-and-backtest-cost.md)：单配对全历史现算约 0.6 s（九成耗在 `store.decode`），全量回测 545 配对 `--jobs 8` 墙钟 24.5 s、单进程 ≤143 MiB；解压后 4.4 GB / 1660 万行，每条序列全历史中位 2.3 万点、最多 7.8 万点；当前约 207 个市场，每日新增 gz 约 60–90 MB（估算）。
+- [调研图表库与应用框架](issues/02-survey-chart-libs-and-frameworks.md)：uPlot 最快最小、自带联动但无标记 API；ECharts 联动/标记/降采样齐全但折线不能增量追加；lightweight-charts 有标记与追加、需署名 TradingView；Plotly 体积大且受 WebGL 上下文数限制。Streamlit 无推送、整页重跑；NiceGUI 基于 FastAPI 带 WS 与进程任务助手；FastAPI + 免构建前端最灵活、长任务自理。Pool 在 `tools/xbacktest.py`，Python 3.14 默认 forkserver。
 
 ## Not yet specified
 
