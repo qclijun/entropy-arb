@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 if TYPE_CHECKING:
     from entropy_arb.maker.venue import Fill
@@ -35,6 +35,9 @@ class Ledger:
         self._db = sqlite3.connect(path)
         self._db.execute(_DDL)
         self._db.commit()
+        # running inventory: a full SUM per call made every step O(ledger size)
+        self._inv: Dict[Tuple[str, str], float] = {}
+        self._inv_seq = 0  # last row read; only rows past it are read on demand
 
     def close(self) -> None:
         self._db.close()
@@ -127,12 +130,17 @@ class Ledger:
 
     def inventory(self, market: str, venue: str) -> float:
         """Net filled base quantity (buys positive)."""
-        (net,) = self._db.execute(
-            "SELECT COALESCE(SUM(CASE json_extract(data, '$.side') WHEN 'buy' THEN 1 ELSE -1 END"
-            " * json_extract(data, '$.qty')), 0.0)"
-            " FROM events WHERE kind IN ('fill', 'reconcile_adjust') AND market = ? AND venue = ?",
-            (market, venue)).fetchone()
-        return float(net)
+        # reads only rows past the last one folded in, so writes from another Ledger on the
+        # same file are picked up too
+        for seq, kind, mkt, ven, side, qty in self._db.execute(
+                "SELECT seq, kind, market, venue, json_extract(data, '$.side'),"
+                " json_extract(data, '$.qty') FROM events WHERE seq > ? ORDER BY seq",
+                (self._inv_seq,)):
+            self._inv_seq = seq
+            if kind in ("fill", "reconcile_adjust"):
+                key = (mkt, ven)
+                self._inv[key] = self._inv.get(key, 0.0) + (1 if side == "buy" else -1) * float(qty)
+        return self._inv.get((market, venue), 0.0)
 
     def inflight(self, market: str, venue: str) -> float:
         """Signed unfilled quantity of orders sent but not yet final (buys positive)."""

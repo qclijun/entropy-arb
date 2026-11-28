@@ -11,6 +11,7 @@ import asyncio
 import collections
 import json
 import os
+import sqlite3
 import sys
 
 import yaml
@@ -87,9 +88,11 @@ def main() -> None:
     async def alert(text: str) -> None:
         alerts.append(text)
 
-    ledger = Ledger(db)
+    ledger = Ledger(":memory:")  # live commits every append (fsync); one copy to disk at the end
     trace = asyncio.run(replay(cfg, cfg_hash, t.depth, t.trades, ledger, t.hedge,
                                weekend=wk, alert=alert))
+    with sqlite3.connect(db) as disk:
+        ledger._db.backup(disk)
     win = [s for s in trace if wk.open_ts <= s.ts < wk.close_ts]
     quoted = sum(1 for s in win if s.open_bids or s.open_asks)
     fills = collections.Counter(e["venue"] for e in ledger.events("fill"))
