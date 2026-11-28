@@ -42,24 +42,36 @@ def test_same_fill_id_on_two_venues_is_two_fills():
 
 
 def _sql_inventory(led, market, venue):
-    return sum((1 if e["side"] == "buy" else -1) * e["qty"] for e in led.events()
-               if e["kind"] in ("fill", "reconcile_adjust") and e["market"] == market
-               and e["venue"] == venue)
+    """The full-table SUM inventory() used before it became incremental: the reference."""
+    (net,) = led._db.execute(
+        "SELECT COALESCE(SUM(CASE json_extract(data, '$.side') WHEN 'buy' THEN 1 ELSE -1 END"
+        " * json_extract(data, '$.qty')), 0.0)"
+        " FROM events WHERE kind IN ('fill', 'reconcile_adjust') AND market = ? AND venue = ?",
+        (market, venue)).fetchone()
+    return float(net)
 
 
-def test_running_inventory_matches_a_full_sum_across_interleaved_reads():
+KEYS = [(m, v) for m in ("SNDK", "CRCL") for v in ("ondo", "lighter")]
+
+
+def test_running_inventory_matches_the_full_sum_across_interleaved_reads():
     led = Ledger(":memory:")
     for i in range(40):
+        market, venue = KEYS[i % 4]
         side = "buy" if i % 3 else "sell"
-        led.append("fill", ts=i, market="SNDK", venue="ondo", fill_id=f"f{i}", side=side,
+        led.append("fill", ts=i, market=market, venue=venue, fill_id=f"f{i}", side=side,
                    qty=0.1 * (i % 5 + 1))
-        led.append("fill", ts=i, market="SNDK", venue="ondo", fill_id=f"f{i}", side=side, qty=9.0)
-        led.append("intent", ts=i, market="SNDK", venue="ondo", coid=f"c{i}", side="buy", qty=5.0)
+        led.append("fill", ts=i, market=market, venue=venue, fill_id=f"f{i}", side=side, qty=9.0)
+        led.append("intent", ts=i, market=market, venue=venue, coid=f"c{i}", side="buy", qty=5.0)
         if i % 7 == 0:
-            led.append("reconcile_adjust", ts=i, market="SNDK", venue="ondo", side="sell", qty=0.05)
+            led.append("reconcile_adjust", ts=i, market=market, venue=venue, side="sell", qty=0.05)
+        if i == 20:
+            led.append("reconcile_adjust", ts=i, market=market, venue=venue, side="buy", qty=None)
         if i % 2:
-            assert abs(led.inventory("SNDK", "ondo") - _sql_inventory(led, "SNDK", "ondo")) < 1e-9
-    assert abs(led.inventory("SNDK", "ondo") - _sql_inventory(led, "SNDK", "ondo")) < 1e-9
+            for m, v in KEYS:
+                assert abs(led.inventory(m, v) - _sql_inventory(led, m, v)) < 1e-9, (i, m, v)
+    for m, v in KEYS:
+        assert abs(led.inventory(m, v) - _sql_inventory(led, m, v)) < 1e-9, (m, v)
 
 
 def test_inventory_sees_writes_from_another_ledger_on_the_same_file(tmp_path):

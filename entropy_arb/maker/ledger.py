@@ -131,15 +131,17 @@ class Ledger:
     def inventory(self, market: str, venue: str) -> float:
         """Net filled base quantity (buys positive)."""
         # reads only rows past the last one folded in, so writes from another Ledger on the
-        # same file are picked up too
+        # same file are picked up too; relies on the table being append-only (no UPDATE /
+        # DELETE) with AUTOINCREMENT seq committed in order: a rewritten row would go unseen
         for seq, kind, mkt, ven, side, qty in self._db.execute(
                 "SELECT seq, kind, market, venue, json_extract(data, '$.side'),"
                 " json_extract(data, '$.qty') FROM events WHERE seq > ? ORDER BY seq",
                 (self._inv_seq,)):
-            self._inv_seq = seq
             if kind in ("fill", "reconcile_adjust"):
                 key = (mkt, ven)
-                self._inv[key] = self._inv.get(key, 0.0) + (1 if side == "buy" else -1) * float(qty)
+                signed = (1 if side == "buy" else -1) * float(qty or 0.0)  # NULL counts 0, as SUM did
+                self._inv[key] = self._inv.get(key, 0.0) + signed
+            self._inv_seq = seq
         return self._inv.get((market, venue), 0.0)
 
     def inflight(self, market: str, venue: str) -> float:
