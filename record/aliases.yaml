@@ -11,7 +11,9 @@
 # a missing alias shows up there. The backtest sets aside any pair whose
 # prices sit far apart, so a wrong match is reported instead of ranked.
 aliases:
-  OAI: OPENAI
+  OAI: OPENAI                # OpenAI is not listed: both are pre-IPO perps with no spot price to
+                             # converge to; the ~-550..-680bp gap (2026-11-18..28) is expected, so
+                             # xbacktest sets the pair aside as beyond --max-level
   ANTH: ANTHROPIC
   hl-para.ANTH: ANT          # para quotes Anthropic in xyz:ANT's unit, ~1/17 of io's
   KPEPE: 1000PEPE
