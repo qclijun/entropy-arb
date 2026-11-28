@@ -80,3 +80,9 @@
 | `test_maker_ondo::test_a_business_refusal_is_venue_rejected_and_a_5xx_is_unknown` | `venue_ondo.py:47` `OndoError(VenueRejected)` → `(VenueError)` | `OndoError: clientOrderID_chars_invalid: bad id`（未被 `VenueRejected` 捕获） |
 | `test_maker_replay::test_a_hedged_fill_does_not_arm_the_unhedged_timer_for_the_next_one` | `replay.py:163` 补 tick 条件 → `False` | `assert not [{… 'ts': 25.0, 'kind': 'risk_level' …}]` |
 | `test_maker_config`（`max_slip_bps` 必填） | 未单独变异：schema 缺键由既有 `_require` 测试覆盖 | — |
+
+## 亏损上限调整（2026-11-28，用户决定）
+
+- `live/config-maker.yaml`：`weekly_loss_usd` 从 6 改为 35，`total_loss_usd` 从 45 改为 100。
+- 依据：拆股后工作日回测（`assets/backtest-report-2026-11-28.md`）里，计入 Ondo maker 2 bps 后周亏损峰值 $22.9；原来的 $6 在开窗 2 h 46 min 就触发了 L2。按 35 / 100 复测，没有 L2，交易损益 −$14.04，奖励另计。
+- 规格第 189 行阶段表和第 6.3 节风控表里的限额（$40/$300 等）还没改；首个周末跑完后按实际手续费和峰值再定。

@@ -1,0 +1,46 @@
+weekly report: SNDK-USD.P
+  window 2026-11-24 00:00Z -> 2026-12-01 00:00Z (reward week)
+  inventory P&L (passive leg)        -174.70
+  basis P&L (hedge leg)              +203.04
+  hedge slippage (cost)               -20.61
+  ondo fees                           -21.77
+  lighter fees                         +0.00
+  ondo funding                         +0.00
+  lighter funding                      +0.00
+  exit cost (conservative)             +0.00
+  ------------------------------------------
+  net trading P&L                     -14.04
+  (sum of the items above; ledger reference -14.04, agrees)
+  net trading loss max(0, -P&L)       +14.04
+  reward actual                          n/a  (pass --actual or --actuals)
+  reward simulated @k=0                +7.82  (depth tape 57% of the week: lower bound)
+  net P&L with reward                 -14.04
+  risk events (426: L1 426)
+    L1 basis: 85 on / 85 off max 118.515 limit 40
+    L1 stale_book: 30 on / 30 off max 118.842 limit 90
+    L1 vol: 98 on / 98 off max 119.362 limit 50
+  runs (1)
+    2026-11-24 23:20Z  sndk-live config b8951656146f commit 46ba8f1395ec
+weekly report: SNDK-USD.P
+  window 2026-11-24 00:00Z -> 2026-12-01 00:00Z (reward week)
+  inventory P&L (passive leg)        -174.70
+  basis P&L (hedge leg)              +203.04
+  hedge slippage (cost)               -20.61
+  ondo fees                           -21.77
+  lighter fees                         +0.00
+  ondo funding                         +0.00
+  lighter funding                      +0.00
+  exit cost (conservative)             +0.00
+  ------------------------------------------
+  net trading P&L                     -14.04
+  (sum of the items above; ledger reference -14.04, agrees)
+  net trading loss max(0, -P&L)       +14.04
+  reward actual                          n/a  (pass --actual or --actuals)
+  reward simulated @k=3                +0.53  (depth tape 57% of the week: lower bound)
+  net P&L with reward                 -14.04
+  risk events (426: L1 426)
+    L1 basis: 85 on / 85 off max 118.515 limit 40
+    L1 stale_book: 30 on / 30 off max 118.842 limit 90
+    L1 vol: 98 on / 98 off max 119.362 limit 50
+  runs (1)
+    2026-11-24 23:20Z  sndk-live config b8951656146f commit 46ba8f1395ec

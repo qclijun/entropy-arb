@@ -1,0 +1,108 @@
+=== live k=0
+reward history unavailable (missing Ondo API credentials); continuing without it
+weekly report: SNDK-USD.P
+  window 2026-11-24 00:00Z -> 2026-12-01 00:00Z (reward week)
+  inventory P&L (passive leg)        +120.73
+  basis P&L (hedge leg)              -118.85
+  hedge slippage (cost)                -2.55
+  ondo fees                            +0.00
+  lighter fees                         +0.00
+  ondo funding                         +0.00
+  lighter funding                      +0.00
+  exit cost (conservative)             +0.00
+  ------------------------------------------
+  net trading P&L                      -0.67
+  (sum of the items above; ledger reference -0.67, agrees)
+  net trading loss max(0, -P&L)        +0.67
+  reward actual                          n/a  (pass --actual or --actuals)
+  reward simulated @k=0                +0.37  (depth tape 57% of the week: lower bound)
+  net P&L with reward                  -0.67
+  risk events (433: L1 432, L2 1)
+    L1 basis: 90 on / 90 off max 117.862 limit 40
+    L1 stale_book: 30 on / 30 off max 118.842 limit 90
+    L1 vol: 96 on / 96 off max 105.799 limit 50
+    L2 weekly_loss: 1 on / 0 off max 6.72404 limit 6
+    2026-11-25 02:16Z  L2 weekly_loss on value 6.72404
+  runs (1)
+    2026-11-24 23:20Z  sndk-live config 39ad19456339 commit 46ba8f1395ec
+exit=0
+=== live k=3
+reward history unavailable (missing Ondo API credentials); continuing without it
+weekly report: SNDK-USD.P
+  window 2026-11-24 00:00Z -> 2026-12-01 00:00Z (reward week)
+  inventory P&L (passive leg)        +120.73
+  basis P&L (hedge leg)              -118.85
+  hedge slippage (cost)                -2.55
+  ondo fees                            +0.00
+  lighter fees                         +0.00
+  ondo funding                         +0.00
+  lighter funding                      +0.00
+  exit cost (conservative)             +0.00
+  ------------------------------------------
+  net trading P&L                      -0.67
+  (sum of the items above; ledger reference -0.67, agrees)
+  net trading loss max(0, -P&L)        +0.67
+  reward actual                          n/a  (pass --actual or --actuals)
+  reward simulated @k=3                +0.00  (depth tape 57% of the week: lower bound)
+  net P&L with reward                  -0.67
+  risk events (433: L1 432, L2 1)
+    L1 basis: 90 on / 90 off max 117.862 limit 40
+    L1 stale_book: 30 on / 30 off max 118.842 limit 90
+    L1 vol: 96 on / 96 off max 105.799 limit 50
+    L2 weekly_loss: 1 on / 0 off max 6.72404 limit 6
+    2026-11-25 02:16Z  L2 weekly_loss on value 6.72404
+  runs (1)
+    2026-11-24 23:20Z  sndk-live config 39ad19456339 commit 46ba8f1395ec
+exit=0
+=== nolimit k=0
+reward history unavailable (missing Ondo API credentials); continuing without it
+weekly report: SNDK-USD.P
+  window 2026-11-24 00:00Z -> 2026-12-01 00:00Z (reward week)
+  inventory P&L (passive leg)        -174.70
+  basis P&L (hedge leg)              +203.04
+  hedge slippage (cost)               -20.61
+  ondo fees                            +0.00
+  lighter fees                         +0.00
+  ondo funding                         +0.00
+  lighter funding                      +0.00
+  exit cost (conservative)             +0.00
+  ------------------------------------------
+  net trading P&L                      +7.73
+  (sum of the items above; ledger reference +7.73, agrees)
+  net trading loss max(0, -P&L)        +0.00
+  reward actual                          n/a  (pass --actual or --actuals)
+  reward simulated @k=0                +7.82  (depth tape 57% of the week: lower bound)
+  net P&L with reward                  +7.73
+  risk events (426: L1 426)
+    L1 basis: 85 on / 85 off max 118.515 limit 40
+    L1 stale_book: 30 on / 30 off max 118.842 limit 90
+    L1 vol: 98 on / 98 off max 119.362 limit 50
+  runs (1)
+    2026-11-24 23:20Z  sndk-live config d274bf0fe23a commit 46ba8f1395ec
+exit=0
+=== nolimit k=3
+reward history unavailable (missing Ondo API credentials); continuing without it
+weekly report: SNDK-USD.P
+  window 2026-11-24 00:00Z -> 2026-12-01 00:00Z (reward week)
+  inventory P&L (passive leg)        -174.70
+  basis P&L (hedge leg)              +203.04
+  hedge slippage (cost)               -20.61
+  ondo fees                            +0.00
+  lighter fees                         +0.00
+  ondo funding                         +0.00
+  lighter funding                      +0.00
+  exit cost (conservative)             +0.00
+  ------------------------------------------
+  net trading P&L                      +7.73
+  (sum of the items above; ledger reference +7.73, agrees)
+  net trading loss max(0, -P&L)        +0.00
+  reward actual                          n/a  (pass --actual or --actuals)
+  reward simulated @k=3                +0.53  (depth tape 57% of the week: lower bound)
+  net P&L with reward                  +7.73
+  risk events (426: L1 426)
+    L1 basis: 85 on / 85 off max 118.515 limit 40
+    L1 stale_book: 30 on / 30 off max 118.842 limit 90
+    L1 vol: 98 on / 98 off max 119.362 limit 50
+  runs (1)
+    2026-11-24 23:20Z  sndk-live config d274bf0fe23a commit 46ba8f1395ec
+exit=0

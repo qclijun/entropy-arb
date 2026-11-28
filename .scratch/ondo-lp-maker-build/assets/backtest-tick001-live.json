@@ -1,0 +1,28 @@
+{
+  "tag": "tick001-live",
+  "config": "/home/jerel/workspace/GitHub/entropy-arb/.scratch/ondo-lp-maker-build/assets/backtest-tick001-live.yaml",
+  "ledger": "/home/jerel/workspace/GitHub/entropy-arb/.scratch/ondo-lp-maker-build/assets/backtest-tick001-live.db",
+  "coverage_full": true,
+  "coverage": "depth Tue 11-24 18:30 ET..Thu 11-26 20:00 ET, hedge Tue 11-24 18:30 ET..Fri 11-27 16:00 ET, trades Tue 11-24 18:31 ET..Fri 11-27 15:58 ET",
+  "open": "Tue 11-24 18:30 ET",
+  "close": "Thu 11-26 17:00 ET",
+  "cash_close": "Fri 11-27 16:00 ET",
+  "window_steps": 27268,
+  "quoted_step_share": 0.023324042834091244,
+  "fills": {
+    "ondo": 100,
+    "lighter": 91
+  },
+  "l2_plus": [
+    [
+      "L2",
+      "weekly_loss",
+      "Tue 11-24 21:16 ET"
+    ]
+  ],
+  "alerts": [
+    "[L2] sndk-live SNDK-USD.P: weekly_loss = 6.72404 (limit 6)"
+  ],
+  "final_ondo": 3.41740524767431e-16,
+  "final_hedge": 1.6653345369377348e-16
+}

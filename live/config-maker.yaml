@@ -40,8 +40,8 @@ risk:                             # 规格 6.3 / 7.2，按每侧 $500 资金等�
   basis_cool_sec: 300
   margin_l2: 0.6
   t_force_sec: 300
-  weekly_loss_usd: 6             # 按 $500 / 原 $3200 资金规模缩放
-  total_loss_usd: 45
+  weekly_loss_usd: 35            # 2026-11-28 回测：含 Ondo maker 2 bps 手续费峰值约 $23，留约 50% 余量（原 $6）
+  total_loss_usd: 100            # 约 3 个最差周末（原 $45）
 loss:
   ondo_exit_bps: 15
   hedge_exit_bps: 5
