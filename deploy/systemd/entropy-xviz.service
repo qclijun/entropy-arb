@@ -1,0 +1,22 @@
+# 安装: cp deploy/systemd/entropy-xviz.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now entropy-xviz
+# 访问: 本机 http://127.0.0.1:8765 ；远程只走 SSH 隧道: ssh -L 8765:127.0.0.1:8765 <这台机器>，再开 http://127.0.0.1:8765
+# 页面没有登录，所以服务只绑 127.0.0.1（写死在 entropy_arb/xviz/server.py 的 HOST，tools/xviz.py 不提供 --host），不监听 tailscale 或公网。
+# 只读：读 logs/xbooks/ 与 record/*.yaml；只写 logs/xviz/（重跑结果、冻结单）和 logs/xcache/（报价/健康缓存）；不下单、不控制任何 systemd 服务。
+[Unit]
+Description=entropy-arb cross-spread reversion browser (xviz, loopback only, read-only)
+After=entropy-xcollect.service
+
+[Service]
+WorkingDirectory=%h/workspace/GitHub/entropy-arb
+ExecStart=%h/workspace/GitHub/entropy-arb/.venv/bin/python tools/xviz.py --port 8765
+Environment=PYTHONUNBUFFERED=1
+# 全量重跑子进程（tools/xbacktest.py 开 Pool）继承这个优先级，不跟 entropy-xcollect 抢 CPU
+Nice=10
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=entropy-xviz
+
+[Install]
+WantedBy=default.target

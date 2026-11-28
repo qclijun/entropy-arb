@@ -236,11 +236,14 @@ async def events(req: web.Request) -> web.StreamResponse:
         job = req.app[RERUNS_KEY].job
         if job is not None:
             q.put_nowait(("rerun", job.snapshot()))
+        loop = asyncio.get_running_loop()
+        next_ka = loop.time() + KEEPALIVE_S
         while True:
-            try:
-                item = await asyncio.wait_for(q.get(), KEEPALIVE_S)
+            try:   # keepalive on a fixed 30 s cadence, whether or not events are flowing
+                item = await asyncio.wait_for(q.get(), max(0.0, next_ka - loop.time()))
             except asyncio.TimeoutError:
                 await resp.write(b": keepalive\n\n")
+                next_ka = loop.time() + KEEPALIVE_S
                 continue
             if item is None:
                 break
