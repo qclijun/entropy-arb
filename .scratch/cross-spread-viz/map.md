@@ -26,6 +26,7 @@ Label: wayfinder:map
 - [调研图表库与应用框架](issues/02-survey-chart-libs-and-frameworks.md)：uPlot 最快最小、自带联动但无标记 API；ECharts 联动/标记/降采样齐全但折线不能增量追加；lightweight-charts 有标记与追加、需署名 TradingView；Plotly 体积大且受 WebGL 上下文数限制。Streamlit 无推送、整页重跑；NiceGUI 基于 FastAPI 带 WS 与进程任务助手；FastAPI + 免构建前端最灵活、长任务自理。Pool 在 `tools/xbacktest.py`，Python 3.14 默认 forkserver。
 - [决定应用架构与技术栈](issues/03-decide-app-architecture.md)：aiohttp.web + 免构建前端 + 仅 uPlot；规则搬进 `entropy_arb/cross/` 由 CLI 与界面共用，前端不算派生数；单配对详情进程内现算、全量重跑子进程跑 `xbacktest --out`；`entropy_arb/xviz/`，systemd user service 只绑 `127.0.0.1:8765`。见 [ADR 0001](../../docs/adr/0001-cross-spread-viz-architecture.md)（注：`.venv` 实为 Python 3.12）。
 - [决定派生数据缓存方案](issues/04-decide-derived-cache.md)：只缓存报价层（每个市场每天一份），放在共用的 `load_quotes` 里，界面和 xbacktest 共用；价差、中枢、进出场记录现算。当天文件不缓存；缓存键含参数、源文件和源码哈希。格式为 parquet + snappy，放在 `logs/xcache/quotes/`，不自动清理。界面和 xbacktest 都默认多读 `window` 秒做中枢预热。
+- [决定近实时监控的数据通路](issues/05-decide-realtime-path.md)：不改 `xcollect`，`xviz` 纯只读按 `(inode, 字节偏移量)` 增量 tail 当日 `.csv`（`+1 s` 扫盘、`+3 s` 补扫、残行跳过）+ SSE 推送（每 30 s 心跳）；把 `sim.py` 滑动中位数抽成可增量状态机实现实时与回测共用；内存热区保留今日全天加昨日预热窗口，总览只算瞬时偏离、不维护虚拟持仓，冷启动先绑定端口后台加载。
 
 ## Not yet specified
 
