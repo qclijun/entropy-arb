@@ -83,23 +83,53 @@ def _median(ordered: list[float]) -> float:
     return ordered[n // 2] if n % 2 else (ordered[n // 2 - 1] + ordered[n // 2]) / 2
 
 
-def spreads(a: dict[int, Quote], b: dict[int, Quote], p: Params) -> Spreads:
+def tick_spreads(qa: Quote, qb: Quote) -> tuple[float, float, float]:
+    """Compute (mid, sell, buy) spreads in bps for one paired tick."""
+    mid = 1e4 * math.log((qa[0] + qa[1]) / (qb[0] + qb[1]))
+    sell = 1e4 * math.log(qa[2] / qb[3])
+    buy = 1e4 * math.log(qa[3] / qb[2])
+    return mid, sell, buy
+
+
+class RollingCenter:
+    """Incremental trailing-window median state machine, excluding the current tick."""
+
+    def __init__(self, p: Params) -> None:
+        self._window = p.window
+        self._need = p.min_fill * p.window / p.interval
+        self._queue: deque[tuple[int, float]] = deque()
+        self._ordered: list[float] = []
+
+    def __len__(self) -> int:
+        return len(self._ordered)
+
+    def push(self, t: int, mid: float) -> Optional[float]:
+        """Advance to strictly newer tick `t`, returning past-window center (or None) before inserting `mid`."""
+        if self._queue and t <= self._queue[-1][0]:
+            raise ValueError(f"timestamps must strictly increase: {t} <= {self._queue[-1][0]}")
+        cutoff = t - self._window
+        while self._queue and self._queue[0][0] <= cutoff:
+            del self._ordered[bisect_left(self._ordered, self._queue.popleft()[1])]
+        center = _median(self._ordered) if len(self._ordered) >= self._need else None
+        self._queue.append((t, mid))
+        insort(self._ordered, mid)
+        return center
+
+
+def spreads(a: dict[int, Quote], b: dict[int, Quote], p: Params,
+            start_ts: Optional[int] = None) -> Spreads:
     out = Spreads([], [], [], [], [])
-    window: deque[tuple[int, float]] = deque()
-    ordered: list[float] = []
-    need = p.min_fill * p.window / p.interval
+    tracker = RollingCenter(p)
     for t in sorted(a.keys() & b.keys()):
-        qa, qb = a[t], b[t]
-        while window and window[0][0] <= t - p.window:
-            del ordered[bisect_left(ordered, window.popleft()[1])]
-        mid = 1e4 * math.log((qa[0] + qa[1]) / (qb[0] + qb[1]))
+        mid, sell, buy = tick_spreads(a[t], b[t])
+        center = tracker.push(t, mid)
+        if start_ts is not None and t < start_ts:
+            continue
         out.t.append(t)
         out.mid.append(mid)
-        out.sell.append(1e4 * math.log(qa[2] / qb[3]))
-        out.buy.append(1e4 * math.log(qa[3] / qb[2]))
-        out.center.append(_median(ordered) if len(ordered) >= need else None)  # past ticks only
-        window.append((t, mid))
-        insort(ordered, mid)
+        out.sell.append(sell)
+        out.buy.append(buy)
+        out.center.append(center)
     return out
 
 

@@ -21,7 +21,7 @@ Label: wayfinder:map
 
 | 编号 | 工单 | 阻塞于 | 状态 |
 | --- | --- | --- | --- |
-| 01 | [共享回测核心、报价层缓存与中枢预热](issues/01-shared-core-cache-warmup.md) | 无 | todo |
+| 01 | [共享回测核心、报价层缓存与中枢预热](issues/01-shared-core-cache-warmup.md) | 无 | done |
 | 02 | [贯穿路径：Web 服务壳、变体 B 终端与 uPlot 三联图回测浏览](issues/02-web-tracer-uplot-backtest.md) | 01 | todo |
 | 03 | [单配对交互调参、参数硬护栏与子进程全量重跑队列](issues/03-tuning-guardrails-rerun-queue.md) | 02 | todo |
 | 04 | [近实时增量 Tail 通路、今日内存热区与 SSE 10s 监控](issues/04-realtime-tail-hotzone-sse.md) | 02 | todo |
@@ -32,6 +32,7 @@ Label: wayfinder:map
 ## Decisions so far
 
 <!-- 本图记录执行结果，不放决策；已关闭票的产出与验证摘要写进对应票内，这里只追加一行链接与产出摘要。 -->
+- [01](issues/01-shared-core-cache-warmup.md)：抽取 `RollingCenter`、`quotes.py`（Parquet + snappy 报价缓存与预热）及 `backtest.py` 共享核心，`tools/xbacktest.py` 补齐 `--out`/`stderr` 进度并默认开启预热（`2026-11-27` 实测 `2/286` 对在 `15bp` 档差异）；`scripts/check.sh` 575 passed + 35 files mypy 零报错。
 
 ## Out of scope
 
