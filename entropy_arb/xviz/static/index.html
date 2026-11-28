@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
+<div id="stall-bar" class="stall" hidden>⚠ 采集停滞：全市场超过 30 s 没有新 tick 落盘（检查 entropy-xcollect）</div>
 <div class="b-shell">
   <nav class="b-rail">
     <button class="b-rail-btn active" data-mode="terminal">研究台</button>
@@ -23,6 +24,10 @@
           <span class="badge badge-amber">样本内 In-Sample</span>
           <span class="badge badge-gray">不含资金费</span>
           <span class="badge badge-blue" id="primary-entry"></span>
+        </div>
+        <div class="row">
+          <button class="btn btn-sm active" data-master="ranking" style="flex:1">回测排行</button>
+          <button class="btn btn-sm" data-master="live" style="flex:1">近实时 <span id="live-state" class="small"></span></button>
         </div>
         <input id="search" class="btn btn-sm" placeholder="过滤配对（↑/↓ 切换）" autocomplete="off">
         <label class="muted small"><input type="checkbox" id="hide-small" checked> 默认隐藏小样本（&lt;10 回合或 &lt;48h）</label>
@@ -79,11 +84,13 @@
         <div class="card">
           <div class="card-head">
             <button class="btn btn-sm active" data-btab="rounds">回合明细</button>
+            <button class="btn btn-sm" data-btab="books">实时两腿盘口</button>
             <button class="btn btn-sm" data-btab="logs">重跑进度与日志 <span id="btab-job"></span></button>
             <span class="muted small" id="r-count"></span>
             <span class="badge badge-amber">样本内</span><span class="badge badge-gray">不含资金费</span>
           </div>
           <div class="rounds-wrap" id="rounds"></div>
+          <div class="job-pane" id="books-pane" hidden></div>
           <div class="job-pane" id="logs-pane" hidden><div class="job-view"></div></div>
         </div>
       </div>

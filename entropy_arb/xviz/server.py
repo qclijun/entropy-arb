@@ -7,8 +7,11 @@ writes to an exchange, `logs/xbooks/` or any service.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
+import time
+from collections.abc import AsyncIterator
 from functools import lru_cache
 from pathlib import Path
 from dataclasses import asdict
@@ -17,10 +20,19 @@ from typing import Any, Mapping, Optional
 from aiohttp import web
 
 from entropy_arb.cross import sim, store
-from entropy_arb.cross.backtest import PairReplay, backtest_pair
-from entropy_arb.cross.quotes import DEFAULT_DATA_ROOT, ROOT, cache_dir_for
+from entropy_arb.cross.backtest import PairReplay, backtest_pair, replay_pair
+from entropy_arb.cross.quotes import (
+    DEFAULT_DATA_ROOT,
+    ROOT,
+    cache_dir_for,
+    day_start_ts,
+    load_quotes,
+    normalize_days,
+    warmup_start_ts,
+)
 
 from . import guard, views
+from .live import Live
 from .reruns import XBACKTEST, Busy, Reruns, cli_args
 
 HOST = "127.0.0.1"   # loopback only: the page has no login
@@ -34,6 +46,7 @@ RUNS_KEY = web.AppKey("runs_dir", Path)
 DATA_KEY = web.AppKey("data_root", Path)
 SUBS_KEY: web.AppKey[set[Any]] = web.AppKey("subscribers")
 RERUNS_KEY = web.AppKey("reruns", Reruns)
+LIVE_KEY = web.AppKey("live", Live)
 
 
 @lru_cache(maxsize=8)
@@ -75,17 +88,35 @@ def tuning(run: Mapping[str, Any], raw: Mapping[str, str]) -> tuple[sim.Params, 
     return p, entry
 
 
-def _replay(run: Mapping[str, Any], row: Mapping[str, Any], p: sim.Params, entry: float) -> PairReplay:
-    root = Path(run["data_root"])
-    rep = backtest_pair(root, run["days"], row["symbol"], row["a"], row["b"], row["fee_rt"],
-                        [entry], p, cache_dir=cache_dir_for(root), warmup=run["params"]["warmup"])
+def _replay(run: Mapping[str, Any], row: Mapping[str, Any], p: sim.Params, entry: float,
+            live: Optional[Live] = None) -> PairReplay:
+    """Replay with the run's days; today's quotes come from the live hot zone when it was built
+    at the same notional / max_age_ms (otherwise both legs' CSVs are re-read, the hot zone untouched)."""
+    root, warm = Path(run["data_root"]), bool(run["params"]["warmup"])
+    days = normalize_days(run["days"])
+    hot = live.day if live is not None and live.usable_for(root, p) else None
+    rep: Optional[PairReplay]
+    if live is None or hot not in days or (days == [hot] and warm and p.window > live.p.window):
+        rep = backtest_pair(root, days, row["symbol"], row["a"], row["b"], row["fee_rt"],
+                            [entry], p, cache_dir=cache_dir_for(root), warmup=warm)
+    else:
+        assert hot is not None
+        past = [d for d in days if d != hot]
+        since = day_start_ts(hot) - (p.window if warm and not past else 0)
+        legs = []
+        for m in (row["a"], row["b"]):
+            q = load_quotes(root, past, m, p, cache_dir=cache_dir_for(root), warmup=warm) if past else {}
+            q.update(live.leg_quotes(m, since))
+            legs.append(q)
+        rep = replay_pair(row["symbol"], row["a"], row["b"], legs[0], legs[1], row["fee_rt"], [entry], p,
+                          start_ts=warmup_start_ts(days, p, warm))
     if rep is None:
         raise web.HTTPNotFound(text=f"pair {row['id']!r} has no overlapping ticks")
     return rep
 
 
-def compute_pair(run: Mapping[str, Any], pair_id: str,
-                 p: Optional[sim.Params] = None, entry: Optional[float] = None) -> dict[str, Any]:
+def compute_pair(run: Mapping[str, Any], pair_id: str, p: Optional[sim.Params] = None,
+                 entry: Optional[float] = None, live: Optional[Live] = None) -> dict[str, Any]:
     """Replay one ranked pair with the run's days and fees, under `p`/`entry` (default: the run's),
     beside the run's own parameters for comparison."""
     row = next((r for r in run["rows"] if r["id"] == pair_id), None)
@@ -93,11 +124,11 @@ def compute_pair(run: Mapping[str, Any], pair_id: str,
         raise web.HTTPNotFound(text=f"pair {pair_id!r} not in run")
     base, base_entry = views.params_from(run["params"]), float(run["params"]["primary_entry"])
     p, entry = p or base, base_entry if entry is None else entry
-    detail = views.pair_detail(_replay(run, row, p, entry), entry, p)
+    detail = views.pair_detail(_replay(run, row, p, entry, live), entry, p)
     if (p, entry) == (base, base_entry):
         base_kpi = detail["kpi"]
     else:
-        b = _replay(run, row, base, base_entry)
+        b = _replay(run, row, base, base_entry, live)
         base_kpi = views.kpis(b.rounds[base_entry], b.stats["hours"], base)
     return {**detail, "days": run["days"], "tuned": (p, entry) != (base, base_entry),
             "params": {**asdict(p), "entry": entry},
@@ -143,7 +174,11 @@ async def get_pair(req: web.Request) -> web.Response:
         p, entry = tuning(run, req.query)
     except guard.ParamError as e:
         raise web.HTTPBadRequest(text=str(e)) from None
-    return _json(await asyncio.to_thread(compute_pair, run, pair_id, p, entry))
+    return _json(await asyncio.to_thread(compute_pair, run, pair_id, p, entry, req.app[LIVE_KEY]))
+
+
+async def get_live(req: web.Request) -> web.Response:
+    return _json(req.app[LIVE_KEY].snapshot(time.time()))
 
 
 async def post_run(req: web.Request) -> web.Response:
@@ -193,6 +228,7 @@ async def events(req: web.Request) -> web.StreamResponse:
     q: asyncio.Queue[Optional[tuple[str, dict[str, Any]]]] = asyncio.Queue(maxsize=2000)
     req.app[SUBS_KEY].add(q)
     try:
+        q.put_nowait(("live", req.app[LIVE_KEY].snapshot(time.time())))
         job = req.app[RERUNS_KEY].job
         if job is not None:
             q.put_nowait(("rerun", job.snapshot()))
@@ -220,6 +256,15 @@ async def _on_shutdown(app: web.Application) -> None:
     await app[RERUNS_KEY].close()
 
 
+async def _live_loop(app: web.Application) -> AsyncIterator[None]:
+    """Tail in the background so the port answers (and history works) while the hot zone warms up."""
+    task = asyncio.create_task(app[LIVE_KEY].run(lambda ev, data: publish(app, ev, data)))
+    yield
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+
 def make_app(runs_dir: Path = RUNS_DIR, data_root: Path = DEFAULT_DATA_ROOT,
              script: Path = XBACKTEST) -> web.Application:
     app = web.Application()
@@ -227,13 +272,16 @@ def make_app(runs_dir: Path = RUNS_DIR, data_root: Path = DEFAULT_DATA_ROOT,
     app[DATA_KEY] = data_root
     app[SUBS_KEY] = set()
     app[RERUNS_KEY] = Reruns(runs_dir, data_root, lambda ev, data: publish(app, ev, data), script)
+    app[LIVE_KEY] = Live(data_root)
     app.on_shutdown.append(_on_shutdown)
+    app.cleanup_ctx.append(_live_loop)
     app.router.add_get("/", index)
     app.router.add_get("/api/runs", get_runs)
     app.router.add_post("/api/runs", post_run)
     app.router.add_get("/api/runs/{id}", get_run)
     app.router.add_delete("/api/runs/{id}", delete_run)
     app.router.add_get("/api/events", events)
+    app.router.add_get("/api/live", get_live)
     app.router.add_get("/api/pair", get_pair)
     app.router.add_static("/static", STATIC_DIR)
     return app

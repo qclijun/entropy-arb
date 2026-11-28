@@ -135,7 +135,7 @@ def test_server_end_to_end_against_xbacktest_out(tmp_path):
                    check=True, capture_output=True)
 
     async def go() -> None:
-        async with TestClient(TestServer(make_app(runs))) as c:
+        async with TestClient(TestServer(make_app(runs, data))) as c:
             html = await (await c.get("/")).text()
             assert "/static/vendor/uPlot.iife.min.js" in html
             for path in ("/static/app.js", "/static/app.css", "/static/vendor/uPlot.iife.min.js",

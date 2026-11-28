@@ -1,7 +1,7 @@
 // xviz variant-B terminal. Draws only: every number shown comes from the Python API.
 (function () {
   "use strict";
-  const S = { runs: [], run: null, rows: [], selected: null, detail: null, hl: null, plots: [], seq: 0, job: null,
+  const S = { runs: [], run: null, rows: [], selected: null, detail: null, hl: null, plots: [], seq: 0, job: null, live: null, master: "ranking", tune: {},
               layers: { sellBuy: true, band: true, markers: true } };
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -97,10 +97,32 @@
 
   function visibleRows() {
     const q = $("search").value.trim().toUpperCase(), hide = $("hide-small").checked;
-    return S.rows.filter(r => (!hide || !r.small) && (!q || r.id.toUpperCase().includes(q) || r.symbol.toUpperCase().includes(q)));
+    const match = r => !q || r.id.toUpperCase().includes(q) || r.symbol.toUpperCase().includes(q);
+    if (S.master === "live") return S.live && S.live.pairs ? S.live.pairs.filter(match) : [];
+    return S.rows.filter(r => (!hide || !r.small) && match(r));
+  }
+
+  const legDot = l => `<span class="dot st-${l.state}" title="${esc(l.id)}: ${l.state}${l.age_ms != null ? " · " + l.age_ms + " ms" : ""}"></span>`;
+  function renderLiveList() {
+    const rows = visibleRows();
+    if (!S.live || S.live.status !== "ready") {
+      $("list-count").textContent = "近实时热区预热中（warming_up）…";
+      $("pair-list").innerHTML = "";
+      return;
+    }
+    $("list-count").textContent = `${rows.length} 对 · 拍 ${utc(S.live.tick)} UTC · 按扣费净偏离排序 · 入场线 ≥${S.live.entry}bp · 无虚拟持仓`;
+    $("pair-list").innerHTML = rows.map(r => `
+      <div class="b-pair-item ${r.id === S.selected ? "active" : ""}" data-id="${esc(r.id)}">
+        <div style="min-width:0">
+          <div><b>${esc(r.symbol)}</b>${r.entry_ok ? ' <span class="badge badge-green">达入场</span>' : ""}</div>
+          <div class="mono muted ids">${esc(r.a)}~${esc(r.b)}</div>
+        </div>
+        <div class="num small"><div>偏离 ${sgn(r.dev, 1)}</div><div class="${cls(r.net)}">净 ${sgn(r.net, 1)}bp</div><div>${r.legs.map(legDot).join("")}</div></div>
+      </div>`).join("");
   }
 
   function renderList() {
+    if (S.master === "live") return renderLiveList();
     const rows = visibleRows();
     $("list-count").textContent = `显示 ${rows.length} / 共 ${S.rows.length} 对 · 按主入场档位 $/天 排序`;
     $("pair-list").innerHTML = rows.map(r => `
@@ -114,6 +136,11 @@
   }
   $("pair-list").onclick = e => { const el = e.target.closest("[data-id]"); if (el) select(el.dataset.id); };
   $("search").oninput = renderList;
+  document.querySelectorAll("[data-master]").forEach(b => b.onclick = () => {
+    S.master = b.dataset.master;
+    document.querySelectorAll("[data-master]").forEach(x => x.classList.toggle("active", x === b));
+    renderList();
+  });
   $("hide-small").onchange = renderList;
 
   document.addEventListener("keydown", e => {
@@ -132,19 +159,23 @@
     document.querySelectorAll(".b-pair-item").forEach(el => el.classList.toggle("active", el.dataset.id === id));
     const el = document.querySelector(".b-pair-item.active");
     if (el) el.scrollIntoView({ block: "nearest" });
+    renderBooks();
     status(`计算 ${id} …`);
     clearTimeout(pending);
     pending = setTimeout(() => loadPair(id, {}), 120);   // holding ↑/↓ should not queue a replay per row
   }
 
-  async function loadPair(id, tune) {
+  async function loadPair(id, tune, refresh) {
     const seq = ++S.seq;
-    $("tune-err").textContent = "";
+    if (!refresh) $("tune-err").textContent = "";
     try {
       const q = new URLSearchParams(Object.assign({ run: S.run.id, pair: id }, tune));
       const det = await getJSON(`/api/pair?${q}`);
       if (seq !== S.seq) return;
+      S.tune = tune;
+      const prev = S.detail;
       S.detail = det;
+      if (refresh && prev && prev.id === det.id && S.plots.length) return refreshDetail(prev);
       S.hl = null;
       renderDetail();
     } catch (err) {
@@ -169,7 +200,7 @@
     $("d-small").hidden = !k.small;
     $("d-funding").hidden = !k.funding_warn;
     $("d-status").textContent = `${d.days[0]}..${d.days[d.days.length - 1]} · ${d.series.t.length} 点`;
-    fillFields("tp", d.params);
+    if (!renderDetail.noPlots) fillFields("tp", d.params);   // a tick refresh must not clobber typing
     const exits = x => Object.entries(x.exits).map(([r, n]) => `${r} ${n}`).join(" / ") || "—";
     const cols = [
       ["$/天", x => sgn(x.usd_day, 2), x => cls(x.usd_day)], ["累计 $", x => sgn(x.usd, 2), x => cls(x.usd)],
@@ -183,7 +214,21 @@
       ${d.tuned ? rowHtml("本 Run 参数（对照）", d.baseline.kpi) : ""}</tbody></table>
       <div class="muted small">价差水平 ${fmt(d.stats.level, 2)} bp · 偏离 RMS ${fmt(d.stats.dev_std, 2)} bp · 吃单成本 ${fmt(d.stats.cross, 2)} bp${d.tuned ? " · 试算结果同为样本内，与对照行一起看，勿只挑高的一组" : ""}</div>`;
     renderRounds();
-    buildPlots();
+    renderBooks();
+    if (!renderDetail.noPlots) buildPlots();
+  }
+
+  function refreshDetail(prev) {        // a new tick: same pair, keep zoom unless the whole range was shown
+    const t0 = prev.series.t, x = S.plots[0].scales.x;
+    const whole = x.min <= t0[0] && x.max >= t0[t0.length - 1];
+    const keep = $("rounds").scrollTop;
+    const hl = S.hl;
+    renderDetail.noPlots = true;
+    renderDetail();
+    renderDetail.noPlots = false;
+    S.hl = hl;
+    $("rounds").scrollTop = keep;
+    plotData(S.detail.series).forEach((d, i) => S.plots[i].setData(d, whole));
   }
 
   function renderRounds() {
@@ -315,17 +360,21 @@
     }, extra || {});
   }
 
+  function plotData(s) {
+    return [[s.t, s.mid, s.center, s.sell, s.buy], [s.t, s.band_hi, s.band_lo, s.dev, s.dev_sell, s.dev_buy], [s.t, s.cum_usd, s.pnl_bar]];
+  }
+
   function buildPlots() {
     S.plots.forEach(u => u.destroy());
     S.plots = [];
-    const s = S.detail.series, L = S.layers;
+    const s = S.detail.series, L = S.layers, data = plotData(s);
     const add = (el, o, data) => { $(el).innerHTML = ""; S.plots.push(new uPlot(o, data, $(el))); };
     add("p1", opts(180, [
       line("mid", "#2563eb", 1.5),
       line("中枢", "#d97706", 1.4, { dash: [4, 4] }),
       line("sell", "#0891b2", 1, { show: L.sellBuy }),
       line("buy", "#e11d48", 1, { show: L.sellBuy }),
-    ], () => {}), [s.t, s.mid, s.center, s.sell, s.buy]);
+    ], () => {}), data[0]);
     add("p2", opts(230, [
       line("阈值带+", "rgba(217,119,6,.55)", 1, { show: L.band }),
       line("阈值带−", "rgba(217,119,6,.55)", 1, { show: L.band }),
@@ -333,11 +382,11 @@
       line("dev_sell", "#0891b2", 1, { show: L.sellBuy }),
       line("dev_buy", "#e11d48", 1, { show: L.sellBuy }),
     ], drawMarkers, { bands: [{ series: [1, 2], fill: "rgba(217,119,6,.08)" }] }),
-    [s.t, s.band_hi, s.band_lo, s.dev, s.dev_sell, s.dev_buy]);
+    data[1]);
     add("p3", opts(130, [
       line("累计$", "#16a34a", 1.7, { paths: uPlot.paths.stepped({ align: 1 }) }),
       { label: "回合$", paths: () => null, points: { show: false } },   // keeps bar heights inside the y range
-    ], drawBars), [s.t, s.cum_usd, s.pnl_bar]);
+    ], drawBars), data[2]);
   }
 
   function resizePlots() { S.plots.forEach(u => u.setSize({ width: paneWidth(), height: u.height })); }
@@ -348,6 +397,7 @@
     document.querySelectorAll("[data-btab]").forEach(x => x.classList.toggle("active", x === b));
     $("rounds").hidden = b.dataset.btab !== "rounds";
     $("logs-pane").hidden = b.dataset.btab !== "logs";
+    $("books-pane").hidden = b.dataset.btab !== "books";
   });
 
   // ---- full reruns: one job at a time, progress over SSE
@@ -395,6 +445,34 @@
     if (await startRerun(v, $("tune-err"))) document.querySelector('[data-btab="logs"]').click();
   };
 
+  function renderBooks() {
+    const r = S.live && S.live.pairs && S.live.pairs.find(x => x.id === S.selected);
+    if (!S.live || S.live.status !== "ready") { $("books-pane").innerHTML = `<div class="muted">近实时热区预热中（warming_up）…</div>`; return; }
+    if (!r) { $("books-pane").innerHTML = `<div class="muted">${esc(S.selected || "")} 今日未在采集清单中。</div>`; return; }
+    const leg = (l, name) => `<div><div class="muted">${name} · ${esc(l.id)} ${legDot(l)}${esc(l.state)}</div><div class="mono">
+      <div>bid ${l.bid ?? "—"} / ask ${l.ask ?? "—"}</div><div>age ${l.age_ms ?? "—"} ms · ${utc(l.t)}</div></div></div>`;
+    $("books-pane").innerHTML = `<div class="legs">${leg(r.legs[0], "A 腿")}${leg(r.legs[1], "B 腿")}
+      <div><div class="muted">瞬时（${utc(r.t)} UTC）</div><div class="mono">
+        <div>mid ${fmt(r.mid, 2)} · 中枢 ${fmt(r.center, 2)} · 偏离 ${sgn(r.dev, 2)} bp</div>
+        <div>吃单成本 ${fmt(r.cross, 2)} · 往返费 ${fmt(r.fee_rt, 2)} bp</div>
+        <div>扣费净偏离 <span class="${cls(r.net)}">${sgn(r.net, 2)}</span> bp ${r.entry_ok ? `<span class="badge badge-green">达 ≥${S.live.entry}bp 入场线（${r.side < 0 ? "卖A买B" : "买A卖B"}）</span>` : ""}</div>
+      </div></div></div>`;
+  }
+
+  let refreshing = false;
+  async function onLive(snap) {
+    S.live = snap;
+    const ready = snap.status === "ready";
+    $("live-state").textContent = ready ? "" : "(预热中)";
+    $("stall-bar").hidden = !(ready && snap.stalled);
+    if (S.master === "live") renderList();
+    renderBooks();
+    if (ready && S.detail && S.detail.days.includes(snap.day) && !refreshing) {
+      refreshing = true;   // shortcut: refetches the whole pair each tick (~0.3 s, ~650 KB gz); send deltas if that ever matters
+      try { await loadPair(S.selected, S.tune, true); } finally { refreshing = false; }
+    }
+  }
+
   function connectEvents() {
     const es = new EventSource("/api/events");
     es.onopen = () => { $("sse-dot").className = "dot ok"; $("sse-text").textContent = "SSE 已连接"; };
@@ -405,6 +483,7 @@
       renderJob();
       if (S.job.status !== "running" && prev && prev.status === "running") refreshRuns();
     });
+    es.addEventListener("live", e => onLive(JSON.parse(e.data)));
     es.addEventListener("rerun_line", e => {
       const d = JSON.parse(e.data);
       if (!S.job || S.job.id !== d.id) return;

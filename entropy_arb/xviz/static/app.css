@@ -87,3 +87,9 @@ table.cmp td.lbl { color: var(--muted); font-weight: 600; }
 .log-box { background: #0f172a; color: #cbd5e1; font-family: var(--mono); font-size: 11.5px; padding: 8px 10px; border-radius: 6px; height: 220px; overflow-y: auto; white-space: pre-wrap; }
 .rerun { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
 .pad { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+
+.stall { position: fixed; top: 0; left: 0; right: 0; z-index: 50; background: var(--red); color: #fff; font-weight: 700; padding: 6px 14px; text-align: center; }
+.legs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; font-size: 12px; }
+.legs > div { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+.legs .mono div { line-height: 1.6; }
+.st-ok { background: var(--green); } .st-stale, .st-shallow { background: var(--amber); } .st-empty, .st-none { background: var(--red); }
