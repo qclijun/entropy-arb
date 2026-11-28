@@ -134,3 +134,16 @@ _Avoid_: Side, route
 **Rankable Opportunity**:
 An Entropy-anchored pair with confirmed contract equivalence, fresh order books, and enough depth on both legs to fill the scan notional. Its better trading direction determines its position in the opportunity scanner.
 _Avoid_: Candidate, partial fill
+
+## 跨所价差回归
+
+同一合约在两个场所的价差偏离其近期常态后、押注其回归的研究与回测术语。
+
+**中枢**：一对同合约双场所报价的中间价价差在过去一段窗口内的中位数，不含当前时刻；窗口内有效数据不足时无效。它是判断偏离与回归的参照，不是价差的预测值。
+_避免混称_：均值、基准价差、fair spread
+
+**偏离**：当前中间价价差减去中枢，以 bp 计。开仓看的是扣除吃盘口成本与费用后的偏离，平仓看的是回到中枢。
+_避免混称_：价差（单指偏离时）、信号
+
+**回归配对**：同一合约在任意两个场所的两条挂牌，作为价差回归的研究与回测单位；不要求其中一边是 Entropy。与 Entropy-Anchored Pair 是不同概念。
+_避免混称_：跨所配对、场所配对、cross pair
