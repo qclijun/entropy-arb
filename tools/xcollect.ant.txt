@@ -1,0 +1,2 @@
+# 1s 采样实例（entropy-xcollect-1s）：只录 ANT 的 arcus~lighter，验证秒级成交延迟下的价差回归
+ANT
