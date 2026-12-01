@@ -1,0 +1,10 @@
+2026-12-01 22:27:01 single-market sockets, 300s
+  io:SNDK          n=  556 lag ms p50=   325 p90=   463 p99=   716 max=  1162
+  xyz:SNDK         n=  556 lag ms p50=   329 p90=   470 p99=   685 max=  1023
+  lighter SNDK     n= 4326 lag ms p50=    81 p90=   165 p99=   376 max=   547
+  lighter-rh SNDK  n= 4599 lag ms p50=    68 p90=   190 p99=   353 max=   750
+2026-12-01 23:57:01 single-market sockets, 300s
+  io:SNDK          n=  557 lag ms p50=   312 p90=   523 p99=   771 max=   865
+  xyz:SNDK         n=  556 lag ms p50=   329 p90=   550 p99=   778 max=  1242
+  lighter SNDK     n= 5482 lag ms p50=    58 p90=   147 p99=   638 max=  1385
+  lighter-rh SNDK  n= 5330 lag ms p50=    72 p90=   247 p99=   495 max=  1273

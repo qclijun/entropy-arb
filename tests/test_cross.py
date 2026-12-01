@@ -255,9 +255,16 @@ def test_socket_clock_ages_books_by_venue_time_on_their_socket():
     assert c.age_ms(1001.0) == 9000
 
 
-def test_arcus_and_hl_ages_come_from_the_socket_clock():
+def test_arcus_gets_one_socket_per_market():
+    from entropy_arb.cross.venues import ArcusFeed
+    feed = ArcusFeed([Market("arcus", "ANT", "ANT-USD"), Market("arcus", "QNT", "QNT-USD")])
+    assert feed.chunks == [["ANT-USD"], ["QNT-USD"]]
+
+
+def test_arcus_and_hl_ages_come_from_the_socket_clock(monkeypatch):
     from entropy_arb.cross.venues import _ARCUS_TIME, _HL_TIME, ArcusFeed, _stamp
     ant, quiet = Market("arcus", "ANT", "ANT-USD"), Market("arcus", "QNT", "QNT-USD")
+    monkeypatch.setattr(ArcusFeed, "PER_SOCKET", 2)            # both on one socket
     feed = ArcusFeed([ant, quiet])
     frame = '{"type":"channel_data","channel":"l2Orderbook","id":"%s","contents":' \
             '{"bids":[["1","2"]],"asks":[["1.1","3"]],"lastSequenceId":7,"timestamp":%d}}'

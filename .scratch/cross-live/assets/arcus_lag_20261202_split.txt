@@ -1,0 +1,19 @@
+start 2026-12-02 00:01:42, 33 markets, 150s per phase
+    socket error: ConnectionClosedError: sent 1011 (internal error) keepalive ping timeout; no close frame received
+00:04:24 phase per33: 33 markets / 1 socket(s), nLevels 20
+  test     frames/s=  10.1 KB/s=    11 ANT n=  45 lag ms p50=  2531 p90= 14183 p99= 16321 max= 16840 errors=1
+  control  frames/s=   3.8 KB/s=     4 ANT n= 566 lag ms p50=   377 p90=   992 p99=  4440 max=  5213 errors=0
+    socket error: ConnectionClosedError: sent 1011 (internal error) keepalive ping timeout; no close frame received
+    socket error: ConnectionClosedError: sent 1011 (internal error) keepalive ping timeout; no close frame received
+    socket error: ConnectionClosedError: sent 1011 (internal error) keepalive ping timeout; no close frame received
+00:07:07 phase per8: 33 markets / 5 socket(s), nLevels 20
+  test     frames/s=  98.3 KB/s=   103 ANT n= 263 lag ms p50=  1356 p90= 13812 p99= 20421 max= 21457 errors=3
+  control  frames/s=   3.9 KB/s=     4 ANT n= 590 lag ms p50=   420 p90=  1371 p99=  2570 max=  3159 errors=0
+    socket error: ConnectionClosedError: sent 1011 (internal error) keepalive ping timeout; no close frame received
+    socket error: ConnectionClosedError: sent 1011 (internal error) keepalive ping timeout; no close frame received
+00:09:51 phase per3: 33 markets / 11 socket(s), nLevels 20
+  test     frames/s= 110.9 KB/s=   116 ANT n= 564 lag ms p50=   497 p90=  1228 p99=  5060 max=  6106 errors=2
+  control  frames/s=   3.9 KB/s=     4 ANT n= 582 lag ms p50=   365 p90=  1188 p99=  3395 max=  4490 errors=0
+00:12:30 phase per1: 33 markets / 33 socket(s), nLevels 20
+  test     frames/s= 129.4 KB/s=   135 ANT n= 580 lag ms p50=   510 p90=  1113 p99=  3627 max=  4605 errors=0
+  control  frames/s=   3.9 KB/s=     4 ANT n= 590 lag ms p50=   277 p90=   928 p99=  1503 max=  2104 errors=0

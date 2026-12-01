@@ -60,14 +60,18 @@ async def phase(name, groups, levels, secs):
     print(fmt("control", ctl_l, ctl_c, secs), flush=True)
 
 
-async def main(secs):
+async def main(secs, splits):
     print(f"start {time.strftime('%F %T')}, {len(IDS)} markets, {secs:g}s per phase", flush=True)
-    split = [IDS[i::4] for i in range(4)]
-    await phase("A", [IDS], 20, secs)
-    await phase("B", split, 20, secs)
-    await phase("C", [IDS], 10, secs)
-    await phase("A2", [IDS], 20, secs)
+    if not splits:
+        split = [IDS[i::4] for i in range(4)]
+        await phase("A", [IDS], 20, secs)
+        await phase("B", split, 20, secs)
+        await phase("C", [IDS], 10, secs)
+        await phase("A2", [IDS], 20, secs)
+    for k in splits:  # extra phases: k markets per socket
+        await phase(f"per{k}", [IDS[i:i + k] for i in range(0, len(IDS), k)], 20, secs)
 
 
 if __name__ == "__main__":
-    asyncio.run(main(float(sys.argv[1]) if len(sys.argv) > 1 else 300))
+    # usage: arcus_lag_test.py [phase_seconds] [markets_per_socket ...]
+    asyncio.run(main(float(sys.argv[1]) if len(sys.argv) > 1 else 300, [int(k) for k in sys.argv[2:]]))

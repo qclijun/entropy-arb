@@ -295,7 +295,9 @@ class LighterFeed:
 
 
 class ArcusFeed:
-    PER_SOCKET = 100
+    # One market per socket: in the evening shared arcus sockets back up for seconds and drop on
+    # keepalive; only one market per socket kept pace with a lone control socket (ticket 08).
+    PER_SOCKET = 1
 
     def __init__(self, markets: list[Market]) -> None:
         tickers = [m.native for m in markets]
