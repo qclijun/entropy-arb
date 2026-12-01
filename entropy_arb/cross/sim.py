@@ -133,7 +133,7 @@ def spreads(a: dict[int, Quote], b: dict[int, Quote], p: Params,
     return out
 
 
-def _close_pnl(side: int, ea: float, eb: float, qa: Quote, qb: Quote) -> float:
+def close_pnl(side: int, ea: float, eb: float, qa: Quote, qb: Quote) -> float:
     """Gross bps on one leg's notional from closing now a position opened at ea / eb."""
     if side < 0:
         return 1e4 * ((ea - qa[3]) / ea + (qb[2] - eb) / eb)
@@ -209,12 +209,12 @@ def simulate(a: dict[int, Quote], b: dict[int, Quote], s: Spreads, entry_bps: fl
             rule.opened(act, t, s.mid[i])
         elif act:
             side = rule.side
-            rounds.append(Round(rule.t_in, t, side, _close_pnl(side, ea, eb, a[t], b[t]) - fee_rt_bps, act))
+            rounds.append(Round(rule.t_in, t, side, close_pnl(side, ea, eb, a[t], b[t]) - fee_rt_bps, act))
             rule.closed(act)
     side, t_in = rule.side, rule.t_in
     if side:
         t = s.t[-1]
-        rounds.append(Round(t_in, t, side, _close_pnl(side, ea, eb, a[t], b[t]) - fee_rt_bps, "open"))
+        rounds.append(Round(t_in, t, side, close_pnl(side, ea, eb, a[t], b[t]) - fee_rt_bps, "open"))
     return rounds
 
 

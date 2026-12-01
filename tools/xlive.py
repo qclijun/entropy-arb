@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Paper executor for one regression pair (回归配对; live orders: ticket 04).
+
+    .venv/bin/python tools/xlive.py --paper --config live/config-xlive-ant.yaml
+
+Books come from the same public feeds as the 1s collector (entropy_arb/cross/venues.py:
+venue-clock ages, no credentials), sampled on the whole-second grid, and go through
+`entropy_arb.cross.live.Pair` — the 1s replay's loop — so a paper day is comparable
+with `xbacktest --data logs/xbooks-1s` over the same day. The center is warmed from
+the collector's last `window` seconds; with too little of it the rule stays flat.
+Events (start, open, round, minute tick summaries, stop) go to an SQLite ledger.
+
+Config (YAML):
+    symbol: ANT                  # canonical symbol (record/aliases.yaml)
+    venues: [arcus, lighter]     # A and B are ordered by market id, as in the replay
+    entry_bps: 15
+    notional: 500                # USD per leg
+    window: 7200
+    exit_bps: 0
+    stop_bps: 30
+    max_hold: 86400
+    mode: paper                  # the only mode until ticket 04
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import dataclasses
+import fcntl
+import logging
+import signal
+import sys
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+import aiohttp
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from entropy_arb.cross import live, sim, store, venues  # noqa: E402
+from entropy_arb.cross.backtest import load_fee_discounts, resolve_fees  # noqa: E402
+from entropy_arb.cross.symbols import Market, groups, load_aliases  # noqa: E402
+from entropy_arb.maker.ledger import Ledger  # noqa: E402
+
+log = logging.getLogger("xlive")
+
+
+def params(cfg: dict) -> sim.Params:
+    return dataclasses.replace(sim.Params(), interval=1, notional=float(cfg["notional"]),
+                               window=int(cfg["window"]), exit_bps=float(cfg["exit_bps"]),
+                               stop_bps=float(cfg["stop_bps"]), max_hold=int(cfg["max_hold"]))
+
+
+async def resolve(session: aiohttp.ClientSession, cfg: dict) -> tuple[Market, Market, float]:
+    """The pair's two listings, A first by market id as the replay orders them, and its round-trip fee."""
+    found = [m for m in await venues.discover(session) if m.venue in cfg["venues"]]
+    listings = groups(found, load_aliases(), {cfg["symbol"]}).get(cfg["symbol"], [])
+    if sorted(m.venue for m in listings) != sorted(cfg["venues"]):
+        raise SystemExit(f"{cfg['symbol']}: need one listing on each of {cfg['venues']}, found "
+                         f"{[m.id for m in listings]}")
+    a, b = listings
+    fees = resolve_fees(listings, load_fee_discounts())
+    return a, b, 2 * (fees[a.id] + fees[b.id])
+
+
+def warm(pair: live.Pair, root: Path, a: Market, b: Market, since: int, until: int) -> tuple[int, int]:
+    """Feed the collector's ticks in (since, until) into the center, filtered as the replay
+    filters them; (ticks used, newest tick fed, else `since`). Only rows in range are decoded."""
+    p = pair.p
+    days = sorted({store.day_of(since + 1), store.day_of(until - 1)})
+    q: dict[str, dict[int, Optional[sim.Quote]]] = {}
+    for m in (a, b):
+        q[m.id] = {t: live.quote_of((age, store.decode(bids), store.decode(asks)), p)
+                   for day in days for t, age, bids, asks in store.read(root, day, m.id)
+                   if since < t < until}
+    ts = [t for t in sorted(q[a.id].keys() & q[b.id].keys()) if q[a.id][t] and q[b.id][t]]
+    for t in ts:
+        pair.warm(t, q[a.id][t], q[b.id][t])
+    return len(ts), (ts[-1] if ts else since)
+
+
+async def run(args: argparse.Namespace, cfg: dict) -> None:
+    stop = asyncio.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    p = params(cfg)
+    ledger = Ledger(str(args.ledger))
+    async with aiohttp.ClientSession(trust_env=True) as session:
+        a, b, fee_rt = await resolve(session, cfg)
+        feed_of = venues.feeds_for([a, b])
+        feeds = [asyncio.create_task(f.run()) for f in set(feed_of.values())]   # type: ignore[attr-defined]
+        pair = live.Pair(float(cfg["entry_bps"]), fee_rt, p)
+        now = int(time.time())
+        n, newest = await asyncio.to_thread(warm, pair, args.warmup_data, a, b, now - p.window - 1, now + 1)
+        ledger.append("start", ts=time.time(), market=cfg["symbol"], mode="paper", a=a.id, b=b.id,
+                      entry_bps=pair.rule.entry_bps, fee_rt_bps=fee_rt, params=dataclasses.asdict(p),
+                      warm_ticks=n, warm_newest=newest)
+        log.info("paper %s: A=%s B=%s fee_rt=%.2fbp, warmed %d ticks, newest %s",
+                 cfg["symbol"], a.id, b.id, fee_rt, n, newest)
+        minute: dict[str, Any] = {"ticks": 0, "valid": 0, "age_a": 0, "age_b": 0}
+        warm_logged = False
+        last_t = newest
+        try:
+            while not stop.is_set():
+                t = int(time.time()) + 1                   # the collector's whole-second grid
+                try:
+                    await asyncio.wait_for(stop.wait(), t - time.time())
+                    break
+                except asyncio.TimeoutError:
+                    pass
+                if t <= last_t:                             # wall clock stepped back
+                    continue
+                if not warm_logged:                         # the collector's ticks since the warmup read
+                    k, newest = await asyncio.to_thread(warm, pair, args.warmup_data, a, b, newest, t)
+                    n += k
+                last_t = t
+                ga = feed_of[a.id].snapshot(a, time.time())   # type: ignore[attr-defined]
+                gb = feed_of[b.id].snapshot(b, time.time())   # type: ignore[attr-defined]
+                qa, qb = live.quote_of(ga, p), live.quote_of(gb, p)
+                ev = pair.step(t, qa, qb)
+                if ev:
+                    kind = ev.pop("kind")
+                    ledger.append(kind, ts=time.time(), market=cfg["symbol"], paper=True,
+                                  state=pair.rule.state(), **ev)
+                    log.info("%s %s", kind, ev)
+                if pair.seen and not warm_logged:
+                    ledger.append("warm", ts=time.time(), market=cfg["symbol"], paper=True, t=pair.seen[-1][0],
+                                  center=pair.seen[-1][4], warm_ticks=n)   # compare: replay's center at t
+                    warm_logged = True
+                minute["ticks"] += 1
+                minute["valid"] += bool(qa and qb)
+                minute["age_a"] = max(minute["age_a"], ga[0] if ga else -1)
+                minute["age_b"] = max(minute["age_b"], gb[0] if gb else -1)
+                if t % 60 == 0:
+                    last = pair.seen[-1] if pair.seen else None
+                    ledger.append("tick", ts=time.time(), market=cfg["symbol"], paper=True, t=t,
+                                  side=pair.rule.side, mid=last and last[1], center=last and last[4],
+                                  **minute)
+                    minute = {"ticks": 0, "valid": 0, "age_a": 0, "age_b": 0}
+        finally:
+            ledger.append("stop", ts=time.time(), market=cfg["symbol"], paper=True, state=pair.rule.state())
+            ledger.close()
+            for task in feeds:
+                task.cancel()
+            await asyncio.gather(*feeds, return_exceptions=True)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--config", type=Path, required=True)
+    ap.add_argument("--paper", action="store_true", help="fill on the next tick's books; no orders")
+    ap.add_argument("--warmup-data", type=Path, default=ROOT / "logs" / "xbooks-1s")
+    ap.add_argument("--ledger", type=Path, help="default logs/xlive/<symbol>.sqlite")
+    args = ap.parse_args()
+    cfg = yaml.safe_load(args.config.read_text())
+    if not args.paper or cfg.get("mode") != "paper":
+        sys.exit("only paper mode exists yet (--paper and mode: paper): live orders are ticket 04")
+    args.ledger = args.ledger or ROOT / "logs" / "xlive" / f"{cfg['symbol']}.sqlite"
+    args.ledger.parent.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    with args.ledger.with_suffix(".lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(f"another xlive already writes {args.ledger}")
+        asyncio.run(run(args, cfg))
+
+
+if __name__ == "__main__":
+    main()
