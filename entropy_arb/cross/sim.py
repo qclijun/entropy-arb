@@ -140,41 +140,78 @@ def _close_pnl(side: int, ea: float, eb: float, qa: Quote, qb: Quote) -> float:
     return 1e4 * ((qa[2] - ea) / ea + (eb - qb[3]) / eb)
 
 
+@dataclass
+class Rule:
+    """The entry/exit rule on one decision tick, shared by the replay and the live executor.
+
+    `decide` reads a tick and returns +-1 (open that side), a close reason, or None;
+    it never assumes a fill. The caller reports what actually filled with
+    `opened` / `closed`, so a live leg that did not fill leaves the rule flat.
+    """
+    entry_bps: float
+    fee_rt_bps: float
+    p: Params
+    side: int = 0          # -1 short A / long B, +1 long A / short B, 0 flat
+    t_in: int = 0          # fill time of the open
+    mid_in: float = 0.0    # mid spread at the open's fill
+    stopped: int = 0       # side of the last stop; 0 = free to enter
+
+    def decide(self, t: int, mid: float, sell: float, buy: float,
+               center: Optional[float]) -> int | str | None:
+        p = self.p
+        if self.side == 0:
+            if center is None:
+                return None
+            if self.stopped:
+                if (mid - center) * -self.stopped <= p.exit_bps:
+                    self.stopped = 0
+                return None
+            cross = buy - sell     # mid..fill going in, plus the same coming out
+            if mid - center - cross - self.fee_rt_bps >= self.entry_bps:
+                return -1
+            if center - mid - cross - self.fee_rt_bps >= self.entry_bps:
+                return 1
+            return None
+        if t < self.t_in:
+            return None            # decided on a book older than our own fill
+        away = (mid - center) * -self.side if center is not None else None
+        return ("revert" if away is not None and away <= p.exit_bps else
+                "stop" if (mid - self.mid_in) * -self.side >= p.stop_bps else
+                "time" if t - self.t_in >= p.max_hold else None)
+
+    def opened(self, side: int, t_in: int, mid_in: float) -> None:
+        self.side, self.t_in, self.mid_in = side, t_in, mid_in
+
+    def closed(self, reason: str) -> None:
+        self.side, self.stopped = 0, self.side if reason == "stop" else 0
+
+    def state(self) -> dict:
+        return {"side": self.side, "t_in": self.t_in, "mid_in": self.mid_in, "stopped": self.stopped}
+
+    def restore(self, state: dict) -> None:
+        self.side, self.t_in = int(state["side"]), int(state["t_in"])
+        self.mid_in, self.stopped = float(state["mid_in"]), int(state["stopped"])
+
+
 def simulate(a: dict[int, Quote], b: dict[int, Quote], s: Spreads, entry_bps: float,
              fee_rt_bps: float, p: Params) -> list[Round]:
     rounds: list[Round] = []
-    side, ea, eb, t_in, mid_in = 0, 0.0, 0.0, 0, 0.0
-    stopped = 0        # side of the last stop; 0 = free to enter
+    rule = Rule(entry_bps, fee_rt_bps, p)
+    ea = eb = 0.0
     max_gap = (p.lag + 2) * p.interval
     for i in range(p.lag, len(s.t)):
         k, t = i - p.lag, s.t[i]          # decide on tick k, trade on tick i
         if t - s.t[k] > max_gap:
             continue                      # the book we decided on is gone by now
-        center = s.center[k]
-        if side == 0:
-            if center is None:
-                continue
-            if stopped:
-                if (s.mid[k] - center) * -stopped <= p.exit_bps:
-                    stopped = 0
-                continue
-            cross = s.buy[k] - s.sell[k]   # mid..fill going in, plus the same coming out
-            if s.mid[k] - center - cross - fee_rt_bps >= entry_bps:
-                side, ea, eb = -1, a[t][2], b[t][3]
-            elif center - s.mid[k] - cross - fee_rt_bps >= entry_bps:
-                side, ea, eb = 1, a[t][3], b[t][2]
-            if side:
-                t_in, mid_in = t, s.mid[i]
-            continue
-        if s.t[k] < t_in:
-            continue
-        away = (s.mid[k] - center) * -side if center is not None else None
-        reason = ("revert" if away is not None and away <= p.exit_bps else
-                  "stop" if (s.mid[k] - mid_in) * -side >= p.stop_bps else
-                  "time" if s.t[k] - t_in >= p.max_hold else None)
-        if reason:
-            rounds.append(Round(t_in, t, side, _close_pnl(side, ea, eb, a[t], b[t]) - fee_rt_bps, reason))
-            side, stopped = 0, side if reason == "stop" else 0
+        act = rule.decide(s.t[k], s.mid[k], s.sell[k], s.buy[k], s.center[k])
+        if isinstance(act, int):
+            ea, eb = (a[t][2], b[t][3]) if act < 0 else (a[t][3], b[t][2])
+            rule.opened(act, t, s.mid[i])
+        elif act:
+            side = rule.side
+            rounds.append(Round(rule.t_in, t, side, _close_pnl(side, ea, eb, a[t], b[t]) - fee_rt_bps, act))
+            rule.closed(act)
+    side, t_in = rule.side, rule.t_in
     if side:
         t = s.t[-1]
         rounds.append(Round(t_in, t, side, _close_pnl(side, ea, eb, a[t], b[t]) - fee_rt_bps, "open"))

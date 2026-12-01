@@ -216,3 +216,29 @@ def test_skipped_venues_drop_out_and_take_their_only_pairs_with_them(monkeypatch
     monkeypatch.setattr(xcollect, "load_aliases", lambda: ALIASES)
     markets, by_symbol, _ = asyncio.run(xcollect.universe(None, None, frozenset({"hl", "hl-io"})))
     assert sorted(m.id for m in markets) == ["hl-xyz.NVDA", "lighter.NVDA"] and set(by_symbol) == {"NVDA"}
+
+
+def test_rule_waits_for_the_caller_to_report_fills_and_round_trips_its_state():
+    p = sim.Params(**{**P.__dict__, "max_hold": 50})
+    rule = sim.Rule(15, 0, p)
+    assert rule.decide(100, 30, 28, 32, 0) == -1                # 30 - 4 crossing >= 15
+    assert rule.side == 0                                        # no fill reported: still flat
+    assert rule.decide(110, 30, 28, 32, 0) == -1
+    rule.opened(-1, 120, 30)
+    assert rule.decide(110, 30, 28, 32, 0) is None               # decided on a book older than the fill
+    assert rule.decide(130, 30, 28, 32, 0) is None               # still away, no stop, not yet max_hold
+    assert rule.decide(170, 30, 28, 32, 0) == "time"
+    again = sim.Rule(15, 0, p)
+    again.restore(rule.state())
+    assert again.state() == rule.state() == {"side": -1, "t_in": 120, "mid_in": 30.0, "stopped": 0}
+
+
+def test_rule_rearms_only_after_the_spread_is_back_at_the_center():
+    rule = sim.Rule(15, 0, P)
+    rule.opened(-1, 100, 30)
+    assert rule.decide(110, 60, 58, 62, 0) == "stop"
+    rule.closed("stop")
+    assert (rule.side, rule.stopped) == (0, -1)
+    assert rule.decide(120, 40, 38, 42, 0) is None               # would enter, but not re-armed
+    assert rule.decide(130, 0, -2, 2, 0) is None and rule.stopped == 0
+    assert rule.decide(140, 40, 38, 42, 0) == -1
