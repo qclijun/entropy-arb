@@ -1,7 +1,7 @@
 # 行情采集清单
 
-- `hedge-markets.json`：公开市场 API 已确认的同名有效市场组合，作为采集启动清单。当前6个标的、11组配对；挂牌状态不等于套利收益或合约经济条款完全相同。
-- `hedge-candidates.json`：OAI/OPENAI、ANTH/ANTHROPIC、TCNT/TENCENT 等异名候选，以及下架、未匹配标的。合约单位和规则尚待核对，不由此启动器采集。
+- `hedge-markets.json`：公开市场 API 已确认的同名有效市场组合，作为采集启动清单。当前6个标的、11组配对；挂牌状态不等于套利收益或合约经济条款完全相同。不记 lighter market id：交易所会换号（2026-12-01 发现 SNDK 主网 139→11649、RH 32→4110），运行时 `venue_lighter.load_market` 按配对的 `symbol`（即 `--symbol`）从 `/api/v1/orderBooks` 解析；手工探测也应先按符号查 id。
+- `hedge-candidates.json`：OAI/OPENAI、ANTH/ANTHROPIC、TCNT/TENCENT 等异名候选，以及下架、未匹配标的。合约单位和规则尚待核对，不由此启动器采集；其中的 `hedge_market_id` 是 2026-10-21 快照，不维护。
 
 推荐使用单进程入口。它读取列表中 `collection_enabled: true` 的配对，在一个异步事件循环中运行多个只读引擎，每组仍独立追加原来的CSV：
 
