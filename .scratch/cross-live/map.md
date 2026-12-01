@@ -49,17 +49,18 @@ Label: wayfinder:map
 
 ## Tickets
 
-拓扑：`{01, 02} → 03 → 04 → 05 → 06`；`07` 依赖 `01, 03`
+拓扑：`{01, 02, 08} → 03 → 04 → 05 → 06`；`07` 依赖 `01, 03, 08`
 
 | 编号 | 工单 | 阻塞于 | 状态 |
 | --- | --- | --- | --- |
 | 01 | [共用开平仓状态机](issues/01-shared-state-machine.md) | 无 | done |
 | 02 | [共享场所适配器两处缺陷](issues/02-adapter-fixes.md) | 无 | todo |
-| 03 | [纸面模式贯穿路径](issues/03-paper-mode.md) | 01 | todo |
+| 03 | [纸面模式贯穿路径](issues/03-paper-mode.md) | 01, 08 | todo |
 | 04 | [B 顺序下单执行与单腿处理](issues/04-execution.md) | 02, 03 | todo |
 | 05 | [启动对账、风控与重启恢复](issues/05-startup-risk.md) | 04 | todo |
 | 06 | [运维：控制命令、告警、每日汇总、systemd](issues/06-ops.md) | 05 | todo |
-| 07 | [门槛工具：1s 回测分时段报告与纸面对照](issues/07-gate-tooling.md) | 01, 03 | todo |
+| 07 | [门槛工具：1s 回测分时段报告与纸面对照](issues/07-gate-tooling.md) | 01, 03, 08 | todo |
+| 08 | [采集器按交易所时间计盘口 age，跨腿时间对齐](issues/08-exchange-time-age.md) | 无 | claimed |
 
 - [01](issues/01-shared-state-machine.md)：`sim.Rule` 逐拍状态机，`simulate()` 改用之，真实数据回测改前改后逐比特一致。
 

@@ -14,9 +14,14 @@ a pair is two files joined on `ts`. One row per tick:
 
 ts         tick time, epoch seconds UTC, a multiple of the sampling interval;
            identical across markets, so legs join on equality.
-age_ms     ms since the venue last confirmed this book. -1 with empty sides
-           means the collector was running but had no book (feed down or not
-           yet synced); a missing row means the collector was not running.
+age_ms     ms since the venue last confirmed this book: sampling time minus the
+           newest venue timestamp received on the book's socket (frames arrive
+           in order, so the whole socket is confirmed up to it). The book's own
+           time is therefore ts - age_ms/1000. Before 2026-12-01 it was the time
+           since a frame *arrived* (lighter: any frame on the socket), which hid
+           backlogs of tens of seconds; those files cannot be corrected.
+           -1 with empty sides means the collector was running but had no book
+           (feed down or not yet synced); a missing row means it was not running.
 bids/asks  price:size levels, best first, cut where the side's cumulative
            notional passes the collector's depth cap. Prices and sizes are the
            venue's own decimals, never rounded. An empty side is an empty side.

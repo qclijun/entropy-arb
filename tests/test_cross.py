@@ -80,7 +80,7 @@ def test_lighter_book_follows_diffs_and_flags_a_missed_one():
         snapshot=True)
     assert feed.on_book(frame(11, 11, [{"price": "100", "size": "0"}, {"price": "99", "size": "4"}]),
                         snapshot=False) is None
-    feed.heard[0] = 50.0
+    feed.clocks[0].saw(50.1, 50.0)                            # venue stamped the last frame at 50s
     assert feed.snapshot(Market("lighter", "NVDA", "110"), 50.25) == (250, [("99.0", "4.0")], [("101.0", "3.0")])
     assert feed.on_book(frame(13, 13, []), snapshot=False) == 110   # nonce 12 never arrived
     assert feed.snapshot(Market("lighter", "NVDA", "110"), 51.0) is None
@@ -244,13 +244,28 @@ def test_rule_rearms_only_after_the_spread_is_back_at_the_center():
     assert rule.decide(140, 40, 38, 42, 0) == -1
 
 
-def test_arcus_age_is_the_venue_book_time_not_when_the_frame_arrived():
-    from entropy_arb.cross.venues import ArcusFeed
-    m = Market("arcus", "ANT", "ANT-USD")
-    feed = ArcusFeed([m])
-    frame = '{"type":"channel_data","channel":"l2Orderbook","id":"ANT-USD","contents":' \
-            '{"bids":[["1","2"]],"asks":[["1.1","3"]],"timestamp":%d}}'
-    feed.latest["ANT-USD"] = (1000.0, frame % 992_000_000)          # arrived at 1000s, book from 992s
-    assert feed.snapshot(m, 1000.5)[0] == 8500
-    feed.latest["ANT-USD"] = (1000.0, frame.replace(',"timestamp":%d', ""))   # no stamp: arrival time
-    assert feed.snapshot(m, 1000.5)[0] == 500
+def test_socket_clock_ages_books_by_venue_time_on_their_socket():
+    from entropy_arb.cross.venues import SocketClock
+    c = SocketClock()
+    c.saw(1000.0, None)                                        # no venue stamp yet: arrival time
+    assert c.age_ms(1000.5) == 500
+    c.saw(1000.0, 992.0)                                       # backlog: arrived now, sent 8s ago
+    assert c.age_ms(1000.5) == 8500
+    c.saw(1001.0, 991.0)                                       # an older stamp never moves it back
+    assert c.age_ms(1001.0) == 9000
+
+
+def test_arcus_and_hl_ages_come_from_the_socket_clock():
+    from entropy_arb.cross.venues import _ARCUS_TIME, _HL_TIME, ArcusFeed, _stamp
+    ant, quiet = Market("arcus", "ANT", "ANT-USD"), Market("arcus", "QNT", "QNT-USD")
+    feed = ArcusFeed([ant, quiet])
+    frame = '{"type":"channel_data","channel":"l2Orderbook","id":"%s","contents":' \
+            '{"bids":[["1","2"]],"asks":[["1.1","3"]],"lastSequenceId":7,"timestamp":%d}}'
+    old, new = frame % ("QNT-USD", 900_000_000), frame % ("ANT-USD", 999_800_000)
+    for raw in (old, new):                                     # same socket, in order
+        feed.latest[raw.split('"id":"')[1].split('"')[0]] = (1000.0, raw)
+        feed.clocks[0].saw(1000.0, _stamp(_ARCUS_TIME, raw, 1e6))
+    assert feed.snapshot(quiet, 1000.0)[0] == 200              # quiet book, but the socket is current
+    assert feed.snapshot(ant, 1000.0) == (200, [("1", "2")], [("1.1", "3")])
+    hl = '{"channel":"l2Book","data":{"coin":"io:SNDK","time":1796099909636,"levels":[[],[]]}}'
+    assert _stamp(_HL_TIME, hl, 1e3) == 1796099909.636

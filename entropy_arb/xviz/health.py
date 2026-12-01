@@ -27,7 +27,7 @@ from entropy_arb.cross import sim, store
 from entropy_arb.cross.quotes import ROOT, atomic_write, day_start_ts, load_day_quotes
 
 HEALTH_CACHE = ROOT / "logs" / "xcache" / "health"
-MAX_AGE_MS = 5000
+MAX_AGE_MS = sim.Params.max_age_ms   # the same staleness the backtest refuses
 GAP_S = 30
 OUTAGE_TICKS = 3
 HOUR_S = 3600

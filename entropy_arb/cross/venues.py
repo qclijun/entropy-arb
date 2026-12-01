@@ -52,6 +52,32 @@ Snapshot = Optional[tuple[int, Levels, Levels]]      # age_ms, bids, asks
 _SAFE = re.compile(r"[A-Za-z0-9_.-]+")               # tickers become file names
 _HL_COIN = re.compile(r'\{"channel":"l2Book","data":\{"coin":"([^"]+)"')
 _ARCUS_BOOK = re.compile(r'\{"type":"(?:channel_data|subscribed)","channel":"l2Orderbook","id":"([^"]+)"')
+_ARCUS_TIME = re.compile(r'"timestamp":(\d+)')     # us, inside contents
+_HL_TIME = re.compile(r'"time":(\d+)')             # ms, inside data
+
+
+class SocketClock:
+    """Newest venue time seen on one socket. Frames on a socket arrive in order, so every
+    book on it is confirmed up to this time: a quiet market stays fresh while the socket
+    moves, and a backlog ages every book on it however promptly frames seem to arrive.
+    Until the venue stamps a frame, the arrival time of the last frame stands in."""
+
+    def __init__(self) -> None:
+        self.venue = 0.0
+        self.heard = 0.0
+
+    def saw(self, arrived: float, venue_time: Optional[float]) -> None:
+        self.heard = arrived
+        if venue_time is not None and venue_time > self.venue:
+            self.venue = venue_time
+
+    def age_ms(self, now: float) -> int:
+        return max(0, int((now - (self.venue or self.heard)) * 1000))
+
+
+def _stamp(pattern: re.Pattern, raw: str, per_second: float) -> Optional[float]:
+    hit = pattern.search(raw)
+    return int(hit.group(1)) / per_second if hit else None
 
 
 # ---------------------------------------------------------------- discovery
@@ -145,6 +171,7 @@ class HLFeed:
         self.coins = [m.native for m in markets]
         self.fast: dict[str, tuple[float, str]] = {}    # coin -> (received, raw frame)
         self.deep: dict[str, tuple[float, str]] = {}
+        self.clock = SocketClock()                       # the fast socket
 
     async def run(self) -> None:
         await asyncio.gather(_forever("hl-fast", lambda: self._stream(True, self.fast)),
@@ -157,7 +184,10 @@ class HLFeed:
                 async for raw in ws:
                     hit = _HL_COIN.match(raw)
                     if hit:
-                        sink[hit.group(1)] = (time.time(), raw)
+                        now = time.time()
+                        sink[hit.group(1)] = (now, raw)
+                        if fast:
+                            self.clock.saw(now, _stamp(_HL_TIME, raw, 1e3))
             finally:
                 subscribing.cancel()
 
@@ -179,7 +209,7 @@ class HLFeed:
         if deep:
             deep_bids, deep_asks = _hl_levels(deep[1])
             bids, asks = deeper(bids, deep_bids, -1), deeper(asks, deep_asks, +1)
-        return int((now - fast[0]) * 1000), bids, asks
+        return self.clock.age_ms(now), bids, asks
 
 
 class LighterFeed:
@@ -192,7 +222,7 @@ class LighterFeed:
         ids = [int(m.native) for m in markets]
         self.chunks = [ids[i:i + self.PER_SOCKET] for i in range(0, len(ids), self.PER_SOCKET)]
         self.socket_of = {i: n for n, chunk in enumerate(self.chunks) for i in chunk}
-        self.heard = [0.0] * len(self.chunks)     # last frame per socket: diffs only come on change
+        self.clocks = [SocketClock() for _ in self.chunks]   # diffs only come on change
         self.books = {i: OrderBook() for i in ids}
         self.nonce: dict[int, int] = {}
 
@@ -209,8 +239,9 @@ class LighterFeed:
             subscribing = asyncio.create_task(self._subscribe(ws, ids))
             try:
                 async for raw in ws:
-                    self.heard[n] = time.time()
                     msg = json.loads(raw)
+                    stamp = msg.get("timestamp")
+                    self.clocks[n].saw(time.time(), stamp / 1e3 if isinstance(stamp, (int, float)) else None)
                     kind = msg.get("type")
                     if kind == "ping":
                         await ws.send('{"type":"pong"}')
@@ -258,7 +289,7 @@ class LighterFeed:
         if not book.ready:
             return None
         text = lambda levels: [(repr(px), repr(sz)) for px, sz in levels]  # noqa: E731
-        return (int((now - self.heard[self.socket_of[market_id]]) * 1000),
+        return (self.clocks[self.socket_of[market_id]].age_ms(now),
                 text(heapq.nlargest(LEVELS, book.bids.items())),
                 text(heapq.nsmallest(LEVELS, book.asks.items())))
 
@@ -270,12 +301,15 @@ class ArcusFeed:
         tickers = [m.native for m in markets]
         self.chunks = [tickers[i:i + self.PER_SOCKET] for i in range(0, len(tickers), self.PER_SOCKET)]
         self.latest: dict[str, tuple[float, str]] = {}   # ticker -> (received, raw frame)
+        self.socket_of = {t: n for n, chunk in enumerate(self.chunks) for t in chunk}
+        self.clocks = [SocketClock() for _ in self.chunks]
 
     async def run(self) -> None:
-        await asyncio.gather(*(_forever(f"arcus#{n}", lambda c=chunk: self._stream(c))
-                               for n, chunk in enumerate(self.chunks)))
+        await asyncio.gather(*(_forever(f"arcus#{n}", lambda n=n: self._stream(n))
+                               for n in range(len(self.chunks))))
 
-    async def _stream(self, tickers: list[str]) -> None:
+    async def _stream(self, n: int) -> None:
+        tickers = self.chunks[n]
         async with ws_connect(ARCUS_WS, **WS_ARGS) as ws:
             retries: set[asyncio.Task] = set()
             subscribing = asyncio.create_task(self._subscribe(ws, tickers))
@@ -283,7 +317,9 @@ class ArcusFeed:
                 async for raw in ws:
                     hit = _ARCUS_BOOK.match(raw)
                     if hit:
-                        self.latest[hit.group(1)] = (time.time(), raw)
+                        now = time.time()
+                        self.latest[hit.group(1)] = (now, raw)
+                        self.clocks[n].saw(now, _stamp(_ARCUS_TIME, raw, 1e6))
                     elif raw.startswith('{"type":"degraded"'):   # no snapshot yet: ask again later
                         msg = json.loads(raw)
                         log.warning("[arcus] %s degraded: %s", msg.get("id"), msg.get("reason"))
@@ -307,10 +343,7 @@ class ArcusFeed:
         if not got:
             return None
         book = json.loads(got[1])["contents"]
-        # the venue's own book time (us): a frame can arrive promptly yet carry an old book
-        stamped = book.get("timestamp")
-        born = stamped / 1e6 if isinstance(stamped, (int, float)) and stamped > 0 else got[0]
-        return (max(0, int((now - born) * 1000)),
+        return (self.clocks[self.socket_of[m.native]].age_ms(now),
                 [(px, sz) for px, sz in book["bids"]], [(px, sz) for px, sz in book["asks"]])
 
 

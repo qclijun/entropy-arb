@@ -38,7 +38,7 @@ class Params:
     stop_bps: float = 30.0      # leave when the mid spread moved this far against
     max_hold: int = 86400       # seconds
     lag: int = 1                # ticks between seeing a book and trading it
-    max_age_ms: int = 5000      # older books are not quotes
+    max_age_ms: int = 1000      # books the venue confirmed longer ago are not quotes; both legs within it ⇒ within it of each other
 
 
 @dataclass(frozen=True)
