@@ -261,6 +261,97 @@ def test_arcus_gets_one_socket_per_market():
     assert feed.chunks == [["ANT-USD"], ["QNT-USD"]]
 
 
+def test_arcus_pong_keeps_a_quiet_socket_fresh():
+    # a pong queues behind book frames, so it confirms the socket up to its ping's send time
+    from entropy_arb.cross.venues import ArcusFeed
+    quiet = Market("arcus", "QNT", "QNT-USD")
+    feed = ArcusFeed([quiet])
+    book = '{"type":"channel_data","channel":"l2Orderbook","id":"QNT-USD","contents":' \
+           '{"bids":[["1","2"]],"asks":[["1.1","3"]],"lastSequenceId":7,"timestamp":990000000}}'
+    assert feed.on_raw(0, book, 1000.0)
+    assert feed.snapshot(quiet, 1000.0)[0] == 10_000           # last change 10s ago, nothing since
+    feed.pinged[0] = 999.5
+    assert feed.on_raw(0, '{"type":"pong"}', 1000.0)
+    assert feed.snapshot(quiet, 1000.0)[0] == 500 and feed.pinged[0] is None
+    assert feed.on_raw(0, '{"type":"pong"}', 1000.25)          # stray pong: nothing to confirm
+    assert feed.snapshot(quiet, 1000.25)[0] == 750
+    feed.pinged[0] = 1000.0                                    # the venue refuses it instead of ponging
+    assert feed.on_raw(0, '{"type":"error","message":"Message rate limit exceeded"}', 1000.25)
+    assert feed.snapshot(quiet, 1000.25)[0] == 750 and feed.pinged[0] is None
+    assert not feed.on_raw(0, '{"type":"degraded","id":"QNT-USD"}', 1000.0)
+
+
+def test_arcus_pings_only_the_stalest_quiet_open_socket():
+    from entropy_arb.cross.venues import ArcusFeed
+    feed = ArcusFeed([Market("arcus", t, f"{t}-USD") for t in ("A", "B", "C", "D")])
+    feed.sockets = [object(), object(), object(), None]        # D's socket is reconnecting
+    for n, venue in enumerate((999.8, 998.0, 999.0, 990.0)):
+        feed.clocks[n].saw(venue, venue)
+    assert feed.ping_target(1000.0) == 1                       # 2s behind beats 1s; A is fresh
+    feed.pinged[1] = 1000.0                                    # one ping in flight per socket
+    assert feed.ping_target(1000.0) == 2
+    feed.pinged[2] = 1000.0
+    assert feed.ping_target(1000.0) is None
+
+
+def test_arcus_reconnect_forgets_the_ping_owed_by_the_old_socket(monkeypatch):
+    import asyncio
+    import contextlib
+    import time
+    from entropy_arb.cross import venues
+    quiet = Market("arcus", "QNT", "QNT-USD")
+    feed = venues.ArcusFeed([quiet])
+    feed.pinged[0] = 1.0                                       # sent on a socket that then dropped
+    feed.latest["QNT-USD"] = (1.0, "{}")                       # the old socket's book
+
+    class WS:                                                  # a pong for some other ping, then closes
+        sent = False
+
+        async def send(self, _):
+            pass
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if self.sent:
+                raise StopAsyncIteration
+            self.sent = True
+            return '{"type":"pong"}'
+
+    monkeypatch.setattr(venues, "ws_connect", lambda *a, **k: contextlib.nullcontext(WS()))
+    asyncio.run(feed._stream(0))
+    assert feed.clocks[0].age_ms(time.time()) < 1000 and feed.sockets[0] is None
+    assert feed.snapshot(quiet, time.time()) is None           # a pong can't vouch for a pre-gap book
+
+
+def test_arcus_ping_loop_paces_and_survives_a_closing_socket(monkeypatch):
+    import asyncio
+    import pytest
+    from entropy_arb.cross import venues
+    feed = venues.ArcusFeed([Market("arcus", "QNT", "QNT-USD")])
+
+    class Closing:
+        async def send(self, _):
+            raise ConnectionError
+
+    class Stop(Exception):
+        pass
+
+    slept = []
+
+    async def sleep(d):
+        slept.append(d)
+        if len(slept) > 1:
+            raise Stop
+
+    feed.sockets[0] = Closing()
+    monkeypatch.setattr(venues.asyncio, "sleep", sleep)
+    with pytest.raises(Stop):
+        asyncio.run(feed._ping_loop())
+    assert slept == [0.5, 0.5] and feed.pinged[0] is None      # failed send leaves no ping in flight
+
+
 def test_arcus_and_hl_ages_come_from_the_socket_clock(monkeypatch):
     from entropy_arb.cross.venues import _ARCUS_TIME, _HL_TIME, ArcusFeed, _stamp
     ant, quiet = Market("arcus", "ANT", "ANT-USD"), Market("arcus", "QNT", "QNT-USD")

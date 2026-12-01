@@ -60,7 +60,8 @@ class SocketClock:
     """Newest venue time seen on one socket. Frames on a socket arrive in order, so every
     book on it is confirmed up to this time: a quiet market stays fresh while the socket
     moves, and a backlog ages every book on it however promptly frames seem to arrive.
-    Until the venue stamps a frame, the arrival time of the last frame stands in."""
+    Until the venue stamps a frame, the arrival time of the last frame stands in. Callers may
+    also pass a local time (arcus pong: its ping's send time); local clock skew then biases age."""
 
     def __init__(self) -> None:
         self.venue = 0.0
@@ -298,6 +299,14 @@ class ArcusFeed:
     # One market per socket: in the evening shared arcus sockets back up for seconds and drop on
     # keepalive; only one market per socket kept pace with a lone control socket (ticket 08).
     PER_SOCKET = 1
+    # A quiet market sends nothing, so its socket clock would stall. An app-level pong queues
+    # behind book frames (backlogged socket: pong and frame lag moved together, ticket 11), so it
+    # confirms the socket up to its ping's send time. Pings share a per-IP message limit with
+    # subscribes (68/s drew "Message rate limit exceeded"; two processes at 2/s plus a 2/s probe
+    # did not), so each process pings at most PINGS_PER_SEC, only sockets PING_AFTER_MS behind,
+    # one ping in flight per socket.
+    PINGS_PER_SEC = 2
+    PING_AFTER_MS = 500
 
     def __init__(self, markets: list[Market]) -> None:
         tickers = [m.native for m in markets]
@@ -305,24 +314,28 @@ class ArcusFeed:
         self.latest: dict[str, tuple[float, str]] = {}   # ticker -> (received, raw frame)
         self.socket_of = {t: n for n, chunk in enumerate(self.chunks) for t in chunk}
         self.clocks = [SocketClock() for _ in self.chunks]
+        self.sockets: list = [None] * len(self.chunks)           # open websocket per chunk
+        self.pinged: list[Optional[float]] = [None] * len(self.chunks)  # send time of the ping in flight
 
     async def run(self) -> None:
-        await asyncio.gather(*(_forever(f"arcus#{n}", lambda n=n: self._stream(n))
+        await asyncio.gather(_forever("arcus-ping", self._ping_loop),
+                             *(_forever(f"arcus#{n}", lambda n=n: self._stream(n))
                                for n in range(len(self.chunks))))
 
     async def _stream(self, n: int) -> None:
         tickers = self.chunks[n]
         async with ws_connect(ARCUS_WS, **WS_ARGS) as ws:
             retries: set[asyncio.Task] = set()
+            self.pinged[n] = None                 # a pong owed by the old socket never comes
+            for ticker in tickers:                # the gap's updates are lost: no book until a snapshot
+                self.latest.pop(ticker, None)
+            self.sockets[n] = ws
             subscribing = asyncio.create_task(self._subscribe(ws, tickers))
             try:
                 async for raw in ws:
-                    hit = _ARCUS_BOOK.match(raw)
-                    if hit:
-                        now = time.time()
-                        self.latest[hit.group(1)] = (now, raw)
-                        self.clocks[n].saw(now, _stamp(_ARCUS_TIME, raw, 1e6))
-                    elif raw.startswith('{"type":"degraded"'):   # no snapshot yet: ask again later
+                    if self.on_raw(n, raw, time.time()):
+                        continue
+                    if raw.startswith('{"type":"degraded"'):   # no snapshot yet: ask again later
                         msg = json.loads(raw)
                         log.warning("[arcus] %s degraded: %s", msg.get("id"), msg.get("reason"))
                         retry = asyncio.create_task(self._subscribe(
@@ -330,8 +343,47 @@ class ArcusFeed:
                         retries.add(retry)
                         retry.add_done_callback(retries.discard)
             finally:
+                self.sockets[n] = None
                 for task in (subscribing, *retries):
                     task.cancel()
+
+    def on_raw(self, n: int, raw: str, now: float) -> bool:
+        """Apply a book frame, pong or rate-limit refusal from socket n; False for anything else.
+        Each ping gets exactly one of pong / refusal back."""
+        hit = _ARCUS_BOOK.match(raw)
+        if hit:
+            self.latest[hit.group(1)] = (now, raw)
+            self.clocks[n].saw(now, _stamp(_ARCUS_TIME, raw, 1e6))
+        elif raw.startswith('{"type":"pong"'):
+            self.clocks[n].saw(now, self.pinged[n])
+            self.pinged[n] = None
+        elif raw.startswith('{"type":"error","message":"Message rate limit'):
+            log.warning("[arcus#%d] message rate limit exceeded", n)
+            # shortcut: a refused subscribe also clears the ping, whose late pong then confirms a newer
+            # ping's send time (overstates by one ping gap); add ping ids if refusals become routine
+            self.pinged[n] = None
+        else:
+            return False
+        return True
+
+    def ping_target(self, now: float) -> Optional[int]:
+        """The open socket furthest behind past PING_AFTER_MS with no ping in flight."""
+        due = [(self.clocks[n].age_ms(now), n) for n, ws in enumerate(self.sockets)
+               if ws is not None and self.pinged[n] is None]
+        age, n = max(due, default=(0, None))
+        return n if age > self.PING_AFTER_MS else None
+
+    async def _ping_loop(self) -> None:
+        while True:
+            await asyncio.sleep(1 / self.PINGS_PER_SEC)
+            n = self.ping_target(time.time())
+            if n is None:
+                continue
+            self.pinged[n] = time.time()
+            try:
+                await self.sockets[n].send('{"type":"ping"}')
+            except Exception:                 # closing socket: its stream reconnects
+                self.pinged[n] = None
 
     async def _subscribe(self, ws, tickers: list[str], delay: float = 0.0) -> None:
         await asyncio.sleep(delay)

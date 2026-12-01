@@ -1,0 +1,26 @@
+# ticket 11 probe outputs, 2026-12-02 CST (scripts: arcus_channel_probe.py, arcus_pong_probe.py; copied from the session)
+
+## channel survey (30s each, 00:33)
+trades BTC frames 5 bytes/s 72 max gap s 6.53 keys list ts 1796142814744993
+bbo BTC frames 848 bytes/s 7145 max gap s 1.67 keys ['bestBid', 'bestAsk', 'timestamp', 'lastSequenceId', 'globalSequenceId']
+markets frames 6 bytes/s 36328 max gap s 5.64 keys ['isSnapshot', 'markets'] ts None
+ping -> {"type":"pong"} (no time field)
+
+## pong ordering: 1 socket, 33 markets (backlogged), ping every 0.5s, 120s, 00:34-00:36
+00:36:30 exch_age=  21261ms pong_age=  21377ms
+00:36:31 exch_age=  21662ms pong_age=  21867ms
+00:36:32 exch_age=  22270ms pong_age=  22367ms
+n=120 exch p50=1354 max=22270  pong p50=1452 max=22367  corr=1.00
+
+## quiet single market USAR-USD, 60s, 00:37 (collectors not pinging)
+n=60 exch p50=513 max=2934  pong p50=475 max=3473  corr=0.82
+
+## per-IP limit: ANT, 60s, 00:52-00:54
+with both collectors pinging every socket every 0.5s (~68/s): no pong at all in 60s (rows empty)
+10s collector stopped:  n=59 exch p50=463 max=1294  pong p50=480 max=1479  corr=0.39
+  >1s: exchange stamps only 14%, with pongs 3%
+fresh socket, 10 pings at 2/s while collectors pinged: 6 x {"type":"pong"}, 4 x {"type":"error","message":"Message rate limit exceeded"}
+
+## budgeted version (each process <= 2 pings/s), USAR-USD, 60s, 00:59 (probe adds 2/s; collectors logged 0 rate-limit errors)
+n=59 exch p50=440 max=1865  pong p50=478 max=1483  corr=0.39
+  >1s: exchange stamps only 17%, with pongs 2%
