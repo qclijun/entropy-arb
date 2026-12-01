@@ -49,20 +49,26 @@ Label: wayfinder:map
 
 ## Tickets
 
-拓扑：`{01, 02, 08} → 03 → 04 → 05 → 06`；`07` 依赖 `01, 03, 08`
+拓扑：`{01, 02, 08} → 03 → 04 → 05 → 06`；`07` 依赖 `01, 03, 08`；数据质量 `08 → 11`，`09`、`10`、`12` 独立
 
 | 编号 | 工单 | 阻塞于 | 状态 |
 | --- | --- | --- | --- |
 | 01 | [共用开平仓状态机](issues/01-shared-state-machine.md) | 无 | done |
-| 02 | [共享场所适配器两处缺陷](issues/02-adapter-fixes.md) | 无 | todo |
+| 02 | [共享场所适配器两处缺陷](issues/02-adapter-fixes.md) | 无 | done |
 | 03 | [纸面模式贯穿路径](issues/03-paper-mode.md) | 01, 08 | todo |
 | 04 | [B 顺序下单执行与单腿处理](issues/04-execution.md) | 02, 03 | todo |
 | 05 | [启动对账、风控与重启恢复](issues/05-startup-risk.md) | 04 | todo |
 | 06 | [运维：控制命令、告警、每日汇总、systemd](issues/06-ops.md) | 05 | todo |
 | 07 | [门槛工具：1s 回测分时段报告与纸面对照](issues/07-gate-tooling.md) | 01, 03, 08 | todo |
 | 08 | [采集器按交易所时间计盘口 age，跨腿时间对齐](issues/08-exchange-time-age.md) | 无 | claimed |
+| 09 | [entropy-collect 晚间时延验证与新鲜度口径](issues/09-entropy-collect-evening-lag.md) | 无（等晚间探测） | todo |
+| 10 | [前向检验停用修复前的 xbooks 补缺](issues/10-forward-replay-xbooks-fill.md) | 无 | todo |
+| 11 | [1s 采集器 arcus 单市场 socket 安静时 age 虚高](issues/11-single-market-arcus-quiet.md) | 08 | todo |
+| 12 | [hedge-markets.json 的 lighter market id 过期](issues/12-hedge-markets-stale-ids.md) | 无 | todo |
 
 - [01](issues/01-shared-state-machine.md)：`sim.Rule` 逐拍状态机，`simulate()` 改用之，真实数据回测改前改后逐比特一致。
+
+- [02](issues/02-adapter-fixes.md)：lighter `OrderStatus.avg_px`（place 与 REST）；arcus 断线 / degraded 清盘口、仅快照恢复；9 条变异证明。
 
 ## Not yet specified
 

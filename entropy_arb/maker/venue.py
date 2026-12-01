@@ -90,6 +90,7 @@ class OrderStatus:
     coid: str
     state: str
     filled_qty: float
+    avg_px: Optional[float] = None  # average fill price when the venue reports it
 
 
 class Venue(Protocol):

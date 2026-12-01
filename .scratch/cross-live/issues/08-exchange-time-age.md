@@ -8,10 +8,10 @@
 
 **Status:** claimed
 
-- [ ] 三个 feed 的 age 按 socket 交易所时钟计算，单测覆盖：积压（帧到得及时但时间戳旧 → age 大）、安静市场（同 socket 其他市场推进时钟 → age 小）、无时间戳退回收帧时间
-- [ ] `store.py` 文档写清 `age_ms` 定义；`sim.Params.max_age_ms` 默认 1000，xviz 护栏 / 缓存键随之生效
-- [ ] `scripts/check.sh` 通过；两采集器重启后 age 分布合理（lighter / HL / arcus 各自 p50、p99）
-- [ ] 记录：修复前数据无交易所时间，无法事后校正
+- [x] 三个 feed 的 age 按 socket 交易所时钟计算，单测覆盖：积压（帧到得及时但时间戳旧 → age 大）、安静市场（同 socket 其他市场推进时钟 → age 小）、无时间戳退回收帧时间
+- [x] `store.py` 文档写清 `age_ms` 定义；`sim.Params.max_age_ms` 默认 1000，xviz 护栏 / 缓存键随之生效
+- [ ] `scripts/check.sh` 通过；两采集器重启后 age 分布合理（lighter / HL / arcus 各自 p50、p99） —— 部分：lighter / HL 正常；10s 采集器 arcus 不合理（p50 1.3s，58% > 1s），待晚间对照定修法
+- [x] 记录：修复前数据无交易所时间，无法事后校正
 
 ## Comments
 

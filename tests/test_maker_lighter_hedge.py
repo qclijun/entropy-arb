@@ -119,10 +119,11 @@ def req(coid="h1", side="buy", qty=1.0, px=1000.0):
     return OrderRequest(coid, MARKET, side, px, qty, post_only=False)
 
 
-def acct_order(status="canceled", filled="0.4", initial="1.0", coi=1):
+def acct_order(status="canceled", filled="0.4", initial="1.0", coi=1, filled_quote="400.2"):
     return {"code": 200, "orders": [{
         "client_order_index": coi, "order_index": 77, "status": status,
-        "filled_base_amount": filled, "initial_base_amount": initial}]}
+        "filled_base_amount": filled, "initial_base_amount": initial,
+        "filled_quote_amount": filled_quote}]}
 
 
 def test_meta_uses_lighter_precision_and_minimums():
@@ -136,16 +137,25 @@ def test_filled_ioc_maps_to_a_terminal_filled_order():
     assert asyncio.run(v.place(req())) == ACCEPTED
     assert base.sent[0][4] == v._cois["h1"]
     st = asyncio.run(v.query_order("h1"))
-    assert (st.state, st.filled_qty) == (FILLED, 1.0)
+    assert (st.state, st.filled_qty, st.avg_px) == (FILLED, 1.0, 1000.0)
 
 
 def test_partial_ioc_maps_to_canceled_with_the_filled_quantity():
     v, base = venue()
-    base.result = {"status": "canceled", "filled_base": 0.25, "avg_px": 1000.0,
+    base.result = {"status": "canceled", "filled_base": 0.25, "avg_px": 1000.05,
                    "err": None, "unresolved": False}
     assert asyncio.run(v.place(req())) == ACCEPTED
     st = asyncio.run(v.query_order("h1"))
-    assert (st.state, st.filled_qty) == (CANCELED, 0.25)
+    assert (st.state, st.filled_qty, st.avg_px) == (CANCELED, 0.25, 1000.05)
+
+
+def test_unfilled_ioc_has_no_average_price():
+    v, base = venue()
+    base.result = {"status": "canceled", "filled_base": 0.0, "avg_px": 0.0,
+                   "err": None, "unresolved": False}
+    assert asyncio.run(v.place(req())) == ACCEPTED
+    st = asyncio.run(v.query_order("h1"))
+    assert (st.state, st.filled_qty, st.avg_px) == (CANCELED, 0.0, None)
 
 
 def test_timeout_is_unknown_and_the_rest_query_resolves_it():
@@ -155,7 +165,7 @@ def test_timeout_is_unknown_and_the_rest_query_resolves_it():
     assert asyncio.run(v.place(req())) == UNKNOWN
     base.responses["/api/v1/accountOrders"] = acct_order(coi=v._cois["h1"])
     st = asyncio.run(v.query_order("h1"))
-    assert (st.state, st.filled_qty) == (CANCELED, 0.4)
+    assert (st.state, st.filled_qty) == (CANCELED, 0.4) and st.avg_px == pytest.approx(1000.5)   # 400.2 / 0.4
 
 
 def test_rate_limited_is_not_treated_as_unknown():

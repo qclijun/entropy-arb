@@ -201,8 +201,9 @@ class LighterHedgeVenue:
             self._results.pop(req.coid, None)
             return UNKNOWN
         step = self.meta(self.market).qty_step
+        avg = result.get("avg_px")
         self._results[req.coid] = OrderStatus(req.coid, _status(status, filled, req.qty, step),
-                                             filled)
+                                             filled, float(avg) if avg and filled > 0 else None)
         return ACCEPTED
 
     async def query_order(self, coid: str) -> Optional[OrderStatus]:
@@ -416,7 +417,8 @@ class LighterHedgeVenue:
             self._liquidating = True
         status = _status(raw_status, filled,
                          float(order.get("initial_base_amount") or 0), step)
-        st = OrderStatus(coid, status, filled)
+        quote = float(order.get("filled_quote_amount") or 0)
+        st = OrderStatus(coid, status, filled, quote / filled if filled > 0 and quote > 0 else None)
         if status in TERMINAL:
             self._results[coid] = st
         return st

@@ -58,7 +58,8 @@ async def _idle_ws(stop: asyncio.Event) -> None:
     await stop.wait()
 
 
-def make_venue(*responses: Any, place_confirm_sec: float = 0.05, now_sec: float = 1_794_000_000.0):
+def make_venue(*responses: Any, place_confirm_sec: float = 0.05, now_sec: float = 1_794_000_000.0,
+               ws_runner: Any = _idle_ws):
     t_now = [now_sec]
     tr = FakeTransport((200, {"markets": [SPY_MARKET_FIXTURE]}), *responses)
     creds = ArcusCredentials(ADDR.lower(), 0, SEED_HEX, PUB_HEX)
@@ -69,7 +70,7 @@ def make_venue(*responses: Any, place_confirm_sec: float = 0.05, now_sec: float 
         clock=lambda: t_now[0],
         place_confirm_sec=place_confirm_sec,
         fills_page_limit=2,
-        ws_runner=_idle_ws,
+        ws_runner=ws_runner,
     )
     asyncio.run(v.load())
     return v, tr, t_now
@@ -392,3 +393,89 @@ def test_arcus_rate_limit_and_equity_probes():
     assert f"/v1/rateLimit?address={ADDR.lower()}&accountIndex=0" in tr.calls[-1][1]
     assert asyncio.run(v.equity()) is None
     assert asyncio.run(v.equity()) == (1012.5, 850.25)
+
+
+class _ScriptedWs:
+    """One fake connection: frames the test pushes, closed by pushing None."""
+
+    def __init__(self) -> None:
+        self.frames: asyncio.Queue = asyncio.Queue()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def send(self, txt):
+        pass
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        raw = await self.frames.get()
+        if raw is None:
+            raise StopAsyncIteration
+        return raw
+
+
+def test_book_is_unusable_while_the_feed_is_down_or_degraded_and_recovers_on_the_next_book(monkeypatch):
+    import websockets.asyncio.client as wsc
+    conns: list = []
+
+    def fake_connect(*args, **kwargs):
+        conns.append(_ScriptedWs())
+        return conns[-1]
+
+    monkeypatch.setattr(wsc, "connect", fake_connect)
+    book_frame = json.dumps({"type": "channel_data", "channel": "l2Orderbook", "id": MARKET,
+                             "contents": {"bids": [["714.5", "2"]], "asks": [["714.7", "3"]]}})
+    armed = (200, {"deadline": 1, "status": "ARMED"})
+    v, _, _ = make_venue(*[armed] * 20, ws_runner=None)
+
+    async def settle():
+        for _ in range(20):
+            await asyncio.sleep(0)
+
+    async def scenario():
+        stop = asyncio.Event()
+        tasks = v.start_tasks(stop)
+        await settle()
+        conns[0].frames.put_nowait(book_frame)
+        await settle()
+        book = v.book(MARKET)
+        assert book.ready and book.best_bid() == 714.5 and v.disconnected_at() is None
+
+        conns[0].frames.put_nowait(json.dumps({"type": "degraded", "channel": "l2Orderbook",
+                                               "id": MARKET, "retryAfterMs": 60000}))
+        await settle()
+        assert not v.book(MARKET).ready and v.book(MARKET).best_bid() is None   # degraded: no quotes
+
+        conns[0].frames.put_nowait(book_frame)
+        await settle()
+        assert not v.book(MARKET).ready                                          # a push is not the snapshot
+        conns[0].frames.put_nowait(book_frame.replace('"channel_data"', '"subscribed"'))
+        await settle()
+        assert v.book(MARKET).ready                                              # resubscribed snapshot
+
+        conns[0].frames.put_nowait(None)                                         # connection drops
+        await settle()
+        assert v.disconnected_at() is not None
+        assert not v.book(MARKET).ready and v.book(MARKET).best_bid() is None   # down: no quotes
+
+        for _ in range(30):                                                      # 1 s reconnect backoff
+            if len(conns) > 1:
+                break
+            await asyncio.sleep(0.1)
+        await settle()
+        conns[1].frames.put_nowait(book_frame)
+        await settle()
+        assert v.disconnected_at() is None and v.book(MARKET).best_bid() == 714.5   # reconnected
+
+        stop.set()
+        for q in conns:
+            q.frames.put_nowait(None)
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    asyncio.run(scenario())

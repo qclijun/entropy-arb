@@ -562,6 +562,7 @@ class ArcusVenue:
 
         self._subs: List[Callable[[Fill], None]] = []
         self._down_since: Optional[float] = None
+        self._await_snapshot = False   # degraded: only the resubscribe's snapshot rebuilds the book
         self._liquidating = False
 
         self._coid_to_oid: Dict[str, str] = {}
@@ -1012,6 +1013,10 @@ class ArcusVenue:
         contents = frame.get("contents") if "contents" in frame else frame
         if not isinstance(contents, Mapping):
             return
+        if self._await_snapshot:
+            if frame.get("type") != "subscribed":
+                return
+            self._await_snapshot = False
         self._book.apply_ondo(contents)
         now = self.clock()
         self._book.last_update_ts = now
@@ -1129,13 +1134,20 @@ class ArcusVenue:
                 self._set_down,
                 clock=self.clock,
                 on_connect=self.reset_ws_sequence,
+                on_degraded=self._book_degraded,
             )
             ws_task = asyncio.create_task(self._ws.run(stop), name=f"arcus-ws-{self.name}")
         deadman_task = asyncio.create_task(self._deadman_loop(stop), name=f"arcus-deadman-{self.name}")
         return [ws_task, deadman_task]
 
+    def _book_degraded(self) -> None:
+        self._await_snapshot = True
+        self._book.clear()
+
     def _set_down(self, ts: Optional[float]) -> None:
         self._down_since = ts
+        if ts is not None:
+            self._book.clear()   # a dead feed's last book is not a quote; the next snapshot restores it
 
 
 class ArcusWS:
@@ -1151,10 +1163,11 @@ class ArcusWS:
         *,
         clock: Callable[[], float] = time.time,
         on_connect: Optional[Callable[[], None]] = None,
+        on_degraded: Optional[Callable[[], None]] = None,
     ) -> None:
         self.creds, self.market = creds, market
         self.on_book, self.on_account_frame, self.on_state = on_book, on_account_frame, on_state
-        self.clock, self.on_connect = clock, on_connect
+        self.clock, self.on_connect, self.on_degraded = clock, on_connect, on_degraded
 
     async def run(self, stop: asyncio.Event) -> None:
         try:
@@ -1239,6 +1252,8 @@ class ArcusWS:
         mtype = msg.get("type")
         ch = str(msg.get("channel") or "")
         if mtype == "degraded" and ch == "l2Orderbook":
+            if self.on_degraded is not None:
+                self.on_degraded()   # no snapshot behind the book until the resubscribe lands
             if ws is not None and retries is not None and stop is not None:
                 delay = float(msg.get("retryAfterMs") or 5000) / 1000.0
                 task = asyncio.create_task(self._resubscribe_book(ws, stop, delay))
