@@ -1,0 +1,724 @@
+{
+  "created_at": "2026-12-01T09:25:56.830359+00:00",
+  "freeze": "20261022-0050",
+  "freeze_as_of": "2026-10-22T00:50:00+08:00",
+  "test_start": "2026-10-22T00:50:00+08:00",
+  "newest_minute": "2026-12-01T17:25:00+08:00",
+  "pairs": {
+    "EWY-lighter": {
+      "minutes": 17184,
+      "minutes_from_xbooks": 2870,
+      "minutes_excluded": 0,
+      "params": {
+        "midline_bps": -1.6,
+        "upper_bps": 1.0,
+        "lower_bps": 1.5,
+        "premium_std_bps": 3.0330677289813903
+      },
+      "fees_bps": [
+        0.864,
+        0.0
+      ],
+      "source_csv_sha256": "4d6cdc1f6283cfc13344577d56e3e261417507b8925bf00af8012c11117900d0",
+      "test_end": "2026-12-01T17:24:00+08:00",
+      "test_end_ts": 1796117040,
+      "hours": 976.5666666666667,
+      "gaps_gt3min": 25,
+      "gap_minutes": 41366.0,
+      "max_gap_minutes": 20212.0,
+      "status": "ok",
+      "scenarios": {
+        "slip1": {
+          "fills": 73,
+          "flat_returns": 1,
+          "turnover_usd": 72759.46322993998,
+          "entropy_position": 3.5200000000000014,
+          "entropy_position_usd": 516.0320000000002,
+          "mid_equity_usd": 11.387390311209742,
+          "liquidation_usd": 10.852370586409794,
+          "funding_usd": 4.885613107236862,
+          "funding_in_gaps_usd": 3.9809697238349737,
+          "net_after_funding_usd": 15.737983693646656,
+          "max_drawdown_mid_usd": 3.1242646364731286
+        },
+        "slip2": {
+          "fills": 73,
+          "flat_returns": 1,
+          "turnover_usd": 72759.46105987999,
+          "entropy_position": 3.5200000000000014,
+          "entropy_position_usd": 516.0320000000002,
+          "mid_equity_usd": 4.111439296659796,
+          "liquidation_usd": 3.4731850118598477,
+          "funding_usd": 4.885613107236862,
+          "funding_in_gaps_usd": 3.9809697238349737,
+          "net_after_funding_usd": 8.35879811909671,
+          "max_drawdown_mid_usd": 3.224036140786268
+        },
+        "entropy9-slip1": {
+          "fills": 9,
+          "flat_returns": 0,
+          "turnover_usd": 8981.750349380001,
+          "entropy_position": 3.47,
+          "entropy_position_usd": 508.702,
+          "mid_equity_usd": 1.6712895539474744,
+          "liquidation_usd": 0.7299895939475256,
+          "funding_usd": 1.5484643064389023,
+          "funding_in_gaps_usd": 0.9614369204864888,
+          "net_after_funding_usd": 2.278453900386428,
+          "max_drawdown_mid_usd": 1.8450000000000841
+        }
+      },
+      "test_csv_sha256": "6821b90f1097dc86fadeb34b4bbf9ac5eec8d6968bbcb26382e5f5ed52383739"
+    },
+    "NBIS-lighter": {
+      "minutes": 17208,
+      "minutes_from_xbooks": 2896,
+      "minutes_excluded": 0,
+      "params": {
+        "midline_bps": -4.4,
+        "upper_bps": 9.0,
+        "lower_bps": 7.0,
+        "premium_std_bps": 4.511304385858317
+      },
+      "fees_bps": [
+        0.864,
+        0.0
+      ],
+      "source_csv_sha256": "cc400846df575bd9e3e0d7046110f2294940f5642eec00174309c34566e18c52",
+      "test_end": "2026-12-01T17:25:00+08:00",
+      "test_end_ts": 1796117100,
+      "hours": 976.5833333333334,
+      "gaps_gt3min": 23,
+      "gap_minutes": 41340.0,
+      "max_gap_minutes": 20212.0,
+      "status": "ok",
+      "scenarios": {
+        "slip1": {
+          "fills": 93,
+          "flat_returns": 3,
+          "turnover_usd": 89480.77863668902,
+          "entropy_position": -10.369999999999997,
+          "entropy_position_usd": -999.2117199999997,
+          "mid_equity_usd": 71.53409161469074,
+          "liquidation_usd": 71.0871140771147,
+          "funding_usd": 0.2614057237683518,
+          "funding_in_gaps_usd": -0.3465894504007836,
+          "net_after_funding_usd": 71.34851980088305,
+          "max_drawdown_mid_usd": 6.938882036543532
+        },
+        "slip2": {
+          "fills": 93,
+          "flat_returns": 3,
+          "turnover_usd": 89480.77028337798,
+          "entropy_position": -10.369999999999997,
+          "entropy_position_usd": -999.2117199999997,
+          "mid_equity_usd": 62.58602043555982,
+          "liquidation_usd": 61.939133148983785,
+          "funding_usd": 0.2614057237683518,
+          "funding_in_gaps_usd": -0.3465894504007836,
+          "net_after_funding_usd": 62.200538872752134,
+          "max_drawdown_mid_usd": 6.951115506686733
+        },
+        "entropy9-slip1": {
+          "fills": 34,
+          "flat_returns": 0,
+          "turnover_usd": 31899.35389864,
+          "entropy_position": 0.19000000000000217,
+          "entropy_position_usd": 18.30764000000021,
+          "mid_equity_usd": 28.657625876508888,
+          "liquidation_usd": 28.63454068650889,
+          "funding_usd": 0.1323146372750812,
+          "funding_in_gaps_usd": -0.5205056343727308,
+          "net_after_funding_usd": 28.766855323783968,
+          "max_drawdown_mid_usd": 7.890899999999988
+        }
+      },
+      "test_csv_sha256": "d9fb26a1f2a976e7998154d1034e68c8ccc1c9792bdc23dcc44ba85c4aa15394"
+    },
+    "SNDK-lighter-rh": {
+      "minutes": 14243,
+      "minutes_from_xbooks": 1,
+      "minutes_excluded": 1069,
+      "params": {
+        "midline_bps": -4.8,
+        "upper_bps": 9.0,
+        "lower_bps": 7.5,
+        "premium_std_bps": 6.449810288558799
+      },
+      "fees_bps": [
+        0.864,
+        0.0
+      ],
+      "source_csv_sha256": "03c4482f410b133d9bdc427881452fe71752443920a754b249ed529a30391ebf",
+      "test_end": "2026-12-01T17:25:00+08:00",
+      "test_end_ts": 1796117100,
+      "hours": 976.5833333333334,
+      "gaps_gt3min": 9,
+      "gap_minutes": 44339.0,
+      "max_gap_minutes": 23720.0,
+      "status": "ok",
+      "scenarios": {
+        "slip1": {
+          "fills": 7,
+          "flat_returns": 0,
+          "turnover_usd": 6514.193973471787,
+          "entropy_position": -12.464099999999998,
+          "entropy_position_usd": -1112.0470019999998,
+          "mid_equity_usd": 3.338333790153456,
+          "liquidation_usd": 2.7705382956981284,
+          "funding_usd": 3.8054243397419047,
+          "funding_in_gaps_usd": 3.680153706175562,
+          "net_after_funding_usd": 6.575962635440034,
+          "max_drawdown_mid_usd": 3.6145890000000236
+        },
+        "slip2": {
+          "fills": 7,
+          "flat_returns": 0,
+          "turnover_usd": 6514.193558818576,
+          "entropy_position": -12.464099999999998,
+          "entropy_position_usd": -1112.0470019999998,
+          "mid_equity_usd": 2.6869252468784453,
+          "liquidation_usd": 1.8967078879231178,
+          "funding_usd": 3.8054243397419047,
+          "funding_in_gaps_usd": 3.680153706175562,
+          "net_after_funding_usd": 5.702132227665023,
+          "max_drawdown_mid_usd": 3.6145890000000236
+        },
+        "entropy9-slip1": {
+          "fills": 1,
+          "flat_returns": 0,
+          "turnover_usd": 999.2410913276,
+          "entropy_position": -6.2227,
+          "entropy_position_usd": -555.189294,
+          "mid_equity_usd": 0.2590773323551048,
+          "liquidation_usd": -0.4761471180449589,
+          "funding_usd": -0.1548708456394492,
+          "funding_in_gaps_usd": -0.03197295931179679,
+          "net_after_funding_usd": -0.6310179636844081,
+          "max_drawdown_mid_usd": 1.8045830000000933
+        }
+      },
+      "test_csv_sha256": "abeeaef9212b659a23c6ef9c72cbb11cdd4b4e4274935d4092885ac9639c3fdc"
+    },
+    "DRAM-tradexyz": {
+      "minutes": 17549,
+      "minutes_from_xbooks": 3231,
+      "minutes_excluded": 0,
+      "params": {
+        "midline_bps": -2.8,
+        "upper_bps": 2.5,
+        "lower_bps": 2.5,
+        "premium_std_bps": 2.6805873668058484
+      },
+      "fees_bps": [
+        0.864,
+        0.864
+      ],
+      "source_csv_sha256": "8e06b2ab0be0c383e15355bdbdb3c83ef89495ad97a554a1af03a4057cae1c61",
+      "test_end": "2026-12-01T17:25:00+08:00",
+      "test_end_ts": 1796117100,
+      "hours": 976.5833333333334,
+      "gaps_gt3min": 17,
+      "gap_minutes": 41020.0,
+      "max_gap_minutes": 20212.0,
+      "status": "ok",
+      "scenarios": {
+        "slip1": {
+          "fills": 10,
+          "flat_returns": 1,
+          "turnover_usd": 8220.1862578,
+          "entropy_position": -25.4,
+          "entropy_position_usd": -1049.3247999999999,
+          "mid_equity_usd": 1.3817572473260498,
+          "liquidation_usd": 0.7619926346860412,
+          "funding_usd": 2.135932550206382,
+          "funding_in_gaps_usd": 0.11690390066079459,
+          "net_after_funding_usd": 2.8979251848924235,
+          "max_drawdown_mid_usd": 2.251015988285303
+        },
+        "slip2": {
+          "fills": 10,
+          "flat_returns": 1,
+          "turnover_usd": 8220.185915600001,
+          "entropy_position": -25.4,
+          "entropy_position_usd": -1049.3247999999999,
+          "mid_equity_usd": 0.5597386168924459,
+          "liquidation_usd": -0.26987825574756275,
+          "funding_usd": 2.135932550206382,
+          "funding_in_gaps_usd": 0.11690390066079459,
+          "net_after_funding_usd": 1.8660542944588194,
+          "max_drawdown_mid_usd": 2.3296189845699473
+        },
+        "entropy9-slip1": {
+          "fills": 2,
+          "flat_returns": 0,
+          "turnover_usd": 1996.7116260000003,
+          "entropy_position": -23.700000000000003,
+          "entropy_position_usd": -979.0944000000001,
+          "mid_equity_usd": 0.0809240402929845,
+          "liquidation_usd": -1.2941828553070238,
+          "funding_usd": 1.0505404612652054,
+          "funding_in_gaps_usd": 0.04421985188976585,
+          "net_after_funding_usd": -0.24364239404181842,
+          "max_drawdown_mid_usd": 2.020880255301506
+        }
+      },
+      "test_csv_sha256": "9527e5192281caeb8485f04e4cb6abf5b768c4b7e473baa7c8276b13f0c18961"
+    },
+    "EWY-tradexyz": {
+      "minutes": 17544,
+      "minutes_from_xbooks": 3227,
+      "minutes_excluded": 0,
+      "params": {
+        "midline_bps": 4.5,
+        "upper_bps": 2.0,
+        "lower_bps": 2.0,
+        "premium_std_bps": 3.144590834572329
+      },
+      "fees_bps": [
+        0.864,
+        0.864
+      ],
+      "source_csv_sha256": "f4299e16916760da403d6ca7e4646264b62c11e3cadfb2aea8bf5c7b029d8e73",
+      "test_end": "2026-12-01T17:24:00+08:00",
+      "test_end_ts": 1796117040,
+      "hours": 976.5666666666667,
+      "gaps_gt3min": 17,
+      "gap_minutes": 41020.0,
+      "max_gap_minutes": 20212.0,
+      "status": "ok",
+      "scenarios": {
+        "slip1": {
+          "fills": 25,
+          "flat_returns": 0,
+          "turnover_usd": 24735.89947604,
+          "entropy_position": 3.159999999999999,
+          "entropy_position_usd": 463.2559999999998,
+          "mid_equity_usd": 2.6604282652704683,
+          "liquidation_usd": 2.3297028675105222,
+          "funding_usd": -0.7555913221720316,
+          "funding_in_gaps_usd": -0.8894987683756126,
+          "net_after_funding_usd": 1.5741115453384906,
+          "max_drawdown_mid_usd": 1.9360000000000355
+        },
+        "slip2": {
+          "fills": 25,
+          "flat_returns": 0,
+          "turnover_usd": 24735.89875208,
+          "entropy_position": 3.159999999999999,
+          "entropy_position_usd": 463.2559999999998,
+          "mid_equity_usd": 0.1868383078196416,
+          "liquidation_usd": -0.23655092994030436,
+          "funding_usd": -0.7555913221720316,
+          "funding_in_gaps_usd": -0.8894987683756126,
+          "net_after_funding_usd": -0.992142252112336,
+          "max_drawdown_mid_usd": 2.558925027059672
+        },
+        "entropy9-slip1": {
+          "fills": 1,
+          "flat_returns": 0,
+          "turnover_usd": 997.7788779,
+          "entropy_position": -3.7,
+          "entropy_position_usd": -542.42,
+          "mid_equity_usd": 0.5916614442694481,
+          "liquidation_usd": -0.23721933413059404,
+          "funding_usd": 2.7542058647816674,
+          "funding_in_gaps_usd": 2.0744118627618606,
+          "net_after_funding_usd": 2.5169865306510735,
+          "max_drawdown_mid_usd": 1.2579999999999814
+        }
+      },
+      "test_csv_sha256": "1a7f679a24d5d2f5f6159f61df15809efddb7df22b742753bd2ca903cc397c2e"
+    },
+    "NBIS-tradexyz": {
+      "minutes": 17522,
+      "minutes_from_xbooks": 3204,
+      "minutes_excluded": 0,
+      "params": {
+        "midline_bps": 0.3,
+        "upper_bps": 4.5,
+        "lower_bps": 3.5,
+        "premium_std_bps": 3.5629826995360667
+      },
+      "fees_bps": [
+        0.864,
+        0.864
+      ],
+      "source_csv_sha256": "25db4af0a5b027d18699e369991504e34d8d34e3bc5eee5267a21b34897b23a6",
+      "test_end": "2026-12-01T17:25:00+08:00",
+      "test_end_ts": 1796117100,
+      "hours": 976.5833333333334,
+      "gaps_gt3min": 19,
+      "gap_minutes": 41035.0,
+      "max_gap_minutes": 20212.0,
+      "status": "ok",
+      "scenarios": {
+        "slip1": {
+          "fills": 36,
+          "flat_returns": 0,
+          "turnover_usd": 31773.628467735,
+          "entropy_position": 4.719999999999997,
+          "entropy_position_usd": 454.8003199999997,
+          "mid_equity_usd": 8.543685505386861,
+          "liquidation_usd": 8.324500282602825,
+          "funding_usd": 6.403187646868773,
+          "funding_in_gaps_usd": 3.819257995654077,
+          "net_after_funding_usd": 14.727687929471598,
+          "max_drawdown_mid_usd": 2.7047999999999774
+        },
+        "slip2": {
+          "fills": 36,
+          "flat_returns": 0,
+          "turnover_usd": 31773.626985469997,
+          "entropy_position": 4.719999999999997,
+          "entropy_position_usd": 454.8003199999997,
+          "mid_equity_usd": 5.366322638454847,
+          "liquidation_usd": 5.056136759670811,
+          "funding_usd": 6.403187646868773,
+          "funding_in_gaps_usd": 3.819257995654077,
+          "net_after_funding_usd": 11.459324406539583,
+          "max_drawdown_mid_usd": 2.793918361124611
+        },
+        "entropy9-slip1": {
+          "fills": 3,
+          "flat_returns": 0,
+          "turnover_usd": 2995.79547736,
+          "entropy_position": -2.0300000000000002,
+          "entropy_position_usd": -195.60268000000002,
+          "mid_equity_usd": 1.6023602037761293,
+          "liquidation_usd": 1.348955180352143,
+          "funding_usd": 5.21711661975581,
+          "funding_in_gaps_usd": 3.1513966324613447,
+          "net_after_funding_usd": 6.566071800107953,
+          "max_drawdown_mid_usd": 2.493799999999851
+        }
+      },
+      "test_csv_sha256": "828045e915349043007998ea7ce9786760b648b7db640fb1667c973dd4e743cc"
+    },
+    "SNDK-tradexyz": {
+      "minutes": 14317,
+      "minutes_from_xbooks": 1,
+      "minutes_excluded": 2916,
+      "params": {
+        "midline_bps": -5.8,
+        "upper_bps": 9.0,
+        "lower_bps": 6.0,
+        "premium_std_bps": 7.317626747505307
+      },
+      "fees_bps": [
+        0.864,
+        0.864
+      ],
+      "source_csv_sha256": "e33d6b2ba7943c2f809262c0aaa61b800b88894cc232b1be7c614e69658eb507",
+      "test_end": "2026-12-01T17:25:00+08:00",
+      "test_end_ts": 1796117100,
+      "hours": 976.5833333333334,
+      "gaps_gt3min": 13,
+      "gap_minutes": 44264.0,
+      "max_gap_minutes": 23720.0,
+      "status": "ok",
+      "scenarios": {
+        "slip1": {
+          "fills": 4,
+          "flat_returns": 0,
+          "turnover_usd": 2380.75848049,
+          "entropy_position": -9.783,
+          "entropy_position_usd": -872.83926,
+          "mid_equity_usd": 0.44371360928550985,
+          "liquidation_usd": -0.03819610198414236,
+          "funding_usd": 0.09138951062770317,
+          "funding_in_gaps_usd": -0.3539327587680887,
+          "net_after_funding_usd": 0.05319340864356081,
+          "max_drawdown_mid_usd": 1.9663830000002918
+        },
+        "slip2": {
+          "fills": 4,
+          "flat_returns": 0,
+          "turnover_usd": 2380.75838098,
+          "entropy_position": -9.783,
+          "entropy_position_usd": -872.83926,
+          "mid_equity_usd": 0.20563775988318866,
+          "liquidation_usd": -0.4508329552864636,
+          "funding_usd": 0.09138951062770317,
+          "funding_in_gaps_usd": -0.3539327587680887,
+          "net_after_funding_usd": -0.35944344465876044,
+          "max_drawdown_mid_usd": 1.9663830000002918
+        },
+        "entropy9-slip1": {
+          "fills": 1,
+          "flat_returns": 0,
+          "turnover_usd": 999.2678683571249,
+          "entropy_position": -4.713,
+          "entropy_position_usd": -420.49386,
+          "mid_equity_usd": 0.009094675955282128,
+          "liquidation_usd": -0.5652194349943431,
+          "funding_usd": -0.3536889219903103,
+          "funding_in_gaps_usd": -0.5169874574276538,
+          "net_after_funding_usd": -0.9189083569846535,
+          "max_drawdown_mid_usd": 0.947313000000122
+        }
+      },
+      "test_csv_sha256": "88b37e85b5c5ff835b4ae175e5b44dd993aa2803219e953cd8405a8030fd7478"
+    },
+    "DRAM-lighter": {
+      "minutes": 17188,
+      "minutes_from_xbooks": 2877,
+      "minutes_excluded": 0,
+      "params": {
+        "midline_bps": -5.5,
+        "upper_bps": 3.0,
+        "lower_bps": 3.0,
+        "premium_std_bps": 1.9545978772185424
+      },
+      "fees_bps": [
+        0.864,
+        0.0
+      ],
+      "source_csv_sha256": "9ff5e1e23a55adcc258ffa5135fc9736cd0cc326237b59f54a636c336cfb1a50",
+      "test_end": "2026-12-01T17:25:00+08:00",
+      "test_end_ts": 1796117100,
+      "hours": 976.5833333333334,
+      "gaps_gt3min": 24,
+      "gap_minutes": 41366.0,
+      "max_gap_minutes": 20212.0,
+      "status": "ok",
+      "scenarios": {
+        "slip1": {
+          "fills": 72,
+          "flat_returns": 0,
+          "turnover_usd": 68070.375128266,
+          "entropy_position": -25.380000000000006,
+          "entropy_position_usd": -1048.4985600000002,
+          "mid_equity_usd": 28.611335897781828,
+          "liquidation_usd": 27.968338836213814,
+          "funding_usd": 1.246914815458247,
+          "funding_in_gaps_usd": -0.8242232211378067,
+          "net_after_funding_usd": 29.21525365167206,
+          "max_drawdown_mid_usd": 4.509099663794245
+        },
+        "slip2": {
+          "fills": 72,
+          "flat_returns": 0,
+          "turnover_usd": 68070.37131653202,
+          "entropy_position": -25.380000000000006,
+          "entropy_position_usd": -1048.4985600000002,
+          "mid_equity_usd": 21.804307461358576,
+          "liquidation_usd": 20.951559927790562,
+          "funding_usd": 1.246914815458247,
+          "funding_in_gaps_usd": -0.8242232211378067,
+          "net_after_funding_usd": 22.19847474324881,
+          "max_drawdown_mid_usd": 4.598779628324223
+        },
+        "entropy9-slip1": {
+          "fills": 24,
+          "flat_returns": 1,
+          "turnover_usd": 21938.132016293,
+          "entropy_position": -25.43,
+          "entropy_position_usd": -1050.56416,
+          "mid_equity_usd": 8.71436598165019,
+          "liquidation_usd": 7.2151149016501765,
+          "funding_usd": 1.0706787082788178,
+          "funding_in_gaps_usd": -0.47784686437435775,
+          "net_after_funding_usd": 8.285793609928994,
+          "max_drawdown_mid_usd": 4.537226829217161
+        }
+      },
+      "test_csv_sha256": "ba612999677e24b42fea868e4e98091de63e555e7c260403e4dbfaef94e53e38"
+    },
+    "SNDK-lighter": {
+      "minutes": 14312,
+      "minutes_from_xbooks": 1,
+      "minutes_excluded": 1068,
+      "params": {
+        "midline_bps": -1.0,
+        "upper_bps": 5.5,
+        "lower_bps": 6.0,
+        "premium_std_bps": 4.253745740039133
+      },
+      "fees_bps": [
+        0.864,
+        0.0
+      ],
+      "source_csv_sha256": "9b4a71cb45c26c1c0bca74f3c09bcb52cb82d8eaafda57a1893b72442bcf4ccb",
+      "test_end": "2026-12-01T17:25:00+08:00",
+      "test_end_ts": 1796117100,
+      "hours": 976.5833333333334,
+      "gaps_gt3min": 14,
+      "gap_minutes": 44272.0,
+      "max_gap_minutes": 23720.0,
+      "status": "ok",
+      "scenarios": {
+        "slip1": {
+          "fills": 34,
+          "flat_returns": 0,
+          "turnover_usd": 32615.13015909504,
+          "entropy_position": 4.733400000000003,
+          "entropy_position_usd": 422.31394800000027,
+          "mid_equity_usd": 11.098353211153153,
+          "liquidation_usd": 10.906368362645951,
+          "funding_usd": -9.1778214631301,
+          "funding_in_gaps_usd": -9.30419629316267,
+          "net_after_funding_usd": 1.7285468995158517,
+          "max_drawdown_mid_usd": 2.4761764109322257
+        },
+        "slip2": {
+          "fills": 34,
+          "flat_returns": 0,
+          "turnover_usd": 32615.128556190102,
+          "entropy_position": 4.733400000000003,
+          "entropy_position_usd": 422.31394800000027,
+          "mid_equity_usd": 7.836832588105608,
+          "liquidation_usd": 7.560351816198406,
+          "funding_usd": -9.1778214631301,
+          "funding_in_gaps_usd": -9.30419629316267,
+          "net_after_funding_usd": -1.6174696469316938,
+          "max_drawdown_mid_usd": 2.4948864039365617
+        },
+        "entropy9-slip1": {
+          "fills": 2,
+          "flat_returns": 0,
+          "turnover_usd": 1998.28252510545,
+          "entropy_position": -1.7835000000000005,
+          "entropy_position_usd": -159.12387000000004,
+          "mid_equity_usd": 0.6931049355724213,
+          "liquidation_usd": 0.49128942607239484,
+          "funding_usd": -2.532794307960283,
+          "funding_in_gaps_usd": -2.570742727939603,
+          "net_after_funding_usd": -2.0415048818878883,
+          "max_drawdown_mid_usd": 1.2598211250000304
+        }
+      },
+      "test_csv_sha256": "a0938e258510c080525cf0510542a1d6b5dbc919442943e430b8ef9e7300ec37"
+    },
+    "PRL-lighter": {
+      "minutes": 17022,
+      "minutes_from_xbooks": 2709,
+      "minutes_excluded": 0,
+      "params": {
+        "midline_bps": 101.4,
+        "upper_bps": 80.5,
+        "lower_bps": 56.0,
+        "premium_std_bps": 40.903837524835936
+      },
+      "fees_bps": [
+        0.864,
+        0.0
+      ],
+      "source_csv_sha256": "8befdd9eae119aa9a301ea5d1f8338323d46f59f187af52e169468e3b308f83a",
+      "test_end": "2026-12-01T17:24:00+08:00",
+      "test_end_ts": 1796117040,
+      "hours": 976.5666666666667,
+      "gaps_gt3min": 26,
+      "gap_minutes": 41515.0,
+      "max_gap_minutes": 20212.0,
+      "status": "ok",
+      "scenarios": {
+        "slip1": {
+          "fills": 33,
+          "flat_returns": 0,
+          "turnover_usd": 2750.2139520079995,
+          "entropy_position": 650.6999999999998,
+          "entropy_position_usd": 1085.6278799999998,
+          "mid_equity_usd": -0.3437663611045991,
+          "liquidation_usd": -2.769419636936582,
+          "funding_usd": -7.161697467686935,
+          "funding_in_gaps_usd": -34.73998644083008,
+          "net_after_funding_usd": -9.931117104623517,
+          "max_drawdown_mid_usd": 53.56225318733618
+        },
+        "slip2": {
+          "fills": 33,
+          "flat_returns": 0,
+          "turnover_usd": 2750.2142040159993,
+          "entropy_position": 650.6999999999998,
+          "entropy_position_usd": 1085.6278799999998,
+          "mid_equity_usd": -0.6187996229155033,
+          "liquidation_usd": -3.2615329257474865,
+          "funding_usd": -7.161697467686935,
+          "funding_in_gaps_usd": -34.73998644083008,
+          "net_after_funding_usd": -10.423230393434421,
+          "max_drawdown_mid_usd": 53.632854278546574
+        },
+        "entropy9-slip1": {
+          "fills": 32,
+          "flat_returns": 0,
+          "turnover_usd": 2742.614999961,
+          "entropy_position": 650.7000000000002,
+          "entropy_position_usd": 1085.6278800000002,
+          "mid_equity_usd": 0.7619585108448064,
+          "liquidation_usd": -2.5469616081551782,
+          "funding_usd": -6.905413572550174,
+          "funding_in_gaps_usd": -34.442915269631285,
+          "net_after_funding_usd": -9.452375180705353,
+          "max_drawdown_mid_usd": 53.611371317116664
+        }
+      },
+      "test_csv_sha256": "822f969b130cd39bd2a5ae618c6a97be55d082d800d1dc4774d725160d7bec9f"
+    },
+    "XIAOMI-lighter": {
+      "minutes": 16500,
+      "minutes_from_xbooks": 2283,
+      "minutes_excluded": 0,
+      "params": {
+        "midline_bps": -13.0,
+        "upper_bps": 19.5,
+        "lower_bps": 8.5,
+        "premium_std_bps": 15.417133122930496
+      },
+      "fees_bps": [
+        0.864,
+        0.0
+      ],
+      "source_csv_sha256": "f4aee29676cc0945650295d4f46bdb86d1f63cc21e03727b58d1a9b5f5783ef1",
+      "test_end": "2026-12-01T17:24:00+08:00",
+      "test_end_ts": 1796117040,
+      "hours": 976.5666666666667,
+      "gaps_gt3min": 43,
+      "gap_minutes": 41987.0,
+      "max_gap_minutes": 20212.0,
+      "status": "ok",
+      "scenarios": {
+        "slip1": {
+          "fills": 73,
+          "flat_returns": 0,
+          "turnover_usd": 64590.857068318204,
+          "entropy_position": 281.15000000000003,
+          "entropy_position_usd": 921.94708,
+          "mid_equity_usd": 63.29064345912366,
+          "liquidation_usd": 60.158533246911595,
+          "funding_usd": 1.5836375642061042,
+          "funding_in_gaps_usd": 2.379931408447275,
+          "net_after_funding_usd": 61.7421708111177,
+          "max_drawdown_mid_usd": 18.12547749999976
+        },
+        "slip2": {
+          "fills": 73,
+          "flat_returns": 0,
+          "turnover_usd": 64590.8497666364,
+          "entropy_position": 281.15000000000003,
+          "entropy_position_usd": 921.94708,
+          "mid_equity_usd": 56.831549230079986,
+          "liquidation_usd": 53.51471503336793,
+          "funding_usd": 1.5836375642061042,
+          "funding_in_gaps_usd": 2.379931408447275,
+          "net_after_funding_usd": 55.098352597574035,
+          "max_drawdown_mid_usd": 18.12547749999976
+        },
+        "entropy9-slip1": {
+          "fills": 33,
+          "flat_returns": 0,
+          "turnover_usd": 30265.538151568602,
+          "entropy_position": 279.28,
+          "entropy_position_usd": 915.8149759999999,
+          "mid_equity_usd": 28.390055270763924,
+          "liquidation_usd": 24.533670453963865,
+          "funding_usd": -7.054466964733198,
+          "funding_in_gaps_usd": -6.2334465141742665,
+          "net_after_funding_usd": 17.479203489230667,
+          "max_drawdown_mid_usd": 18.076077499999883
+        }
+      },
+      "test_csv_sha256": "43c944029f4176f396790cf54eb1fc6d630738b3b2874a0bdd3f17cd87271269"
+    }
+  }
+}

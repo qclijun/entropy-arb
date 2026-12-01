@@ -5,7 +5,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import forward_replay as fr  # noqa: E402
 from entropy_arb.cross import store  # noqa: E402
 
-T0 = 1795046400  # 2026-11-19T00:00Z, a minute boundary
+T0 = fr.XB_TRUSTED_FROM  # first trusted minute; a minute boundary
+STALE = fr.XB_MAX_AGE_MS + 500
 
 
 def write(root, ts, entropy, hedge):
@@ -19,8 +20,9 @@ def book(bid, ask, age=100):
 
 def test_xbooks_rows_keep_fresh_close_and_count_seconds(tmp_path):
     write(tmp_path, T0, book(100.0, 100.2), book(100.1, 100.3))
-    write(tmp_path, T0 + 10, book(100.0, 100.2, age=20_000), book(100.1, 100.3))  # stale entropy
+    write(tmp_path, T0 + 10, book(100.0, 100.2, age=STALE), book(100.1, 100.3))   # stale entropy
     write(tmp_path, T0 + 20, book(101.0, 101.2), book(90.0, 90.2))                # legs 11% apart
+    write(tmp_path, T0 + 30, book(100.0, 100.2), book(100.1, 100.3, age=STALE))   # stale hedge
     write(tmp_path, T0 + 50, book(100.4, 100.6), book(100.5, 100.7))              # minute close
     write(tmp_path, T0 + 60, book(100.0, 100.2), book(100.1, 100.3))              # next minute
     rows = fr.xbooks_rows("SNDK", "tradexyz", tmp_path)
@@ -28,6 +30,15 @@ def test_xbooks_rows_keep_fresh_close_and_count_seconds(tmp_path):
         (str(T0), "100.4", "100.7", "20"), (str(T0 + 60), "100", "100.3", "10")]
     assert fr.clean(rows) == rows                       # passes the same filter as collect.py rows
     assert fr.xbooks_rows("SNDK", "unknown-venue", tmp_path) == []
+
+
+def test_xbooks_rows_drop_ticks_before_the_age_fix(tmp_path):
+    assert T0 == 1796101320 and fr.XB_MAX_AGE_MS == 1000  # 2026-12-01T05:02Z; sim.Params default
+    write(tmp_path, T0 - 86400, book(100.0, 100.2), book(100.1, 100.3))  # earlier day
+    write(tmp_path, T0 - 10, book(100.0, 100.2), book(100.1, 100.3))     # same day, before the fix
+    write(tmp_path, T0, book(100.0, 100.2), book(100.1, 100.3))
+    rows = fr.xbooks_rows("SNDK", "tradexyz", tmp_path)
+    assert [r["minute_ts"] for r in rows] == [str(T0)]
 
 
 def test_split_adjust_only_before_the_split():

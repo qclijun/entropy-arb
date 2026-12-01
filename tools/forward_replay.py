@@ -48,7 +48,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 from entropy_arb.backtest import load_minute_bars, run_backtest, write_trades_csv  # noqa: E402
 from entropy_arb.config import load_config  # noqa: E402
-from entropy_arb.cross import store  # noqa: E402
+from entropy_arb.cross import sim, store  # noqa: E402
 from entropy_arb.recorder import HEADER, _MinuteAgg  # noqa: E402
 from analyze import pctl  # noqa: E402
 import venue_costs as vc  # noqa: E402
@@ -63,7 +63,11 @@ LAST_RUN = "last_run.json"
 XBOOKS = ROOT / "logs/xbooks"
 XB_ENTROPY = "hl-io"                       # Entropy is Hyperliquid's io dex
 XB_HEDGE = {"tradexyz": "hl-xyz", "lighter": "lighter", "lighter-rh": "lighter-rh"}
-XB_MAX_AGE_MS = 10_000                     # the engine's staleness_sec
+XB_MAX_AGE_MS = sim.Params().max_age_ms    # ages count from the venue's clock since XB_TRUSTED_FROM
+# Before this, xbooks age_ms was time since the frame arrived and HL backlogs reached tens of
+# seconds in the evening, so those ticks are not quotes. entropy-xcollect restarted with 261441f at
+# 2026-12-01 13:01:45 CST; this is the first whole minute after it (2026-12-01T05:02Z).
+XB_TRUSTED_FROM = 1796101320
 XB_MAX_MID_GAP = 0.05                      # legs this far apart: one leg mid-split or a bad book
 # Price columns before ts are divided by ratio so the whole test is in post-split units
 # (bps columns and USD sizing are unaffected). SNDK 8:1: hl-io 752.15 at 2026-11-19 21:01Z,
@@ -153,7 +157,7 @@ def xbooks_rows(symbol: str, hedge: str, root: Path = XBOOKS) -> list:
         agg = None
         for ts, age, b, a in store.read(root, day, f"{XB_HEDGE[hedge]}.{symbol}"):
             e = ent.get(ts)
-            if not (e and b and a and e[1] and e[2] and 0 <= age <= XB_MAX_AGE_MS
+            if not (ts >= XB_TRUSTED_FROM and e and b and a and e[1] and e[2] and 0 <= age <= XB_MAX_AGE_MS
                     and 0 <= e[0] <= XB_MAX_AGE_MS):
                 continue
             eb, ea, hb, ha = (store.decode(x)[0][0] for x in (e[1], e[2], b, a))
