@@ -307,7 +307,10 @@ class ArcusFeed:
         if not got:
             return None
         book = json.loads(got[1])["contents"]
-        return (int((now - got[0]) * 1000),
+        # the venue's own book time (us): a frame can arrive promptly yet carry an old book
+        stamped = book.get("timestamp")
+        born = stamped / 1e6 if isinstance(stamped, (int, float)) and stamped > 0 else got[0]
+        return (max(0, int((now - born) * 1000)),
                 [(px, sz) for px, sz in book["bids"]], [(px, sz) for px, sz in book["asks"]])
 
 

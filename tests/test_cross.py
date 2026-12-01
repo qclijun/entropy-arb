@@ -242,3 +242,15 @@ def test_rule_rearms_only_after_the_spread_is_back_at_the_center():
     assert rule.decide(120, 40, 38, 42, 0) is None               # would enter, but not re-armed
     assert rule.decide(130, 0, -2, 2, 0) is None and rule.stopped == 0
     assert rule.decide(140, 40, 38, 42, 0) == -1
+
+
+def test_arcus_age_is_the_venue_book_time_not_when_the_frame_arrived():
+    from entropy_arb.cross.venues import ArcusFeed
+    m = Market("arcus", "ANT", "ANT-USD")
+    feed = ArcusFeed([m])
+    frame = '{"type":"channel_data","channel":"l2Orderbook","id":"ANT-USD","contents":' \
+            '{"bids":[["1","2"]],"asks":[["1.1","3"]],"timestamp":%d}}'
+    feed.latest["ANT-USD"] = (1000.0, frame % 992_000_000)          # arrived at 1000s, book from 992s
+    assert feed.snapshot(m, 1000.5)[0] == 8500
+    feed.latest["ANT-USD"] = (1000.0, frame.replace(',"timestamp":%d', ""))   # no stamp: arrival time
+    assert feed.snapshot(m, 1000.5)[0] == 500

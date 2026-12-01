@@ -15,6 +15,8 @@ Label: wayfinder:map
 - 前置数据：`entropy-xcollect-1s.service` 自 2026-11-30 17:10 起以 1s 采样 ANT arcus/lighter 到 `logs/xbooks-1s/`。
 - 实测（[`assets/lighter_probe_1796085606.json`](assets/lighter_probe_1796085606.json)，2026-12-01，$20 ×10 往返）：lighter 主网 IOC 发单→交易所成交中位 366ms（288–1059），成交→`place()` 返回 75ms，发单→返回 436ms；20/20 在 5bp 上限内全成，滑点中位 0bp；费 0。arcus IOC（11-26 SPY 实测）发单→成交 ~150ms，推送 ~50ms。
 - **arcus 盘口两采集器不一致（2026-12-01，阻塞门槛判断）**：同一 13.7h 窗口（11-30 19:10 → 12-01 08:53）ANT arcus~lighter，10s 采集器 lag 10s → 80 轮 +$9.67；1s 采集器 lag 10s → 39 轮 −$11.68（lag 1s −$2.39）。两采集器同秒 arcus 中价 921/5451 秒差 > 3bp（最大 80bp），lighter 一致（p99 2.5bp）；分歧时 10s 版 arcus 距 lighter 中位 8.2bp、1s 版 2.9bp → 10s 采集器的 arcus 盘口可疑。两者 age 都是本地收帧时间，arcus 帧自带交易所 `contents.timestamp`（µs）却未使用；直连 80 订阅的 socket 实测 ANT 帧 lag p50 250ms、max 1.6s，CPU 14%、代理设置相同，根因未定。**此前所有基于 10s 数据的 arcus 配对回测结论（含 ANT +$6.6/天）都可能是假象。**
+- **根因（2026-12-01 定位）**：10s 采集器 arcus 33 个市场共用一条 ws（~130 帧/s、~1.1 Mbit/s、服务器不支持 permessage-deflate），晚高峰经代理路径发送积压，帧到达时内容已陈旧：按与 1s 采集器逐秒对齐，ANT 陈旧中位数 17:00–19:20 ≈ 0s，19:40 起上升，22:00–00:40 达 11–13s（p90 最高 60s），02:00 后回落；同期 `[arcus#0] ConnectionClosedError(None…)`（心跳超时）多次。旧 `age_ms` 用本地收帧时间，掩盖了积压。证据：不一致秒上 10s 版与 1s 版 k 秒前的中价残差中位 0.05bp；纯 socket 测试（无采集器逻辑）33 订阅 ANT 帧延迟 p50 379ms / p99 1.09s vs 单订阅 212 / 321ms（上午，非高峰）。
+- 修复第一步（未提交）：`ArcusFeed.snapshot` 的 age 改用帧内交易所 `contents.timestamp`（µs），即“交易所确认该盘口至今”；`entropy-xcollect-1s` 已重启生效；10s 采集器（就是 user 服务 `entropy-xcollect`，PID 7006）重启被权限分类器拦截，待用户执行 `systemctl --user restart entropy-xcollect`。
 - 网络待查：强制 `HTTPS_PROXY=127.0.0.1:7898` 那次 lighter 盘口 ws 被 HTTP 400 拒（该次也未 `init_signer`，原因未分离）；默认网络环境正常。06 票定。
 
 ## Decisions so far
