@@ -62,7 +62,7 @@ Label: wayfinder:map
 | 06 | [运维：控制命令、告警、每日汇总、systemd](issues/06-ops.md) | 05 | todo |
 | 07 | [门槛工具：1s 回测分时段报告与纸面对照](issues/07-gate-tooling.md) | 01, 03, 08 | todo |
 | 08 | [采集器按交易所时间计盘口 age，跨腿时间对齐](issues/08-exchange-time-age.md) | 无 | done |
-| 09 | [entropy-collect 晚间时延验证与新鲜度口径](issues/09-entropy-collect-evening-lag.md) | 无（等晚间探测） | todo |
+| 09 | [entropy-collect 晚间时延验证与新鲜度口径](issues/09-entropy-collect-evening-lag.md) | 无（等晚间探测） | done |
 | 10 | [前向检验停用修复前的 xbooks 补缺](issues/10-forward-replay-xbooks-fill.md) | 无 | done |
 | 11 | [1s 采集器 arcus 单市场 socket 安静时 age 虚高](issues/11-single-market-arcus-quiet.md) | 08 | done |
 | 12 | [hedge-markets.json 的 lighter market id 过期](issues/12-hedge-markets-stale-ids.md) | 无 | done |
