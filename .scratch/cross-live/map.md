@@ -60,7 +60,7 @@ Label: wayfinder:map
 | 04 | [B 顺序下单执行与单腿处理](issues/04-execution.md) | 02, 03 | done |
 | 05 | [启动对账、风控与重启恢复](issues/05-startup-risk.md) | 04 | todo |
 | 06 | [运维：控制命令、告警、每日汇总、systemd](issues/06-ops.md) | 05 | todo |
-| 07 | [门槛工具：1s 回测分时段报告与纸面对照](issues/07-gate-tooling.md) | 01, 03, 08 | todo |
+| 07 | [门槛工具：1s 回测分时段报告与纸面对照](issues/07-gate-tooling.md) | 01, 03, 08 | done |
 | 08 | [采集器按交易所时间计盘口 age，跨腿时间对齐](issues/08-exchange-time-age.md) | 无 | done |
 | 09 | [entropy-collect 晚间时延验证与新鲜度口径](issues/09-entropy-collect-evening-lag.md) | 无（等晚间探测） | done |
 | 10 | [前向检验停用修复前的 xbooks 补缺](issues/10-forward-replay-xbooks-fill.md) | 无 | done |
@@ -73,8 +73,8 @@ Label: wayfinder:map
 
 ## Not yet specified
 
-- 冻结后的具体参数（等 1s 回测）。
-- 是否加时段过滤（看 07 的分时段结果）。
+- 冻结后的具体参数：07 的 1s 回测（12-02，35h）门槛 ① 未过，暂不冻结；等 ≥ 5 个交易日的 1s 数据用 `tools/xgate.py replay` 重跑。
+- 时段过滤：07 结果显示亏损全在美股时段、入场 ≥ 15bp 时非交易时段不触发 → 过滤无用，暂不加。
 
 ## Out of scope
 
