@@ -1,0 +1,243 @@
+[0/197] starting 2026-11-18..2026-12-02 (197 symbols, warmup=on)
+[1/197] 1000SHIB: 1 pairs
+[2/197] 1000FLOKI: 1 pairs
+[3/197] 2Z: 1 pairs
+[4/197] 0G: 1 pairs
+[5/197] 1000PEPE: 3 pairs
+[6/197] 1000BONK: 3 pairs
+[7/197] AAOI: 3 pairs
+[8/197] AI: 1 pairs
+[9/197] AERO: 1 pairs
+[10/197] ADA: 3 pairs
+[11/197] ANSEM: 3 pairs
+[12/197] AMZN: 6 pairs
+[13/197] AMD: 6 pairs
+[14/197] AAPL: 10 pairs
+[15/197] AAVE: 6 pairs
+[16/197] APT: 1 pairs
+[17/197] ARM: 0 pairs
+[18/197] ASML: 1 pairs
+[19/197] ANTHROPIC: 3 pairs
+[20/197] ASTER: 1 pairs
+[21/197] ARB: 3 pairs
+[22/197] AXS: 1 pairs
+[23/197] AVNT: 1 pairs
+[24/197] AVGO: 3 pairs
+[25/197] AVAX: 3 pairs
+[26/197] AZTEC: 1 pairs
+[27/197] APEX: 1 pairs
+[28/197] BCH: 1 pairs
+[29/197] BERA: 1 pairs
+[30/197] BB: 1 pairs
+[31/197] BMNR: 3 pairs
+[32/197] BNB: 3 pairs
+[33/197] BRENTOIL: 1 pairs
+[34/197] BIO: 1 pairs
+[35/197] BABA: 6 pairs
+[36/197] ANT: 10 pairs
+[37/197] BTC: 6 pairs
+[38/197] BE: 6 pairs
+[39/197] CC: 1 pairs
+[40/197] CHIP: 1 pairs
+[41/197] BOT: 3 pairs
+[42/197] CRV: 1 pairs
+[43/197] CBRS: 3 pairs
+[44/197] CXMT: 1 pairs
+[45/197] CRWD: 3 pairs
+[46/197] DASH: 1 pairs
+[47/197] DELL: 1 pairs
+[48/197] DOT: 1 pairs
+[49/197] DOGE: 3 pairs
+[50/197] COIN: 6 pairs
+[51/197] DRV: 1 pairs
+[52/197] CASHCAT: 6 pairs
+[53/197] DYDX: 3 pairs
+[54/197] CRWV: 6 pairs
+[55/197] EIGEN: 1 pairs
+[56/197] EURUSD: 1 pairs
+[57/197] ETHFI: 1 pairs
+[58/197] ENA: 6 pairs
+[59/197] EWY: 3 pairs
+[60/197] GBPUSD: 1 pairs
+[61/197] FARTCOIN: 3 pairs
+[62/197] FIL: 1 pairs
+[63/197] ETH: 6 pairs
+[64/197] GLW: 1 pairs
+[65/197] GEV: 1 pairs
+[66/197] GMX: 1 pairs
+[67/197] GRAM: 1 pairs
+[68/197] DRAM: 6 pairs
+[69/197] GRASS: 1 pairs
+[70/197] HBAR: 1 pairs
+[71/197] HIMS: 1 pairs
+[72/197] GME: 3 pairs
+[73/197] HYUNDAIUSD: 1 pairs
+[74/197] ICP: 1 pairs
+[75/197] HYPE: 6 pairs
+[76/197] IBM: 1 pairs
+[77/197] HOOD: 3 pairs
+[78/197] JTO: 1 pairs
+[79/197] IREN: 6 pairs
+[80/197] JUP: 1 pairs
+[81/197] GOOGL: 10 pairs
+[82/197] KAITO: 1 pairs
+[83/197] KIOXIA: 1 pairs
+[84/197] KORU: 1 pairs
+[85/197] CRCL: 10 pairs
+[86/197] LDO: 1 pairs
+[87/197] LINEA: 1 pairs
+[88/197] LRCX: 1 pairs
+[89/197] LITE: 1 pairs
+[90/197] LTC: 1 pairs
+[91/197] LLY: 1 pairs
+[92/197] MET: 1 pairs
+[93/197] MINIMAX: 1 pairs
+[94/197] MNT: 1 pairs
+[95/197] INTC: 10 pairs
+[96/197] MON: 1 pairs
+[97/197] MEGA: 1 pairs
+[98/197] MORPHO: 1 pairs
+[99/197] LINK: 6 pairs
+[100/197] LIT: 6 pairs
+[101/197] MRVL: 3 pairs
+[102/197] NATGAS: 1 pairs
+[103/197] MSTR: 3 pairs
+[104/197] MSFT: 6 pairs
+[105/197] META: 10 pairs
+[106/197] NET: 3 pairs
+[107/197] NOW: 1 pairs
+[108/197] NEAR: 6 pairs
+[109/197] NFLX: 1 pairs
+[110/197] MRNA: 3 pairs
+[111/197] OP: 1 pairs
+[112/197] ONDO: 3 pairs
+[113/197] NBIS: 6 pairs
+[114/197] OURA: 1 pairs
+[115/197] PAXG: 1 pairs
+[116/197] PENDLE: 1 pairs
+[117/197] MU: 10 pairs
+[118/197] PENGU: 3 pairs
+[119/197] POL: 1 pairs
+[120/197] POPCAT: 1 pairs
+[121/197] PRL: 1 pairs
+[122/197] ORCL: 6 pairs
+[123/197] OPENAI: 3 pairs
+[124/197] QCOM: 0 pairs
+[125/197] PYTH: 1 pairs
+[126/197] PUMP: 6 pairs
+[127/197] QNT: 1 pairs
+[128/197] RDDT: 1 pairs
+[129/197] NVDA: 10 pairs
+[130/197] QQQ: 3 pairs
+[131/197] SAMSUNGUSD: 1 pairs
+[132/197] S: 1 pairs
+[133/197] SEI: 1 pairs
+[134/197] RKLB: 3 pairs
+[135/197] PLTR: 6 pairs
+[136/197] PONS: 6 pairs
+[137/197] SLV: 1 pairs
+[138/197] SMCI: 1 pairs
+[139/197] SKR: 1 pairs
+[140/197] SKHX: 3 pairs
+[141/197] SMH: 1 pairs
+[142/197] SOFI: 1 pairs
+[143/197] SKY: 1 pairs
+[144/197] SHEIN: 3 pairs
+[145/197] SKHY: 6 pairs
+[146/197] SPX: 1 pairs
+[147/197] SPY: 3 pairs
+[148/197] SOL: 6 pairs
+[149/197] SOXL: 3 pairs
+[150/197] STRC: 1 pairs
+[151/197] STRK: 3 pairs
+[152/197] STABLE: 1 pairs
+[153/197] SYRUP: 1 pairs
+[154/197] STBL: 1 pairs
+[155/197] SPCX: 6 pairs
+[156/197] TENCENT: 1 pairs
+[157/197] TIA: 1 pairs
+[158/197] TRUMP: 1 pairs
+[159/197] SNDK: 10 pairs
+[160/197] TRX: 3 pairs
+[161/197] TTWO: 3 pairs
+[162/197] UNITREE: 3 pairs
+[163/197] US100: 1 pairs
+[164/197] TAO: 3 pairs
+[165/197] US500: 1 pairs
+[166/197] TSM: 3 pairs
+[167/197] USDJPY: 1 pairs
+[168/197] SUI: 6 pairs
+[169/197] USO: 1 pairs
+[170/197] TSLA: 6 pairs
+[171/197] VIRTUAL: 1 pairs
+[172/197] W: 1 pairs
+[173/197] WDC: 1 pairs
+[174/197] WIF: 1 pairs
+[175/197] VVV: 3 pairs
+[176/197] WTI: 1 pairs
+[177/197] WLFI: 3 pairs
+[178/197] USAR: 3 pairs
+[179/197] UNI: 6 pairs
+[180/197] XCU: 1 pairs
+[181/197] XAU: 3 pairs
+[182/197] XIAOMI: 1 pairs
+[183/197] XLM: 1 pairs
+[184/197] XPD: 1 pairs
+[185/197] XPT: 1 pairs
+[186/197] XAG: 3 pairs
+[187/197] XRP: 6 pairs
+[188/197] USELESS: 6 pairs
+[189/197] ZHIPU: 1 pairs
+[190/197] WLD: 6 pairs
+[191/197] ZK: 1 pairs
+[192/197] XMR: 3 pairs
+[193/197] XTEN: 1 pairs
+[194/197] XPL: 6 pairs
+[195/197] ZORA: 1 pairs
+[196/197] ZEC: 6 pairs
+[197/197] ZRO: 6 pairs
+[197/197] done: 539 ranked, 2 apart
+2026-11-18..2026-12-02  539 pairs  $2000/leg  median over 7200s  fill lag 3 tick  stop 30bp
+symbol     A                      B                       hours   level    std    low   high   cost | >=10bp: n  $/day  worst | >=15bp: n  $/day  worst | >=20bp: n  $/day  worst | >=25bp: n  $/day  worst
+SNDK       hl-io.SNDK             hl-xyz.SNDK             172.1     1.0    7.5   -6.6    9.8    8.0 |        10   10.6   -4.8 |         9   10.8   -4.8 |         5   11.8    0.0 |         5   10.5   -1.9
+CASHCAT    hl.CASHCAT             lighter.CASHCAT         165.3    -4.8    8.7  -21.4   19.9   76.3 |         1    1.3    8.6 |         1   -2.1  -14.2 |         1   -2.1  -14.2 |         1    0.1    0.5
+ZRO        hl.ZRO                 lighter-rh.ZRO          169.6     1.7    3.1   -6.7    6.5   33.7 |         1    1.0    7.4 |         1    1.0    7.4 |         1    1.0    7.4 |         1   -1.4   -9.5
+SKHY       hl-xyz.SKHY            lighter-rh.SKHY         177.4    -1.6    3.1   -8.0    8.3    6.7 |        10    0.9   -2.4 |         4    1.2   -2.2 |         3    1.5   -2.2 |         3    1.6   -2.2
+PONS       hl.PONS                lighter.PONS            161.6    -8.3    4.9  -11.6   10.9   37.5 |         1    0.8    5.6 |         1    0.8    5.6 |         1    0.8    5.6 |         1    0.8    5.6
+USO        arcus.USO              lighter-rh.USO           43.3    -0.0    4.1   -9.4   11.4   15.0 |         1    0.7    1.3 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+ZORA       hl.ZORA                lighter.ZORA            158.5     0.0    4.1  -10.5    9.0   55.2 |         1    0.3    2.1 |         1    0.0    0.0 |         1    0.0    0.0 |         1    0.0    0.0
+TAO        hl.TAO                 lighter.TAO             158.8    -1.9    2.4   -4.4    4.7   17.0 |         3    0.2   -3.8 |         3    0.2   -3.8 |         3   -0.8  -10.5 |         2   -0.5  -10.5
+INTC       hl-io.INTC             lighter.INTC            152.6    -2.8    3.2   -7.9    7.5   16.7 |         1    0.1    0.5 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+INTC       hl-io.INTC             lighter-rh.INTC         158.4    -1.7    3.2   -7.8    7.3   18.6 |         1    0.0    0.2 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+INTC       hl-io.INTC             hl-xyz.INTC             157.8     2.5    3.0   -6.7    6.9   17.9 |         1    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+AAPL       arcus.AAPL             hl-io.AAPL              139.4    -0.6    2.3   -6.4    5.3   12.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+ADA        arcus.ADA              lighter.ADA              58.4    -4.9    3.7   -8.7   10.3   28.6 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+ARB        arcus.ARB              hl.ARB                   42.6   -15.3    4.3   -9.4   12.5   34.2 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+ARB        arcus.ARB              lighter.ARB              39.8   -13.7    4.5  -10.2   11.5   26.2 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+AVAX       arcus.AVAX             hl.AVAX                  59.1    -9.7    4.1   -9.9    9.6   33.6 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+AVAX       arcus.AVAX             lighter.AVAX             57.0    -9.7    4.2   -9.7   10.1   26.4 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+CRWD       arcus.CRWD             hl-para.CRWD             42.1    -7.6    7.3  -18.5   17.9   55.3 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+CRWD       arcus.CRWD             hl-xyz.CRWD             138.0     0.2    5.1  -13.2   15.4   31.5 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+DYDX       arcus.DYDX             hl.DYDX                  42.6   -17.4    5.2  -12.5   12.8   54.3 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+DYDX       arcus.DYDX             lighter.DYDX             39.9    -3.9    4.7  -11.8   10.3   38.7 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+ENA        arcus.ENA              hl.ENA                   42.2    -3.6    4.1   -9.8    9.6   31.8 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+ENA        arcus.ENA              lighter-rh.ENA           43.5    -1.7    4.2  -10.1   10.3   24.4 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+ENA        arcus.ENA              lighter.ENA              39.7    -1.4    4.1  -10.1    9.6   23.4 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+FARTCOIN   arcus.FARTCOIN         hl.FARTCOIN              42.1   -19.6    4.6  -12.0   11.5   39.3 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+FARTCOIN   arcus.FARTCOIN         lighter.FARTCOIN         39.6   -10.9    4.8  -11.8   12.4   34.7 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+1000BONK   arcus.KBONK            hl.kBONK                 42.8   -19.8    4.7  -11.1   11.2   44.3 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+1000BONK   arcus.KBONK            lighter.1000BONK         43.6   -21.6    4.7  -11.4   11.3   36.6 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+1000PEPE   arcus.KPEPE            hl.kPEPE                 42.8    -2.7    5.5  -13.9   12.7   33.7 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+1000PEPE   arcus.KPEPE            lighter.1000PEPE         41.3     0.0    5.9  -14.7   14.7   29.9 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+LLY        arcus.LLY              hl-xyz.LLY              137.4    -1.2    3.1   -8.4    8.3   28.6 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+NET        arcus.NET              hl-para.NET              41.6    -2.6   18.4  -53.0   37.0  109.3 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+ONDO       arcus.ONDO             hl.ONDO                  41.0    -9.3    2.6   -6.7    6.2   38.4 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+ONDO       arcus.ONDO             lighter.ONDO             38.5    -9.0    2.2   -7.1    5.3   30.8 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+PENGU      arcus.PENGU            hl.PENGU                 41.5   -10.7    6.5  -13.8   14.0   47.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+PENGU      arcus.PENGU            lighter.PENGU            38.5    -7.4    6.6  -14.4   14.2   43.3 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+PUMP       arcus.PUMP             hl.PUMP                  41.5   -11.0    3.7   -9.0    9.2   30.3 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+PUMP       arcus.PUMP             lighter-rh.PUMP          43.3    -7.8    3.6   -9.6    9.7   24.3 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+PUMP       arcus.PUMP             lighter.PUMP             38.5    -7.4    3.5   -9.5    9.2   22.1 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+QNT        arcus.QNT              hl-xyz.QNT               41.5   -11.3    8.3  -18.9   20.9   57.7 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+
+set aside, median spread beyond 500bp (different asset or unit?): hl-io.OAI~lighter-rh.OPENAI -677, hl-io.OAI~lighter.OPENAI -585

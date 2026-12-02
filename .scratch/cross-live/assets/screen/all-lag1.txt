@@ -1,0 +1,243 @@
+[0/197] starting 2026-11-18..2026-12-02 (197 symbols, warmup=on)
+[1/197] 2Z: 1 pairs
+[2/197] 1000SHIB: 1 pairs
+[3/197] 1000FLOKI: 1 pairs
+[4/197] 0G: 1 pairs
+[5/197] 1000PEPE: 3 pairs
+[6/197] 1000BONK: 3 pairs
+[7/197] AAOI: 3 pairs
+[8/197] AI: 1 pairs
+[9/197] AERO: 1 pairs
+[10/197] ADA: 3 pairs
+[11/197] ANSEM: 3 pairs
+[12/197] ANTHROPIC: 3 pairs
+[13/197] AAVE: 6 pairs
+[14/197] APEX: 1 pairs
+[15/197] APT: 1 pairs
+[16/197] ARM: 0 pairs
+[17/197] ASML: 1 pairs
+[18/197] ARB: 3 pairs
+[19/197] ASTER: 1 pairs
+[20/197] AMZN: 6 pairs
+[21/197] AMD: 6 pairs
+[22/197] AVNT: 1 pairs
+[23/197] AVGO: 3 pairs
+[24/197] AXS: 1 pairs
+[25/197] AVAX: 3 pairs
+[26/197] AZTEC: 1 pairs
+[27/197] BCH: 1 pairs
+[28/197] BERA: 1 pairs
+[29/197] BB: 1 pairs
+[30/197] AAPL: 10 pairs
+[31/197] BIO: 1 pairs
+[32/197] BMNR: 3 pairs
+[33/197] BRENTOIL: 1 pairs
+[34/197] BNB: 3 pairs
+[35/197] BTC: 6 pairs
+[36/197] BOT: 3 pairs
+[37/197] CC: 1 pairs
+[38/197] BABA: 6 pairs
+[39/197] CHIP: 1 pairs
+[40/197] BE: 6 pairs
+[41/197] CRV: 1 pairs
+[42/197] CBRS: 3 pairs
+[43/197] ANT: 10 pairs
+[44/197] CRWD: 3 pairs
+[45/197] CXMT: 1 pairs
+[46/197] DASH: 1 pairs
+[47/197] CASHCAT: 6 pairs
+[48/197] DELL: 1 pairs
+[49/197] DOT: 1 pairs
+[50/197] DRV: 1 pairs
+[51/197] DOGE: 3 pairs
+[52/197] DYDX: 3 pairs
+[53/197] EIGEN: 1 pairs
+[54/197] ENA: 6 pairs
+[55/197] ETHFI: 1 pairs
+[56/197] COIN: 6 pairs
+[57/197] EURUSD: 1 pairs
+[58/197] ETH: 6 pairs
+[59/197] EWY: 3 pairs
+[60/197] FARTCOIN: 3 pairs
+[61/197] FIL: 1 pairs
+[62/197] GBPUSD: 1 pairs
+[63/197] GEV: 1 pairs
+[64/197] GLW: 1 pairs
+[65/197] GMX: 1 pairs
+[66/197] GRAM: 1 pairs
+[67/197] CRWV: 6 pairs
+[68/197] GRASS: 1 pairs
+[69/197] HBAR: 1 pairs
+[70/197] HIMS: 1 pairs
+[71/197] DRAM: 6 pairs
+[72/197] HYUNDAIUSD: 1 pairs
+[73/197] GME: 3 pairs
+[74/197] ICP: 1 pairs
+[75/197] HYPE: 6 pairs
+[76/197] IBM: 1 pairs
+[77/197] JTO: 1 pairs
+[78/197] JUP: 1 pairs
+[79/197] HOOD: 3 pairs
+[80/197] KAITO: 1 pairs
+[81/197] KIOXIA: 1 pairs
+[82/197] KORU: 1 pairs
+[83/197] LDO: 1 pairs
+[84/197] LINEA: 1 pairs
+[85/197] IREN: 6 pairs
+[86/197] LITE: 1 pairs
+[87/197] LLY: 1 pairs
+[88/197] LRCX: 1 pairs
+[89/197] LTC: 1 pairs
+[90/197] GOOGL: 10 pairs
+[91/197] MEGA: 1 pairs
+[92/197] MET: 1 pairs
+[93/197] MINIMAX: 1 pairs
+[94/197] MNT: 1 pairs
+[95/197] MON: 1 pairs
+[96/197] MORPHO: 1 pairs
+[97/197] CRCL: 10 pairs
+[98/197] LIT: 6 pairs
+[99/197] LINK: 6 pairs
+[100/197] INTC: 10 pairs
+[101/197] MRVL: 3 pairs
+[102/197] NATGAS: 1 pairs
+[103/197] MSTR: 3 pairs
+[104/197] MRNA: 3 pairs
+[105/197] NET: 3 pairs
+[106/197] MSFT: 6 pairs
+[107/197] NEAR: 6 pairs
+[108/197] NOW: 1 pairs
+[109/197] NFLX: 1 pairs
+[110/197] OP: 1 pairs
+[111/197] ONDO: 3 pairs
+[112/197] META: 10 pairs
+[113/197] OURA: 1 pairs
+[114/197] PAXG: 1 pairs
+[115/197] PENDLE: 1 pairs
+[116/197] NBIS: 6 pairs
+[117/197] PENGU: 3 pairs
+[118/197] OPENAI: 3 pairs
+[119/197] POL: 1 pairs
+[120/197] POPCAT: 1 pairs
+[121/197] PRL: 1 pairs
+[122/197] MU: 10 pairs
+[123/197] PYTH: 1 pairs
+[124/197] QCOM: 0 pairs
+[125/197] QNT: 1 pairs
+[126/197] PUMP: 6 pairs
+[127/197] ORCL: 6 pairs
+[128/197] QQQ: 3 pairs
+[129/197] RDDT: 1 pairs
+[130/197] S: 1 pairs
+[131/197] SAMSUNGUSD: 1 pairs
+[132/197] SEI: 1 pairs
+[133/197] RKLB: 3 pairs
+[134/197] SHEIN: 3 pairs
+[135/197] PLTR: 6 pairs
+[136/197] PONS: 6 pairs
+[137/197] NVDA: 10 pairs
+[138/197] SLV: 1 pairs
+[139/197] SMH: 1 pairs
+[140/197] SMCI: 1 pairs
+[141/197] SKR: 1 pairs
+[142/197] SKHX: 3 pairs
+[143/197] SOFI: 1 pairs
+[144/197] SKY: 1 pairs
+[145/197] SPX: 1 pairs
+[146/197] SPY: 3 pairs
+[147/197] SOL: 6 pairs
+[148/197] STABLE: 1 pairs
+[149/197] SKHY: 6 pairs
+[150/197] STRK: 3 pairs
+[151/197] STRC: 1 pairs
+[152/197] STBL: 1 pairs
+[153/197] SOXL: 3 pairs
+[154/197] TENCENT: 1 pairs
+[155/197] SYRUP: 1 pairs
+[156/197] TIA: 1 pairs
+[157/197] TRUMP: 1 pairs
+[158/197] TRX: 3 pairs
+[159/197] SPCX: 6 pairs
+[160/197] TAO: 3 pairs
+[161/197] TTWO: 3 pairs
+[162/197] UNITREE: 3 pairs
+[163/197] US100: 1 pairs
+[164/197] US500: 1 pairs
+[165/197] TSM: 3 pairs
+[166/197] USDJPY: 1 pairs
+[167/197] SNDK: 10 pairs
+[168/197] SUI: 6 pairs
+[169/197] USO: 1 pairs
+[170/197] VIRTUAL: 1 pairs
+[171/197] W: 1 pairs
+[172/197] TSLA: 6 pairs
+[173/197] WDC: 1 pairs
+[174/197] WIF: 1 pairs
+[175/197] VVV: 3 pairs
+[176/197] WTI: 1 pairs
+[177/197] WLFI: 3 pairs
+[178/197] USAR: 3 pairs
+[179/197] XAU: 3 pairs
+[180/197] XCU: 1 pairs
+[181/197] XIAOMI: 1 pairs
+[182/197] XLM: 1 pairs
+[183/197] XPD: 1 pairs
+[184/197] UNI: 6 pairs
+[185/197] XPT: 1 pairs
+[186/197] XAG: 3 pairs
+[187/197] USELESS: 6 pairs
+[188/197] XRP: 6 pairs
+[189/197] XTEN: 1 pairs
+[190/197] ZHIPU: 1 pairs
+[191/197] ZK: 1 pairs
+[192/197] XMR: 3 pairs
+[193/197] WLD: 6 pairs
+[194/197] ZORA: 1 pairs
+[195/197] XPL: 6 pairs
+[196/197] ZEC: 6 pairs
+[197/197] ZRO: 6 pairs
+[197/197] done: 539 ranked, 2 apart
+2026-11-18..2026-12-02  539 pairs  $2000/leg  median over 7200s  fill lag 1 tick  stop 30bp
+symbol     A                      B                       hours   level    std    low   high   cost | >=10bp: n  $/day  worst | >=15bp: n  $/day  worst | >=20bp: n  $/day  worst | >=25bp: n  $/day  worst
+SNDK       hl-io.SNDK             hl-xyz.SNDK             172.2     1.0    7.5   -6.6    9.8    8.0 |        10   11.8   -3.3 |         9   11.1   -5.6 |         5   11.0   -5.6 |         5   11.3   -5.6
+XRP        arcus.XRP              lighter.XRP              49.2    -9.6    2.1   -5.6    5.7   12.8 |         2    4.7    3.0 |         1   -0.5   -1.1 |         1   -0.5   -1.1 |         0    0.0    0.0
+APEX       hl.APEX                lighter.APEX             46.9   -21.4   25.2  -82.4   35.7  116.2 |         1    4.0    7.8 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+DELL       hl-xyz.DELL            lighter.DELL             41.9   -14.0    4.0  -12.9    9.5   22.1 |         1    3.2    5.6 |         1    3.2    5.6 |         1    3.2    5.6 |         0    0.0    0.0
+HYPE       lighter-rh.HYPE        lighter.HYPE             61.4    -1.2    1.5   -4.4    4.6    3.5 |        14    2.8   -0.8 |         3    1.9   -0.2 |         0    0.0    0.0 |         0    0.0    0.0
+UNITREE    hl-xyz.UNITREE         lighter.UNITREE          33.5    15.3    5.0  -10.9   12.3   18.9 |         1    2.5    3.4 |         1    2.5    3.4 |         0    0.0    0.0 |         0    0.0    0.0
+CASHCAT    hl.CASHCAT             lighter.CASHCAT         165.3    -4.8    8.7  -21.4   19.9   76.3 |         1    2.2   15.2 |         1    2.2   15.2 |         1    2.2   15.2 |         1    1.2    8.2
+HYPE       hl.HYPE                lighter.HYPE             58.0    -7.2    2.3   -6.0    6.1   10.7 |         2    1.6    1.8 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+USAR       hl-xyz.USAR            lighter-rh.USAR         157.4    -0.7    4.1   -9.5   11.3   17.7 |         3    1.5   -3.8 |         1   -0.8   -4.9 |         1   -0.8   -4.9 |         0    0.0    0.0
+DRAM       hl-xyz.DRAM            lighter.DRAM            173.8    -4.5    2.1   -4.8    5.0    5.1 |        21    1.3   -7.8 |        12    0.8   -4.6 |         4    0.6   -1.7 |         1   -0.2   -1.7
+CASHCAT    hl.CASHCAT             lighter-rh.CASHCAT      170.0    -5.5    6.9  -16.0   16.4   50.3 |         2    1.3   -8.9 |         1    2.5   17.8 |         1    2.5   17.8 |         1    2.5   17.8
+USO        arcus.USO              lighter-rh.USO           43.3    -0.0    4.1   -9.4   11.4   15.0 |         1    1.3    2.3 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+OP         hl.OP                  lighter.OP               40.2    -2.0    2.5   -5.9    6.5   30.4 |         1    1.2    2.0 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+MINIMAX    hl-xyz.MINIMAX         lighter.MINIMAX          39.6    -4.6    4.2  -11.3   10.2   31.1 |         1    1.1    1.9 |         1    1.1    1.9 |         1    1.1    1.9 |         0    0.0    0.0
+AAPL       arcus.AAPL             lighter-rh.AAPL         140.5     3.8    1.4   -3.2    3.9    5.5 |         4    1.0   -1.1 |         1    0.7    3.8 |         0    0.0    0.0 |         0    0.0    0.0
+SUI        arcus.SUI              lighter-rh.SUI          159.2   -14.0    5.4  -11.2   11.2   26.0 |         5    1.0   -9.1 |         3    0.9   -9.1 |         2    1.8   -9.1 |         2    1.8   -9.1
+SKR        hl.SKR                 lighter.SKR             165.6     0.5    3.8   -9.1    8.3   53.9 |         1    1.0    6.7 |         1    1.0    6.7 |         1    1.0    6.7 |         1    1.0    6.7
+MSFT       arcus.MSFT             lighter-rh.MSFT         139.6    -3.3    1.4   -3.2    3.2    6.3 |         4    0.8   -0.3 |         2    0.2   -0.3 |         1    0.2    1.2 |         1    0.2    1.2
+ZRO        hl.ZRO                 lighter-rh.ZRO          169.6     1.7    3.1   -6.7    6.5   33.7 |         1    0.8    5.5 |         1    0.8    5.5 |         1    0.8    5.5 |         1    1.2    8.7
+MSFT       arcus.MSFT             lighter.MSFT            134.0    -7.7    1.4   -3.3    3.3    6.5 |         6    0.8   -0.2 |         5    0.1   -0.7 |         2    0.1    0.2 |         1    0.0    0.2
+AMZN       hl-xyz.AMZN            lighter.AMZN            175.7    -1.9    1.6   -4.3    3.7    4.7 |         6    0.7   -1.6 |         3    0.6   -1.2 |         2   -0.3   -1.2 |         0    0.0    0.0
+MSFT       hl-xyz.MSFT            lighter.MSFT            151.8    -7.0    1.5   -3.8    3.9    4.8 |         1    0.7    4.3 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+TSLA       arcus.TSLA             lighter.TSLA            129.1    -8.2    1.6   -3.6    4.2    6.5 |        10    0.7   -4.0 |         4    2.8   -1.6 |         2    1.4   -2.2 |         1    1.8    9.9
+AAPL       arcus.AAPL             hl-xyz.AAPL             139.4     2.1    1.7   -4.0    4.2    7.5 |         2    0.7   -0.4 |         1   -0.3   -1.5 |         1   -0.3   -1.5 |         0    0.0    0.0
+BIO        hl.BIO                 lighter.BIO             168.1     4.8    3.4   -7.8    8.2   64.9 |         1    0.6    4.3 |         1    0.6    4.3 |         1    0.6    4.3 |         1    0.6    4.3
+SPCX       hl-xyz.SPCX            lighter-rh.SPCX         177.2    -1.9    1.4   -3.4    3.4    5.2 |         3    0.5   -0.2 |         2   -0.0   -4.2 |         0    0.0    0.0 |         0    0.0    0.0
+HOOD       hl-xyz.HOOD            lighter.HOOD            173.6    -7.4    1.9   -4.0    4.4    7.7 |        10    0.5   -4.1 |         5    0.5   -4.1 |         2   -0.5   -4.1 |         0    0.0    0.0
+META       lighter-rh.META        lighter.META            173.5    -5.3    0.9   -2.5    1.9    3.5 |         5    0.5   -2.9 |         3    1.1    1.3 |         0    0.0    0.0 |         0    0.0    0.0
+VVV        lighter-rh.VVV         lighter.VVV              35.8    -3.5    3.3   -7.8    9.5   16.6 |         3    0.4   -3.9 |         2    2.5   -3.9 |         0    0.0    0.0 |         0    0.0    0.0
+AAPL       arcus.AAPL             lighter.AAPL            138.1     1.1    1.5   -3.4    3.6    5.9 |         3    0.4   -1.2 |         1   -0.3   -2.0 |         0    0.0    0.0 |         0    0.0    0.0
+ETH        hl.ETH                 lighter-rh.ETH           65.9     0.1    1.7   -4.7    4.6   10.8 |         2    0.4   -5.5 |         1    2.4    6.6 |         0    0.0    0.0 |         0    0.0    0.0
+ZORA       hl.ZORA                lighter.ZORA            158.5     0.0    4.1  -10.5    9.0   55.2 |         1    0.3    2.3 |         1    1.3    8.4 |         1    1.3    8.4 |         1    1.3    8.4
+TSLA       arcus.TSLA             lighter-rh.TSLA         139.5    -4.7    1.6   -3.5    4.2    6.5 |         8    0.3   -8.0 |         4    0.4   -8.0 |         3   -1.4   -8.0 |         3   -1.4   -8.0
+AAPL       hl-xyz.AAPL            lighter.AAPL            156.2    -1.2    1.2   -3.1    2.9    4.1 |         1    0.3    2.1 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+INTC       hl-io.INTC             lighter-rh.INTC         158.4    -1.7    3.2   -7.8    7.3   18.6 |         1    0.3    1.9 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+NFLX       arcus.NFLX             hl-xyz.NFLX             137.2    -1.5    3.8  -12.9    7.9   19.4 |         1    0.3    1.4 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+SKHY       hl-xyz.SKHY            lighter.SKHY            171.8    -5.6    3.3   -9.2    8.4    5.2 |        15    0.2   -4.3 |         3    1.3    0.9 |         1    1.1    7.6 |         1    1.1    7.6
+META       hl-xyz.META            lighter-rh.META         177.9     0.2    1.2   -2.9    3.0    5.4 |         1    0.2    1.8 |         0    0.0    0.0 |         0    0.0    0.0 |         0    0.0    0.0
+NVDA       lighter-rh.NVDA        lighter.NVDA            170.4    -2.5    1.0   -2.9    2.3    3.5 |        10    0.2   -1.8 |         2   -0.2   -1.1 |         0    0.0    0.0 |         0    0.0    0.0
+XAG        hl-xyz.SILVER          lighter.XAG             165.1    -2.3    1.5   -3.7    3.9    3.3 |         7    0.2   -2.2 |         1    0.7    4.5 |         1    0.7    4.5 |         0    0.0    0.0
+
+set aside, median spread beyond 500bp (different asset or unit?): hl-io.OAI~lighter-rh.OPENAI -677, hl-io.OAI~lighter.OPENAI -585
