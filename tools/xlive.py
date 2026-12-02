@@ -15,7 +15,16 @@ venue-clock ages, no credentials), sampled on the whole-second grid, and go thro
 `entropy_arb.cross.live.Pair` — the 1s replay's loop — so a paper day is comparable
 with `xbacktest --data logs/xbooks-1s` over the same day. The center is warmed from
 the collector's last `window` seconds; with too little of it the rule stays flat.
-Events (start, open, round, minute tick summaries, stop) go to an SQLite ledger.
+Events (start, open, round, minute tick summaries, stale books, the 09:00 daily summary,
+stop) go to an SQLite ledger; Telegram (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID in .env)
+gets halts, single-leg flattens, degraded opens, slow closes, blocks, stale books,
+refused starts, start / stop and the summary, sent from the ledger off the trading loop.
+
+    .venv/bin/python tools/xlive.py --status --config live/config-xlive-ant.yaml
+    .venv/bin/python tools/xlive.py --confirm-live --flatten --config <the config with mode: live>
+
+SIGTERM (systemctl stop) stops opening, keeps any position and exits; the next start
+resumes it.
 
 Config (YAML):
     symbol: ANT                  # canonical symbol (record/aliases.yaml)
@@ -44,12 +53,14 @@ from typing import Any, Optional
 
 import aiohttp
 import yaml
+from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from entropy_arb.cross import execute, live, sim, store, venues  # noqa: E402
+from entropy_arb.cross import execute, live, ops, sim, store, venues  # noqa: E402
 from entropy_arb.cross.backtest import load_fee_discounts, resolve_fees  # noqa: E402
 from entropy_arb.cross.symbols import Market, groups, load_aliases  # noqa: E402
+from entropy_arb.maker.alert import telegram_from_env  # noqa: E402
 from entropy_arb.maker.ledger import Ledger  # noqa: E402
 from entropy_arb.maker.venue import RateLimited, VenueError  # noqa: E402
 from entropy_arb.maker.venue_arcus import ArcusVenue  # noqa: E402
@@ -149,6 +160,7 @@ async def run(args: argparse.Namespace, cfg: dict) -> None:
     p = params(cfg)
     ledger = Ledger(str(args.ledger))
     async with aiohttp.ClientSession(trust_env=True) as session:
+        alerts = ops.Alerts(ledger, telegram_from_env(session), since=(ledger.events() or [{"seq": 0}])[-1]["seq"])
         a, b, fee_rt = await resolve(session, cfg)
         feed_of = venues.feeds_for([a, b])
         feeds = [asyncio.create_task(f.run()) for f in set(feed_of.values())]   # type: ignore[attr-defined]
@@ -161,12 +173,25 @@ async def run(args: argparse.Namespace, cfg: dict) -> None:
             trader = execute.Trader(pair, execute.Executor(leg1, leg2, ledger, f"xl{int(time.time())}"),  # coids unique across ledgers
                                     first_is_a=first is a, ledger=ledger, market=cfg["symbol"],
                                     notional=p.notional)
-            await resume(trader)
+            try:
+                await resume(trader)
+            except SystemExit as e:
+                ledger.append("refused", ts=time.time(), market=cfg["symbol"], reason=str(e))
+                await alerts.drain()
+                raise
+            if args.flatten:
+                trader.close_all("flatten")
+                if not trader.closing:
+                    log.info("flatten: nothing held")
+                    stop.set()                          # runs straight to the stop event
             fills = execute.FillCheck((leg1, leg2), ledger)
             await fills.poll()                      # sets the cursors before the first order
             feeds += [task for leg in (leg1, leg2) for task in leg.venue.start_tasks(stop)]
             feeds.append(asyncio.create_task(check_fills(fills, trader, stop)))
         now = int(time.time())
+        feeds.append(asyncio.create_task(alerts.run(stop)))
+        stale = {m.id: ops.Stale(now) for m in (a, b)}
+        summarized = ops.summary_day(now)
         n, newest = await asyncio.to_thread(warm, pair, args.warmup_data, a, b, now - p.window - 1, now + 1)
         ledger.append("start", ts=time.time(), market=cfg["symbol"], mode=cfg["mode"], a=a.id, b=b.id,
                       entry_bps=pair.rule.entry_bps, fee_rt_bps=fee_rt, params=dataclasses.asdict(p),
@@ -199,6 +224,9 @@ async def run(args: argparse.Namespace, cfg: dict) -> None:
                     except execute.Halt as e:
                         log.error("halt: %s", e)
                         break
+                    if args.flatten and not trader.closing:
+                        log.info("flatten: done")
+                        break
                 elif ev := pair.step(t, qa, qb):
                     kind = ev.pop("kind")
                     ledger.append(kind, ts=time.time(), market=cfg["symbol"], paper=True,
@@ -208,6 +236,13 @@ async def run(args: argparse.Namespace, cfg: dict) -> None:
                     ledger.append("warm", ts=time.time(), market=cfg["symbol"], paper=paper, t=pair.seen[-1][0],
                                   center=pair.seen[-1][4], warm_ticks=n)   # compare: replay's center at t
                     warm_logged = True
+                for m, q in ((a, qa), (b, qb)):
+                    if sec := stale[m.id].seen(t, q is not None):
+                        ledger.append("stale", ts=time.time(), market=cfg["symbol"], paper=paper, leg=m.id, sec=sec)
+                if ops.summary_day(t) > summarized:         # first tick after 09:00 Asia/Shanghai
+                    summarized = ops.summary_day(t)
+                    ledger.append("summary", ts=time.time(), market=cfg["symbol"], mode=cfg["mode"],
+                                  **ops.summary(ledger, t - 86400, t, paper))
                 minute["ticks"] += 1
                 minute["valid"] += bool(qa and qb)
                 minute["age_a"] = max(minute["age_a"], ga[0] if ga else -1)
@@ -221,10 +256,20 @@ async def run(args: argparse.Namespace, cfg: dict) -> None:
         finally:
             ledger.append("stop", ts=time.time(), market=cfg["symbol"], paper=paper, state=pair.rule.state(),
                           q1=trader and trader.q1, q2=trader and trader.q2)
+            try:
+                await asyncio.wait_for(alerts.drain(), 15)
+            except asyncio.TimeoutError:
+                log.warning("stop alert not sent in time")
             ledger.close()
             for task in feeds:
                 task.cancel()
             await asyncio.gather(*feeds, return_exceptions=True)
+
+
+def default_ledger(cfg: dict) -> Path:
+    """Paper and live never share a ledger (or its lock): the paper service runs alongside."""
+    tag = "-live" if cfg.get("mode") == "live" else ""
+    return ROOT / "logs" / "xlive" / f"{cfg['symbol']}{tag}.sqlite"
 
 
 def main() -> None:
@@ -233,11 +278,21 @@ def main() -> None:
     ap.add_argument("--paper", action="store_true", help="fill on the next tick's books; no orders")
     ap.add_argument("--confirm-live", action="store_true", help="required with mode: live — sends real orders")
     ap.add_argument("--warmup-data", type=Path, default=ROOT / "logs" / "xbooks-1s")
-    ap.add_argument("--ledger", type=Path, help="default logs/xlive/<symbol>.sqlite")
+    ap.add_argument("--ledger", type=Path, help="default logs/xlive/<symbol>.sqlite, live <symbol>-live.sqlite")
+    ap.add_argument("--status", action="store_true", help="print state, position and today's result; no trading")
+    ap.add_argument("--flatten", action="store_true", help="live: close the position in B order, then exit")
     args = ap.parse_args()
     cfg = yaml.safe_load(args.config.read_text())
+    args.ledger = args.ledger or default_ledger(cfg)
+    if args.status:
+        if not args.ledger.exists():
+            sys.exit(f"no ledger {args.ledger}")
+        print(ops.status_text(Ledger(str(args.ledger)), time.time()))
+        return
     check_mode(cfg, args)
-    args.ledger = args.ledger or ROOT / "logs" / "xlive" / f"{cfg['symbol']}.sqlite"
+    if args.flatten and cfg["mode"] != "live":
+        sys.exit("--flatten closes a live position; paper holds none across processes")
+    load_dotenv()
     args.ledger.parent.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     with args.ledger.with_suffix(".lock").open("w") as lock:

@@ -575,3 +575,22 @@ def test_the_fill_check_loop_halts_the_trader_on_a_mismatch_or_a_broken_check(tm
         await asyncio.wait_for(xlive().check_fills(Polls(*results), tr, asyncio.Event(), every=0.001), 5)
     run(go())
     assert tr.halt_reason == halt
+
+
+def test_flatten_closes_the_whole_position_in_b_order_whatever_the_rule_says(tmp_path):
+    tr, lighter, arcus, ledger = trader(tmp_path)
+    tr.close_all("flatten")
+    assert tr.closing is None                                            # flat: nothing to close
+    t0 = drive(tr, lambda tr: tr.q1 > 0)
+    held, n = tr.q1, len(lighter.placed)
+    tr.close_all("flatten")
+    drive(tr, lambda tr: tr.closing is None, start=t0 + 1)
+    (rnd,) = ledger.events("round")
+    assert rnd["reason"] == "flatten" and rnd["q1"] == held and rnd["t_out"] == t0 + 1
+    assert lighter.placed[n].reduce_only and arcus.placed[-1].reduce_only
+
+
+def test_live_and_paper_default_to_separate_ledgers():
+    paper = xlive().default_ledger({"symbol": "ANT", "mode": "paper"})
+    assert paper.name == "ANT.sqlite"                                    # gate ② reads this one
+    assert xlive().default_ledger({"symbol": "ANT", "mode": "live"}).name == "ANT-live.sqlite"

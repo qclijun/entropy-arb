@@ -216,6 +216,12 @@ class Trader:
         self.pair.ea, self.pair.eb, self.q1, self.q2 = pos["ea"], pos["eb"], pos["q1"], pos["q2"]
         self.closing = pos["closing"]
 
+    def close_all(self, reason: str) -> None:
+        """Start closing the whole position; each later tick with books closes what is left."""
+        if self.pair.rule.side and not self.closing:
+            self.closing = {"reason": reason, "since": self.wall(), "alerted": False,
+                            "q1": 0.0, "c1": 0.0, "q2": 0.0, "c2": 0.0}
+
     def held(self) -> tuple[float, float]:
         """Signed position (+ long) this trader holds on the first and second leg."""
         long_a = 1 if self.pair.rule.side > 0 else -1
@@ -293,8 +299,7 @@ class Trader:
             return
         assert qa and qb                          # a signal needs both books
         if sig["kind"] == "close":
-            self.closing = {"reason": sig["reason"], "since": self.wall(), "alerted": False,
-                            "q1": 0.0, "c1": 0.0, "q2": 0.0, "c2": 0.0}
+            self.close_all(sig["reason"])
             await self._close(t, qa, qb)
             return
         if why := await self._why_not_open():
