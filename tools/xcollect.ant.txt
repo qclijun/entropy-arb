@@ -1,2 +1,5 @@
-# 1s 采样实例（entropy-xcollect-1s）：只录 ANT 的 arcus~lighter，验证秒级成交延迟下的价差回归
+# 1s 采样实例（entropy-xcollect-1s）：ANT 的 arcus~lighter，加 10s 筛选出的候选（.scratch/cross-live/assets/screen/report-20261202.md）
+# 门槛 ① 的 ≥50 轮可跨配对合并（2026-12-02）。分批加：arcus 每个市场一个 socket、按 IP 共享限额，加完看一小时日志
 ANT
+MU
+COIN

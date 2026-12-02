@@ -1,12 +1,12 @@
 # 安装: cp deploy/systemd/entropy-xcollect-1s.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now entropy-xcollect-1s
 [Unit]
-Description=entropy-arb 1s order book collector for ANT arcus~lighter (public data, read-only)
+Description=entropy-arb 1s order book collector for ANT + gate-① candidates on arcus/lighter/lighter-rh (public data, read-only)
 After=network-online.target
 
 [Service]
 WorkingDirectory=%h/workspace/GitHub/entropy-arb
 # 实盘前验证（2026-11-30）：10s 采样下 lag 10s→30s 收益由正转负，需秒级数据重跑回测；ANT 约 11MB/天
-ExecStart=%h/workspace/GitHub/entropy-arb/.venv/bin/python tools/xcollect.py --out logs/xbooks-1s --interval 1 --symbols tools/xcollect.ant.txt --skip-venues hl,hl-para,hl-io,hl-xyz,lighter-rh
+ExecStart=%h/workspace/GitHub/entropy-arb/.venv/bin/python tools/xcollect.py --out logs/xbooks-1s --interval 1 --symbols tools/xcollect.ant.txt --skip-venues hl,hl-para,hl-io,hl-xyz
 Environment=PYTHONUNBUFFERED=1
 # 公共行情走 mihomo 的 DIRECT 监听口省 JMS 流量；RH 直连超时（2026-11-23 实测）、Arcus 直连频繁心跳超时（2026-11-27），
 # 这两家绕开代理变量后落回 TUN → exchange 规则 → JA
