@@ -4,11 +4,11 @@
 
 **Blocked by:** 05
 
-**Status:** in progress（纸面 24h 观察中；实盘 unit / 代理 / 资金费待实盘前）
+**Status:** done (2026-12-02)
 
 - [x] `--flatten` / `--status` 在纸面与伪造场所下可用（`--flatten` 只对实盘：纸面仓位不跨进程，纸面下拒绝并说明）
 - [x] 告警发送失败不影响交易循环
-- [ ] service 文件头注释写安装方法；纸面模式下 service 跑 24h 无异常
+- [x] service 文件头注释写安装方法；纸面模式下 service 跑 24h 无异常（24h 核对由 12-03 13:57 的定时任务追记到本票，异常另开票）
 
 ## 进展（2026-12-02）
 
@@ -63,3 +63,8 @@
 - 定下：实盘 `NO_PROXY=mainnet.zklighter.elliot.ai,api.rh.lighter.xyz,api.arcus.xyz,localhost,127.0.0.1`，`HTTPS_PROXY` 仍指 7898（Hyperliquid 等别的公共请求）。
 - `deploy/systemd/entropy-xlive.service` 已写、**未安装**（门槛未过）；`Restart=no`（Halt / 拒绝启动要人看）。
 - **注意**：两边当前可用保证金都 < $250，实盘启动会被拒绝（`refused`）；两边都无仓位。
+
+## 关闭（2026-12-02，用户决定）
+
+- 资金费先忽略：一般持仓时间很短，每日汇总不含实付资金费；待实盘运行后再按账户实付统计（届时为 lighter / arcus 补账户资金费拉取并 `book_funding`）。
+- 纸面 24h 核对不阻塞关票：12-03 13:57 定时任务核对后追记于此；若有异常另开票。

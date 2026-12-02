@@ -45,7 +45,7 @@ Label: wayfinder:map
 - 单腿敞口（两腿数量差 > 一个步长）是唯一自动平仓场景；停机保留已对冲持仓。
 - 每次状态变化持久化到账本；启动时与两场所实际仓位对账，不一致拒绝启动。
 - 杠杆在网页手动设；启动与每次开仓前检查两边可用保证金 ≥ $250。
-- Telegram（`.env` 已配）：停机、单腿敞口与补平、degraded、陈旧 > 30s、对账不一致、启停；09:00 每日汇总（含两边当日实付资金费）。
+- Telegram（`.env` 已配）：停机、单腿敞口与补平、degraded、陈旧 > 30s、对账不一致、启停；09:00 每日汇总（资金费先忽略：持仓时间短，2026-12-02 决定待实盘运行后再按账户实付统计）。
 - 控制：`systemctl stop` = 停止开新仓、保留持仓、退出；`--flatten` 按 B 顺序平仓后退出；`--status` 打印状态、两边仓位、当日盈亏。
 
 ## Tickets
@@ -59,7 +59,7 @@ Label: wayfinder:map
 | 03 | [纸面模式贯穿路径](issues/03-paper-mode.md) | 01, 08 | done |
 | 04 | [B 顺序下单执行与单腿处理](issues/04-execution.md) | 02, 03 | done |
 | 05 | [启动对账、风控与重启恢复](issues/05-startup-risk.md) | 04 | done |
-| 06 | [运维：控制命令、告警、每日汇总、systemd](issues/06-ops.md) | 05 | todo |
+| 06 | [运维：控制命令、告警、每日汇总、systemd](issues/06-ops.md) | 05 | done |
 | 07 | [门槛工具：1s 回测分时段报告与纸面对照](issues/07-gate-tooling.md) | 01, 03, 08 | done |
 | 08 | [采集器按交易所时间计盘口 age，跨腿时间对齐](issues/08-exchange-time-age.md) | 无 | done |
 | 09 | [entropy-collect 晚间时延验证与新鲜度口径](issues/09-entropy-collect-evening-lag.md) | 无（等晚间探测） | done |
