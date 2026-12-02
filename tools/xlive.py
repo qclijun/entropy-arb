@@ -6,8 +6,9 @@
 
 Live sends real orders in B order (entropy_arb/cross/execute.py): the `first` venue's IOC
 alone, then the other venue for what actually filled; an unhedged leg is flattened and
-the process halts. It starts only when both venues hold no position (startup
-reconciliation is ticket 05) and needs the venues' credentials in .env.
+the process halts. It resumes the ledger's position and starts only when both venues
+hold exactly that and have $250 free margin; a background check books venue fills and
+halts on a mismatch. Needs the venues' credentials in .env.
 
 Books come from the same public feeds as the 1s collector (entropy_arb/cross/venues.py:
 venue-clock ages, no credentials), sampled on the whole-second grid, and go through
@@ -50,6 +51,7 @@ from entropy_arb.cross import execute, live, sim, store, venues  # noqa: E402
 from entropy_arb.cross.backtest import load_fee_discounts, resolve_fees  # noqa: E402
 from entropy_arb.cross.symbols import Market, groups, load_aliases  # noqa: E402
 from entropy_arb.maker.ledger import Ledger  # noqa: E402
+from entropy_arb.maker.venue import RateLimited, VenueError  # noqa: E402
 from entropy_arb.maker.venue_arcus import ArcusVenue  # noqa: E402
 from entropy_arb.maker.venue_lighter import LighterHedgeVenue  # noqa: E402
 
@@ -104,11 +106,32 @@ async def adapter(session: aiohttp.ClientSession, m: Market) -> execute.Leg:
     raise SystemExit(f"no order adapter for {m.venue}")
 
 
-async def require_flat(*legs: execute.Leg) -> None:
-    """Live starts only from no position: restoring an open pair is ticket 05's reconciliation."""
-    held = {leg.venue.name: await leg.venue.position(leg.market) for leg in legs}
-    if any(held.values()):
-        raise SystemExit(f"venues hold positions {held}: flatten them first (reconciliation: ticket 05)")
+async def resume(trader: execute.Trader) -> None:
+    """Restore the ledger's position; start only if both venues hold exactly that, with margin."""
+    trader.restore()
+    if bad := await trader.reconcile():
+        raise SystemExit(f"venues disagree with the ledger, not starting: {bad}")
+    if (free := await trader.ex.free_margin()) < trader.MIN_MARGIN_USD:
+        raise SystemExit(f"free margin ${free:.0f} < ${trader.MIN_MARGIN_USD:.0f}, not starting")
+
+
+async def check_fills(fc: execute.FillCheck, trader: execute.Trader, stop: asyncio.Event,
+                      every: float = 10.0) -> None:
+    """Book venue fills every `every` seconds; halt the trader on a mismatch or a broken check."""
+    while not stop.is_set():
+        try:
+            if bad := await fc.poll():
+                trader.halt_reason = f"fill check: {bad}"
+                return
+        except (VenueError, RateLimited) as e:   # try again next round
+            log.warning("fill check: %s", e)
+        except Exception as e:                   # no reconciliation is no trading
+            trader.halt_reason = f"fill check failed: {e!r}"
+            return
+        try:
+            await asyncio.wait_for(stop.wait(), every)
+        except asyncio.TimeoutError:
+            pass
 
 
 def check_mode(cfg: dict, args: argparse.Namespace) -> None:
@@ -135,11 +158,14 @@ async def run(args: argparse.Namespace, cfg: dict) -> None:
         if not paper:
             first, second = (a, b) if a.venue == cfg["first"] else (b, a)
             leg1, leg2 = await adapter(session, first), await adapter(session, second)
-            await require_flat(leg1, leg2)
-            feeds += [task for leg in (leg1, leg2) for task in leg.venue.start_tasks(stop)]
             trader = execute.Trader(pair, execute.Executor(leg1, leg2, ledger, f"xl{int(time.time())}"),  # coids unique across ledgers
                                     first_is_a=first is a, ledger=ledger, market=cfg["symbol"],
                                     notional=p.notional)
+            await resume(trader)
+            fills = execute.FillCheck((leg1, leg2), ledger)
+            await fills.poll()                      # sets the cursors before the first order
+            feeds += [task for leg in (leg1, leg2) for task in leg.venue.start_tasks(stop)]
+            feeds.append(asyncio.create_task(check_fills(fills, trader, stop)))
         now = int(time.time())
         n, newest = await asyncio.to_thread(warm, pair, args.warmup_data, a, b, now - p.window - 1, now + 1)
         ledger.append("start", ts=time.time(), market=cfg["symbol"], mode=cfg["mode"], a=a.id, b=b.id,

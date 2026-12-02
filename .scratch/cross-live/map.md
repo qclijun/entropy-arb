@@ -58,7 +58,7 @@ Label: wayfinder:map
 | 02 | [共享场所适配器两处缺陷](issues/02-adapter-fixes.md) | 无 | done |
 | 03 | [纸面模式贯穿路径](issues/03-paper-mode.md) | 01, 08 | done |
 | 04 | [B 顺序下单执行与单腿处理](issues/04-execution.md) | 02, 03 | done |
-| 05 | [启动对账、风控与重启恢复](issues/05-startup-risk.md) | 04 | todo |
+| 05 | [启动对账、风控与重启恢复](issues/05-startup-risk.md) | 04 | done |
 | 06 | [运维：控制命令、告警、每日汇总、systemd](issues/06-ops.md) | 05 | todo |
 | 07 | [门槛工具：1s 回测分时段报告与纸面对照](issues/07-gate-tooling.md) | 01, 03, 08 | done |
 | 08 | [采集器按交易所时间计盘口 age，跨腿时间对齐](issues/08-exchange-time-age.md) | 无 | done |

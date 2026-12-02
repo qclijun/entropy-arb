@@ -40,11 +40,14 @@ class FakeVenue:
         self.orders: dict = {}
         self.placed: list = []
         self.query_errors, self.reports_avg, self.hidden = 0, True, {}
+        self.free, self.pos, self.fills = 1000.0, 0.0, []       # margin, position(), fetch_fills()
 
     def meta(self, market):
         return self.m
 
     async def place(self, req):
+        if req.qty <= 0:                         # as lighter: a zero-size reduce-only IOC once closed it all
+            raise VenueError(f"non-positive qty {req.qty}")
         self.placed.append(req)
         step = self.script.pop(0) if self.script else ("fill", 1.0, 0.0)
         if step[0] == "reject":
@@ -64,6 +67,16 @@ class FakeVenue:
         if step[0] == "late":
             return UNKNOWN
         return ACCEPTED
+
+    async def equity(self):
+        return (self.free, self.free)
+
+    async def position(self, market):
+        return self.pos
+
+    async def fetch_fills(self, market, cursor):
+        got, self.fills = self.fills, []
+        return got, "c"
 
     async def query_order(self, coid):
         if self.query_errors:
@@ -115,21 +128,16 @@ def test_the_second_leg_follows_what_the_first_actually_filled(tmp_path):
     assert first["ms"] == 300 and second["ms"] == 0
 
 
-def test_a_refused_hedge_widens_then_flattens_the_first_leg_and_halts(tmp_path):
+def test_a_refused_hedge_widens_each_retry_then_reports_what_it_got(tmp_path):
     ex, lighter, arcus, ledger = executor(tmp_path, second_script=[("reject",)] * 4)
-    with pytest.raises(execute.Halt):
-        run(ex.open("buy", "sell", 4.0, 100.0, 100.5))
+    assert run(ex.open("buy", "sell", 4.0, 100.0, 100.5)) == execute.Legs(4.0, 100.03, 0.0, None)
     assert [round((100.5 - o.px) / 100.5 * 1e4) for o in arcus.placed] == [10, 15, 20, 25]
-    flat = lighter.placed[-1]
-    assert (flat.side, flat.qty, flat.reduce_only) == ("sell", 4.0, True)
-    assert ledger.events("leg")[-1]["why"] == "flatten"
 
 
 def test_the_hedge_gives_up_after_its_window_even_with_retries_left(tmp_path):
     slow = [("fill", 0.0, 1.5)] * 4                                    # each try takes 1.5s, fills nothing
     ex, lighter, arcus, _ = executor(tmp_path, second_script=slow)
-    with pytest.raises(execute.Halt):
-        run(ex.open("buy", "sell", 4.0, 100.0, 100.5))
+    assert run(ex.open("buy", "sell", 4.0, 100.0, 100.5)).q2 == 0.0
     assert len(arcus.placed) == 2
 
 
@@ -186,10 +194,10 @@ def test_close_goes_first_leg_first_and_a_partial_close_leaves_the_rest(tmp_path
     assert (lighter.placed[0].side, arcus.placed[0].side, arcus.placed[0].qty) == ("sell", "buy", 1.0)
 
 
-def test_a_close_the_second_leg_cannot_follow_halts(tmp_path):
+def test_a_close_the_second_leg_cannot_follow_reports_what_each_leg_closed(tmp_path):
     ex, lighter, arcus, _ = executor(tmp_path, second_script=[("reject",)] * 4)
-    with pytest.raises(execute.Halt, match="unhedged"):
-        run(ex.close("sell", "buy", 4.0, 100.0, 100.5))
+    got = run(ex.close("sell", "buy", 4.0, 100.0, 100.5))
+    assert (got.q1, got.q2, len(arcus.placed)) == (4.0, 0.0, 4)
 
 
 def trader(tmp_path):
@@ -198,7 +206,7 @@ def trader(tmp_path):
     ex, lighter, arcus, ledger = executor(tmp_path)
     pair = live.Pair(5.0, 2.0, P)
     return execute.Trader(pair, ex, first_is_a=False, ledger=ledger, market="ANT", notional=P.notional,
-                          clock=ex.clock, wall=ex.clock), lighter, arcus, ledger
+                          wall=ex.clock), lighter, arcus, ledger
 
 
 def drive(tr, until, start=1000, stop=1600):
@@ -267,13 +275,33 @@ def test_a_partial_close_keeps_closing_each_tick_and_alerts_after_a_minute(tmp_p
     assert rnd["usd"] == pytest.approx(rnd["pnl_bps"] / 1e4 * held * tr.pair.eb)   # filled, not configured
 
 
-def test_a_halt_is_logged_with_what_is_held_then_raised(tmp_path):
+def test_an_open_the_hedge_refuses_flattens_the_first_leg_halts_and_restarts_flat(tmp_path):
     tr, lighter, arcus, ledger = trader(tmp_path)
     arcus.script = [("reject",)] * 4
-    with pytest.raises(execute.Halt):
+    with pytest.raises(execute.Halt, match="hedged 0.0"):
         drive(tr, lambda tr: False)
+    opened, flat = lighter.placed
+    assert (flat.side, flat.qty, flat.reduce_only) == ("sell" if opened.side == "buy" else "buy", opened.qty, True)
     (h,) = ledger.events("halt")
-    assert "flattened" in h["reason"] and h["state"]["side"] == 0
+    assert h["state"]["side"] == 0 and (h["pos"]["q1"], h["pos"]["q2"]) == (0.0, 0.0)
+    assert run(restarted(tmp_path, tr).reconcile()) is None             # venues flat, ledger flat
+
+
+def test_a_partly_hedged_open_levels_to_the_hedge_halts_and_restarts_holding_it(tmp_path):
+    tr, lighter, arcus, ledger = trader(tmp_path)
+    arcus.script = [("fill", 0.5, 0.0)] + [("reject",)] * 3
+    with pytest.raises(execute.Halt, match="levelled"):
+        t = drive(tr, lambda tr: False)
+    opened = lighter.placed[0]
+    half = floor_step(arcus.placed[0].qty * 0.5, ARCUS.qty_step)        # arcus floors to its grid
+    assert lighter.placed[1].reduce_only and lighter.placed[1].qty == pytest.approx(opened.qty - half)
+    h = ledger.events("halt")[0]
+    assert h["state"]["side"] != 0 and h["pos"]["q1"] == pytest.approx(half) and h["pos"]["q2"] == half
+    lighter.pos, arcus.pos = tr.held()
+    new = restarted(tmp_path, tr)
+    assert run(new.reconcile()) is None and new.q2 == half
+    drive(new, lambda tr: bool(ledger.events("round")), start=int(tr.ex.clock.t) + 1)
+    assert ledger.events("round")[0]["q2"] == half
 
 
 def xlive():
@@ -298,16 +326,252 @@ def test_real_orders_need_both_mode_live_and_the_confirm_flag(mode, paper, confi
             xlive().check_mode({"mode": mode}, args)
 
 
-def test_live_refuses_to_start_with_a_position_on_either_venue(tmp_path):
-    ex, lighter, arcus, _ = executor(tmp_path)
+def restarted(tmp_path, tr):
+    """A new process on the same ledger and venues: fresh pair, position from the ledger."""
+    from entropy_arb.cross import live
+    from test_cross_live import P
+    ex = execute.Executor(tr.ex.first, tr.ex.second, tr.ledger, "t2", clock=tr.ex.clock, sleep=tr.ex.sleep,
+                          wall=tr.ex.clock)
+    new = execute.Trader(live.Pair(5.0, 2.0, P), ex, first_is_a=False, ledger=tr.ledger, market="ANT",
+                         notional=P.notional, wall=ex.clock)
+    new.restore()
+    return new
 
-    async def position(held):
-        return held
-    for held in ((0.0, 0.0), (0.0, -1.5), (2.0, 0.0)):
-        lighter.position = lambda market, h=held[0]: position(h)
-        arcus.position = lambda market, h=held[1]: position(h)
-        if held == (0.0, 0.0):
-            run(xlive().require_flat(ex.first, ex.second))
-        else:
-            with pytest.raises(SystemExit, match="flatten"):
-                run(xlive().require_flat(ex.first, ex.second))
+
+def test_a_restart_with_a_position_reconciles_then_closes_it_by_the_rule(tmp_path):
+    tr, lighter, arcus, ledger = trader(tmp_path)
+    t0 = drive(tr, lambda tr: tr.q1 > 0)
+    lighter.pos, arcus.pos = tr.held()
+    assert lighter.pos == (tr.q1 if lighter.placed[0].side == "buy" else -tr.q1)   # what the orders did
+    assert arcus.pos == (tr.q2 if arcus.placed[0].side == "buy" else -tr.q2)
+    new = restarted(tmp_path, tr)
+    assert (new.q1, new.q2, new.pair.rule.state(), new.pair.eb) == (tr.q1, tr.q2, tr.pair.rule.state(), tr.pair.eb)
+    assert run(new.reconcile()) is None
+    drive(new, lambda tr: bool(ledger.events("round")), start=t0 + 1)
+    assert new.q1 == 0 and ledger.events("round")[0]["t_in"] == tr.pair.rule.t_in
+
+
+def test_a_restart_refuses_when_a_venue_disagrees_with_the_ledger(tmp_path):
+    tr, lighter, arcus, ledger = trader(tmp_path)
+    assert run(tr.reconcile()) is None                                   # flat and flat
+    arcus.pos = -1.5
+    assert "arcus" in run(tr.reconcile()) and "lighter" not in run(tr.reconcile())
+    drive(tr, lambda tr: tr.q1 > 0)
+    lighter.pos, arcus.pos = tr.held()
+    lighter.pos += 0.0002                                                # two lighter steps off
+    assert "lighter" in run(restarted(tmp_path, tr).reconcile())
+    lighter.pos -= 0.0002 - 0.00004                                      # float noise under half a step
+    assert run(restarted(tmp_path, tr).reconcile()) is None
+
+
+def test_a_partly_closed_position_resumes_closing_after_a_restart(tmp_path):
+    tr, lighter, arcus, ledger = trader(tmp_path)
+    t0 = drive(tr, lambda tr: tr.q1 > 0)
+    held = tr.q1
+    lighter.script = [("fill", 0.5, 0.0)] + [("fill", 0.0, 0.0)] * 300
+    t1 = drive(tr, lambda tr: tr.closing is not None, start=t0 + 1)
+    new = restarted(tmp_path, tr)
+    assert new.closing == tr.closing and new.q1 == tr.q1 < held
+    lighter.script = []
+    drive(new, lambda tr: tr.closing is None, start=t1 + 1)
+    (rnd,) = ledger.events("round")
+    assert rnd["q1"] == held
+
+
+def blocked_at_first_signal(tmp_path, setup):
+    tr, lighter, arcus, ledger = trader(tmp_path)
+    setup(tr, lighter, ledger)
+    drive(tr, lambda tr: bool(ledger.events("block")), stop=1200)
+    drive(tr, lambda tr: False if tr.ex.clock.t < 1199 else True, start=int(tr.ex.clock.t) + 1, stop=1200)
+    return tr, lighter, ledger
+
+
+def test_no_opens_after_three_consecutive_venue_errors_until_a_restart(tmp_path):
+    def setup(tr, lighter, ledger):
+        tr.ex.errors = 3
+    tr, lighter, ledger = blocked_at_first_signal(tmp_path, setup)
+    assert lighter.placed == [] and len(ledger.events("block")) == 1
+    assert "errors" in ledger.events("block")[0]["why"]
+    tr.ex.errors = 0                                                     # sticky
+    drive(tr, lambda tr: False if tr.ex.clock.t < 1300 else True, start=1200, stop=1301)
+    assert lighter.placed == []
+
+
+def test_venue_errors_count_consecutively_and_a_clean_order_resets_them(tmp_path):
+    ex, lighter, arcus, _ = executor(tmp_path, second_script=[("reject",), ("rate",), ("lost", 1.0), ("fill", 0.0, 0)])
+    counts = []
+    for _ in range(4):
+        run(ex.ioc(ex.second, "sell", 1.0, 100.0, 10.0, "open"))
+        counts.append(ex.errors)
+    assert counts == [1, 2, 3, 0]                                        # an unfilled clean IOC is no error
+
+
+def test_no_opens_while_today_lost_more_than_ten_dollars(tmp_path):
+    def setup(tr, lighter, ledger):
+        ledger.append("round", ts=tr.ex.clock() - 86400, usd=-50.0)     # yesterday: does not count
+        ledger.append("round", ts=tr.ex.clock(), usd=-6.0, paper=True)   # paper: does not count
+        ledger.append("round", ts=tr.ex.clock(), usd=-10.5)
+    tr, lighter, ledger = blocked_at_first_signal(tmp_path, setup)
+    assert lighter.placed == [] and ledger.events("block")[0]["why"] == "day loss $10.50"
+
+
+def test_a_loss_of_exactly_ten_dollars_still_opens(tmp_path):
+    tr, lighter, arcus, ledger = trader(tmp_path)
+    ledger.append("round", ts=tr.ex.clock(), usd=-10.0)
+    drive(tr, lambda tr: tr.q1 > 0)
+
+
+def test_no_opens_while_either_venue_has_under_250_free_margin(tmp_path):
+    def setup(tr, lighter, ledger):
+        tr.ex.second.venue.free = 249.0
+    tr, lighter, ledger = blocked_at_first_signal(tmp_path, setup)
+    assert lighter.placed == [] and ledger.events("block")[0]["why"] == "free margin $249"
+    tr.ex.second.venue.free = 250.0
+    drive(tr, lambda tr: tr.q1 > 0, start=1200)
+
+
+def test_legs_apart_by_more_than_a_step_are_levelled_on_the_longer_leg(tmp_path):
+    tr, lighter, arcus, ledger = trader(tmp_path)
+    t0 = drive(tr, lambda tr: tr.q1 > 0)
+    held = tr.q1
+    tr.q2 = held - 1.0                                                   # e.g. restored after a close halt
+    n = len(lighter.placed)
+    run(tr.tick(t0 + 1, *[q.get(t0 + 1) for q in __import__("test_cross_live").quotes()]))
+    flat = lighter.placed[n]
+    assert flat.reduce_only and flat.qty == 1.0 and len(lighter.placed) == n + 1 and arcus.placed[1:] == []
+    assert tr.q1 == tr.q2 == held - 1.0 and ledger.events("level")[0]["done"] == 1.0
+
+
+def test_a_close_halt_residue_is_flattened_and_the_round_finished_after_restart(tmp_path):
+    tr, lighter, arcus, ledger = trader(tmp_path)
+    t0 = drive(tr, lambda tr: tr.q1 > 0)
+    held = tr.q1
+    arcus.script = [("reject",)] * 5                                    # the close's 4 tries, then the level
+    with pytest.raises(execute.Halt, match="levelling"):
+        drive(tr, lambda tr: False, start=t0 + 1)                       # first leg closed, second refused
+    close_try, level = ledger.events("leg")[-2:]
+    assert close_try["why"] == "close" and level["why"] == "flatten"
+    assert ledger.events("halt")[0]["t"] == int(close_try["ts"])        # levelled on the close's own tick
+    lighter.pos, arcus.pos = tr.held()
+    new = restarted(tmp_path, tr)
+    assert run(new.reconcile()) is None and new.q1 == 0 and new.q2 == held
+    t = int(tr.ex.clock.t) + 1
+    drive(new, lambda tr: tr.closing is None, start=t)
+    assert arcus.placed[-1].reduce_only and arcus.placed[-1].qty == held
+    (rnd,) = ledger.events("round")
+    assert rnd["q2"] == held and new.q2 == 0
+
+
+def test_a_level_that_does_not_fill_halts(tmp_path):
+    tr, lighter, arcus, ledger = trader(tmp_path)
+    t0 = drive(tr, lambda tr: tr.q1 > 0)
+    tr.q2 = tr.q1 - 1.0
+    lighter.script = [("fill", 0.0, 0.0)]
+    with pytest.raises(execute.Halt, match="levelling"):
+        drive(tr, lambda tr: False, start=t0 + 1)
+
+
+def test_a_fill_check_mismatch_halts_on_the_next_tick(tmp_path):
+    tr, lighter, arcus, ledger = trader(tmp_path)
+    tr.halt_reason = "arcus x-1: venue fills 1.0, booked 2.0"
+    with pytest.raises(execute.Halt):
+        drive(tr, lambda tr: False)
+    assert ledger.events("halt")[0]["reason"].startswith("arcus x-1")
+
+
+def test_the_fill_check_compares_venue_fills_with_what_was_booked(tmp_path):
+    from entropy_arb.maker.venue import Fill
+    ex, lighter, arcus, ledger = executor(tmp_path)
+    fc = execute.FillCheck((ex.first, ex.second), ledger, wall=ex.clock)
+    run(ex.open("buy", "sell", 4.0, 100.0, 100.5))
+    l1, a1 = (e["coid"] for e in ledger.events("leg"))
+    lighter.fills = [Fill("f1", l1, "ANT", "buy", 100.03, 4.0, ex.clock(), fee=0.01)]
+    arcus.fills = [Fill("f2", a1, "ANT-USD", "sell", 100.45, 3.0, ex.clock())]
+    assert run(fc.poll()) is None                                        # inside the grace period
+    ex.clock.t += execute.FillCheck.GRACE_SEC
+    assert run(fc.poll()) == f"arcus {a1}: venue fills 3.0, booked 4.0"
+    arcus.fills = [Fill("f3", a1, "ANT-USD", "sell", 100.40, 1.0, ex.clock()),
+                   Fill("f2", a1, "ANT-USD", "sell", 100.45, 3.0, ex.clock())]   # f2 again: booked once
+    assert run(fc.poll()) is None
+    assert [e["fee"] for e in ledger.events("fill")][0] == 0.01 and len(ledger.events("fill")) == 3
+
+
+def test_xlive_resumes_only_when_the_venues_agree_and_have_margin(tmp_path):
+    tr, lighter, arcus, ledger = trader(tmp_path)
+    t0 = drive(tr, lambda tr: tr.q1 > 0)
+    lighter.pos, arcus.pos = tr.held()
+    new = restarted(tmp_path, tr)
+    new.q1 = new.q2 = 0.0                                                # resume() restores them
+    run(xlive().resume(new))
+    assert new.q1 == tr.q1
+    arcus.pos = 0.0
+    with pytest.raises(SystemExit, match="disagree"):
+        run(xlive().resume(restarted(tmp_path, tr)))
+    arcus.pos = tr.held()[1]
+    lighter.free = 100.0
+    with pytest.raises(SystemExit, match="margin"):
+        run(xlive().resume(restarted(tmp_path, tr)))
+
+
+def test_the_fill_check_skips_orders_sent_before_it_started(tmp_path):
+    ex, lighter, arcus, ledger = executor(tmp_path)
+    run(ex.open("buy", "sell", 4.0, 100.0, 100.5))                      # a previous run's orders
+    fc = execute.FillCheck((ex.first, ex.second), ledger, wall=ex.clock)
+    ex.clock.t += execute.FillCheck.GRACE_SEC
+    assert run(fc.poll()) is None                                        # their fills predate the cursor
+
+
+@pytest.mark.parametrize("first_is_a, side, want", [
+    (True, -1, (-2.0, 3.0)), (True, 1, (2.0, -3.0)), (False, -1, (2.0, -3.0)), (False, 1, (-2.0, 3.0))])
+def test_held_signs_follow_the_pair_side_and_which_leg_goes_first(tmp_path, first_is_a, side, want):
+    tr = trader(tmp_path)[0]
+    tr.first_is_a, tr.q1, tr.q2 = first_is_a, 2.0, 3.0
+    tr.pair.rule.side = side                                             # -1: short A, long B
+    assert tr.held() == want
+
+
+def test_a_margin_the_venue_cannot_report_blocks_opens_and_is_asked_again_after_10s(tmp_path):
+    tr, lighter, arcus, ledger = trader(tmp_path)
+    asked = []
+
+    async def broken():
+        asked.append(tr.ex.clock())
+        raise VenueError("equity: 502")
+    arcus.equity = broken
+    drive(tr, lambda tr: len(asked) == 2, stop=1600)
+    (b,) = ledger.events("block")
+    assert b["why"] == "free margin unknown: equity: 502" and lighter.placed == []
+    assert asked[1] - asked[0] >= execute.Trader.MARGIN_RETRY_SEC
+
+
+def test_a_venue_with_no_account_counts_as_no_margin(tmp_path):
+    def setup(tr, lighter, ledger):
+        async def none():
+            return None
+        lighter.equity = none
+    tr, lighter, ledger = blocked_at_first_signal(tmp_path, setup)
+    assert ledger.events("block")[0]["why"] == "free margin $0"
+
+
+class Polls:
+    def __init__(self, *results):
+        self.results = list(results)
+
+    async def poll(self):
+        r = self.results.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+
+@pytest.mark.parametrize("results, halt", [
+    ((None, "arcus x: venue fills 1, booked 2"), "fill check: arcus x: venue fills 1, booked 2"),
+    ((VenueError("502"), "lighter y: venue fills 0, booked 1"), "fill check: lighter y: venue fills 0, booked 1"),
+    ((KeyError("timestamp"),), "fill check failed: KeyError('timestamp')")])
+def test_the_fill_check_loop_halts_the_trader_on_a_mismatch_or_a_broken_check(tmp_path, results, halt):
+    tr = trader(tmp_path)[0]
+
+    async def go():
+        await asyncio.wait_for(xlive().check_fills(Polls(*results), tr, asyncio.Event(), every=0.001), 5)
+    run(go())
+    assert tr.halt_reason == halt
