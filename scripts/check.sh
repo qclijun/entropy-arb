@@ -29,6 +29,6 @@ echo "== mypy"
 "$MYPY" --python-executable "$PY" --ignore-missing-imports --check-untyped-defs \
     entropy_arb/maker \
     entropy_arb/cross/sim.py entropy_arb/cross/store.py entropy_arb/cross/symbols.py \
-    entropy_arb/cross/quotes.py entropy_arb/cross/backtest.py entropy_arb/cross/live.py \
+    entropy_arb/cross/quotes.py entropy_arb/cross/backtest.py entropy_arb/cross/live.py entropy_arb/cross/execute.py \
     entropy_arb/xviz tools/xviz.py \
     tools/xbacktest.py tools/spy_depth_sampler.py tools/xlive.py

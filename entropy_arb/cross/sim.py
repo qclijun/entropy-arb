@@ -133,11 +133,16 @@ def spreads(a: dict[int, Quote], b: dict[int, Quote], p: Params,
     return out
 
 
-def close_pnl(side: int, ea: float, eb: float, qa: Quote, qb: Quote) -> float:
-    """Gross bps on one leg's notional from closing now a position opened at ea / eb."""
+def exit_pnl(side: int, ea: float, eb: float, xa: float, xb: float) -> float:
+    """Gross bps on one leg's notional: opened at ea / eb on A / B, closed at xa / xb."""
     if side < 0:
-        return 1e4 * ((ea - qa[3]) / ea + (qb[2] - eb) / eb)
-    return 1e4 * ((qa[2] - ea) / ea + (eb - qb[3]) / eb)
+        return 1e4 * ((ea - xa) / ea + (xb - eb) / eb)
+    return 1e4 * ((xa - ea) / ea + (eb - xb) / eb)
+
+
+def close_pnl(side: int, ea: float, eb: float, qa: Quote, qb: Quote) -> float:
+    """Gross bps on one leg's notional from closing now, at depth, a position opened at ea / eb."""
+    return exit_pnl(side, ea, eb, qa[3] if side < 0 else qa[2], qb[2] if side < 0 else qb[3])
 
 
 @dataclass

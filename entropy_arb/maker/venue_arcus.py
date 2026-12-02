@@ -35,7 +35,8 @@ from Crypto.Signature import eddsa
 from entropy_arb.book import OrderBook
 from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, OPEN, RATE_LIMITED,
                                      REJECTED, REJECTED_POST_ONLY, UNKNOWN, Fill, MarketMeta,
-                                     OrderRequest, OrderStatus, RateLimited, VenueError)
+                                     OrderRequest, OrderStatus, RateLimited, VenueError,
+                                     VenueRejected)
 
 Transport = Callable[[str, str, Mapping[str, str], bytes], Awaitable[Tuple[int, Dict[str, Any]]]]
 
@@ -68,7 +69,7 @@ _TERMINAL_CANCEL_CODES = frozenset({
 log = logging.getLogger(__name__)
 
 
-class ArcusError(VenueError):
+class ArcusError(VenueRejected):  # a 4xx answer or a local refusal; 5xx and transport stay VenueError
     def __init__(self, code: str, message: str = "", status: int = 0) -> None:
         super().__init__(f"{code}: {message}" if message else code)
         self.code, self.status = code, status

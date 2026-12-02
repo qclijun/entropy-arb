@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""Paper executor for one regression pair (回归配对; live orders: ticket 04).
+"""Paper / live executor for one regression pair (回归配对).
 
     .venv/bin/python tools/xlive.py --paper --config live/config-xlive-ant.yaml
+    .venv/bin/python tools/xlive.py --confirm-live --config live/config-xlive-ant-live.yaml   # mode: live
+
+Live sends real orders in B order (entropy_arb/cross/execute.py): the `first` venue's IOC
+alone, then the other venue for what actually filled; an unhedged leg is flattened and
+the process halts. It starts only when both venues hold no position (startup
+reconciliation is ticket 05) and needs the venues' credentials in .env.
 
 Books come from the same public feeds as the 1s collector (entropy_arb/cross/venues.py:
 venue-clock ages, no credentials), sampled on the whole-second grid, and go through
@@ -19,7 +25,8 @@ Config (YAML):
     exit_bps: 0
     stop_bps: 30
     max_hold: 86400
-    mode: paper                  # the only mode until ticket 04
+    mode: paper                  # or live (with --confirm-live)
+    first: lighter               # live: the venue whose IOC goes first
 """
 from __future__ import annotations
 
@@ -39,10 +46,12 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from entropy_arb.cross import live, sim, store, venues  # noqa: E402
+from entropy_arb.cross import execute, live, sim, store, venues  # noqa: E402
 from entropy_arb.cross.backtest import load_fee_discounts, resolve_fees  # noqa: E402
 from entropy_arb.cross.symbols import Market, groups, load_aliases  # noqa: E402
 from entropy_arb.maker.ledger import Ledger  # noqa: E402
+from entropy_arb.maker.venue_arcus import ArcusVenue  # noqa: E402
+from entropy_arb.maker.venue_lighter import LighterHedgeVenue  # noqa: E402
 
 log = logging.getLogger("xlive")
 
@@ -81,6 +90,35 @@ def warm(pair: live.Pair, root: Path, a: Market, b: Market, since: int, until: i
     return len(ts), (ts[-1] if ts else since)
 
 
+async def adapter(session: aiohttp.ClientSession, m: Market) -> execute.Leg:
+    """The order-capable venue for one listing (needs its credentials)."""
+    if m.venue == "arcus":
+        arcus = ArcusVenue.from_env(m.native, session, testnet=False)
+        await arcus.load()
+        return execute.Leg(arcus, m.native)
+    if m.venue == "lighter":
+        lighter = LighterHedgeVenue.from_env(session, m.base)
+        await lighter.load()
+        lighter.init_signer()
+        return execute.Leg(lighter, m.base)
+    raise SystemExit(f"no order adapter for {m.venue}")
+
+
+async def require_flat(*legs: execute.Leg) -> None:
+    """Live starts only from no position: restoring an open pair is ticket 05's reconciliation."""
+    held = {leg.venue.name: await leg.venue.position(leg.market) for leg in legs}
+    if any(held.values()):
+        raise SystemExit(f"venues hold positions {held}: flatten them first (reconciliation: ticket 05)")
+
+
+def check_mode(cfg: dict, args: argparse.Namespace) -> None:
+    """Paper needs mode: paper with --paper; real orders need mode: live with --confirm-live."""
+    mode = cfg.get("mode")
+    if not ((mode == "paper" and args.paper and not args.confirm_live)
+            or (mode == "live" and args.confirm_live and not args.paper)):
+        sys.exit("run paper as mode: paper with --paper, live as mode: live with --confirm-live")
+
+
 async def run(args: argparse.Namespace, cfg: dict) -> None:
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -92,13 +130,23 @@ async def run(args: argparse.Namespace, cfg: dict) -> None:
         feed_of = venues.feeds_for([a, b])
         feeds = [asyncio.create_task(f.run()) for f in set(feed_of.values())]   # type: ignore[attr-defined]
         pair = live.Pair(float(cfg["entry_bps"]), fee_rt, p)
+        paper = cfg["mode"] == "paper"
+        trader = None
+        if not paper:
+            first, second = (a, b) if a.venue == cfg["first"] else (b, a)
+            leg1, leg2 = await adapter(session, first), await adapter(session, second)
+            await require_flat(leg1, leg2)
+            feeds += [task for leg in (leg1, leg2) for task in leg.venue.start_tasks(stop)]
+            trader = execute.Trader(pair, execute.Executor(leg1, leg2, ledger, f"xl{int(time.time())}"),  # coids unique across ledgers
+                                    first_is_a=first is a, ledger=ledger, market=cfg["symbol"],
+                                    notional=p.notional)
         now = int(time.time())
         n, newest = await asyncio.to_thread(warm, pair, args.warmup_data, a, b, now - p.window - 1, now + 1)
-        ledger.append("start", ts=time.time(), market=cfg["symbol"], mode="paper", a=a.id, b=b.id,
+        ledger.append("start", ts=time.time(), market=cfg["symbol"], mode=cfg["mode"], a=a.id, b=b.id,
                       entry_bps=pair.rule.entry_bps, fee_rt_bps=fee_rt, params=dataclasses.asdict(p),
                       warm_ticks=n, warm_newest=newest)
-        log.info("paper %s: A=%s B=%s fee_rt=%.2fbp, warmed %d ticks, newest %s",
-                 cfg["symbol"], a.id, b.id, fee_rt, n, newest)
+        log.info("%s %s: A=%s B=%s fee_rt=%.2fbp, warmed %d ticks, newest %s",
+                 cfg["mode"], cfg["symbol"], a.id, b.id, fee_rt, n, newest)
         minute: dict[str, Any] = {"ticks": 0, "valid": 0, "age_a": 0, "age_b": 0}
         warm_logged = False
         last_t = newest
@@ -119,14 +167,19 @@ async def run(args: argparse.Namespace, cfg: dict) -> None:
                 ga = feed_of[a.id].snapshot(a, time.time())   # type: ignore[attr-defined]
                 gb = feed_of[b.id].snapshot(b, time.time())   # type: ignore[attr-defined]
                 qa, qb = live.quote_of(ga, p), live.quote_of(gb, p)
-                ev = pair.step(t, qa, qb)
-                if ev:
+                if trader:
+                    try:
+                        await trader.tick(t, qa, qb)      # logs its own opens, rounds, alerts, halt
+                    except execute.Halt as e:
+                        log.error("halt: %s", e)
+                        break
+                elif ev := pair.step(t, qa, qb):
                     kind = ev.pop("kind")
                     ledger.append(kind, ts=time.time(), market=cfg["symbol"], paper=True,
                                   state=pair.rule.state(), **ev)
                     log.info("%s %s", kind, ev)
                 if pair.seen and not warm_logged:
-                    ledger.append("warm", ts=time.time(), market=cfg["symbol"], paper=True, t=pair.seen[-1][0],
+                    ledger.append("warm", ts=time.time(), market=cfg["symbol"], paper=paper, t=pair.seen[-1][0],
                                   center=pair.seen[-1][4], warm_ticks=n)   # compare: replay's center at t
                     warm_logged = True
                 minute["ticks"] += 1
@@ -135,12 +188,13 @@ async def run(args: argparse.Namespace, cfg: dict) -> None:
                 minute["age_b"] = max(minute["age_b"], gb[0] if gb else -1)
                 if t % 60 == 0:
                     last = pair.seen[-1] if pair.seen else None
-                    ledger.append("tick", ts=time.time(), market=cfg["symbol"], paper=True, t=t,
+                    ledger.append("tick", ts=time.time(), market=cfg["symbol"], paper=paper, t=t,
                                   side=pair.rule.side, mid=last and last[1], center=last and last[4],
                                   **minute)
                     minute = {"ticks": 0, "valid": 0, "age_a": 0, "age_b": 0}
         finally:
-            ledger.append("stop", ts=time.time(), market=cfg["symbol"], paper=True, state=pair.rule.state())
+            ledger.append("stop", ts=time.time(), market=cfg["symbol"], paper=paper, state=pair.rule.state(),
+                          q1=trader and trader.q1, q2=trader and trader.q2)
             ledger.close()
             for task in feeds:
                 task.cancel()
@@ -151,12 +205,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--config", type=Path, required=True)
     ap.add_argument("--paper", action="store_true", help="fill on the next tick's books; no orders")
+    ap.add_argument("--confirm-live", action="store_true", help="required with mode: live — sends real orders")
     ap.add_argument("--warmup-data", type=Path, default=ROOT / "logs" / "xbooks-1s")
     ap.add_argument("--ledger", type=Path, help="default logs/xlive/<symbol>.sqlite")
     args = ap.parse_args()
     cfg = yaml.safe_load(args.config.read_text())
-    if not args.paper or cfg.get("mode") != "paper":
-        sys.exit("only paper mode exists yet (--paper and mode: paper): live orders are ticket 04")
+    check_mode(cfg, args)
     args.ledger = args.ledger or ROOT / "logs" / "xlive" / f"{cfg['symbol']}.sqlite"
     args.ledger.parent.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")

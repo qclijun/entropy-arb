@@ -215,6 +215,14 @@ def test_place_202_ws_confirmation_race_http400_and_unknown_timeout():
     with pytest.raises(ArcusError):
         asyncio.run(v3.place(OrderRequest("c-tick", MARKET, "buy", 714.605, 0.2, post_only=True)))
 
+    # Case 4b: a 4xx answer is a refusal (certainly not placed); a 5xx may have reached the book
+    from entropy_arb.maker.venue import VenueRejected
+    v4, _, _ = make_venue((400, {"error": "not enough margin", "code": "INSUFFICIENT_MARGIN"}), (500, {}),
+                          place_confirm_sec=0.01)
+    with pytest.raises(VenueRejected):
+        asyncio.run(v4.place(OrderRequest("c-400", MARKET, "buy", 714.60, 0.2, post_only=False)))
+    assert asyncio.run(v4.place(OrderRequest("c-500", MARKET, "buy", 714.60, 0.2, post_only=False))) == UNKNOWN
+
 
 def test_query_order_fallbacks_already_terminal_cancel_and_positions_margin():
     v, tr, _ = make_venue(
