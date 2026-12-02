@@ -53,6 +53,13 @@
 
 **待实盘前做（未完成，如实）**：
 - 每日汇总不含实付资金费：两边 adapter 都没有账户资金费接口（`venue_*.py` 无 funding 拉取）；纸面无实付。实盘前补 lighter / arcus 账户资金费拉取并 `book_funding`。
-- 实盘 systemd unit 未写；lighter 下单 adapter（`LighterHedgeVenue` 的 REST / ws）在 `HTTPS_PROXY=127.0.0.1:7898` 下是否可用未测（需凭证，只读调用即可验证：`load()`、`position()`、`equity()`）。
+- ~~实盘 unit / lighter 代理~~ 已做（下节）。
 - `--status` 仓位来自账本而非场所（场所仓位需凭证；启动时 `reconcile` 已保证二者一致）。
 - 纸面 service 24h 无异常的勾选待 2026-12-03 13:49 后核对（`--status`、`journalctl`、`alert_failed`）。
+
+## 实盘网络与 unit（2026-12-02）
+
+- 只读探针 `assets/probe_live_adapters.py`（只打印布尔，不打印余额/仓位/密钥；arcus 不起 ws，因其会挂 scheduleCancel）。结果 `assets/probe_live_adapters-20261202.txt`：纸面 service 的网络设置下 lighter REST 正常但下单 adapter 的盘口与账户 ws 都被 7898 代理拒（HTTP 400，即 12-01 的现象，原因在代理而非 HTTPS_PROXY 强制本身）；去掉代理或把 `mainnet.zklighter.elliot.ai` 加进 `NO_PROXY` 则盘口有数据、账户 ws ready。arcus REST 两种设置都正常。
+- 定下：实盘 `NO_PROXY=mainnet.zklighter.elliot.ai,api.rh.lighter.xyz,api.arcus.xyz,localhost,127.0.0.1`，`HTTPS_PROXY` 仍指 7898（Hyperliquid 等别的公共请求）。
+- `deploy/systemd/entropy-xlive.service` 已写、**未安装**（门槛未过）；`Restart=no`（Halt / 拒绝启动要人看）。
+- **注意**：两边当前可用保证金都 < $250，实盘启动会被拒绝（`refused`）；两边都无仓位。

@@ -1,0 +1,11 @@
+# 2026-12-02 ~14:40 CST, .scratch/cross-live/assets/probe_live_adapters.py (read-only; booleans only)
+== HTTPS_PROXY=127.0.0.1:7898, NO_PROXY=api.rh.lighter.xyz,api.arcus.xyz,localhost,127.0.0.1 (paper service env)
+lighter REST load/position/equity ok; book ws and account ws: "server rejected WebSocket connection: HTTP 400" (retries 2s..16s), book empty, account not ready after 20s
+arcus REST load/position/equity ok
+== no HTTPS_PROXY
+lighter REST ok; book ws bids/asks present; account ws ready
+arcus REST ok
+== HTTPS_PROXY=127.0.0.1:7898, NO_PROXY=mainnet.zklighter.elliot.ai,api.rh.lighter.xyz,api.arcus.xyz,localhost,127.0.0.1
+lighter REST ok; book ws bids/asks present; account ws ready (15s)
+arcus REST ok
+== all three runs: both venues flat=True, free margin >= $250 = False on both (amounts not recorded)

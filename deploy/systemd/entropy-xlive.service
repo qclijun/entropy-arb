@@ -1,0 +1,27 @@
+# 实盘：三道门槛全过之前不要安装（.scratch/cross-live/map.md）。门槛过后：
+#   cp live/config-xlive-ant.yaml live/config-xlive-ant-live.yaml，改 mode: live，加 first: lighter
+#   cp deploy/systemd/entropy-xlive.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now entropy-xlive
+# 真实下单；账本 logs/xlive/ANT-live.sqlite（与纸面 service 分开）。启动时与两所仓位对账、要求两边可用保证金 ≥ $250，
+# 不满足则拒绝启动（Telegram 收到 refused）。`systemctl --user stop entropy-xlive` = 停开新仓、保留持仓、退出；
+# 平仓退出用 `tools/xlive.py --confirm-live --flatten --config live/config-xlive-ant-live.yaml`（先 stop 本 service）。
+[Unit]
+Description=entropy-arb LIVE executor for the ANT arcus~lighter regression pair (real orders)
+After=network-online.target entropy-xcollect-1s.service
+Wants=entropy-xcollect-1s.service
+
+[Service]
+WorkingDirectory=%h/workspace/GitHub/entropy-arb
+ExecStart=%h/workspace/GitHub/entropy-arb/.venv/bin/python tools/xlive.py --confirm-live --config live/config-xlive-ant-live.yaml
+Environment=PYTHONUNBUFFERED=1
+# 公共 feed 同 1s 采集器；lighter 下单 adapter 的盘口 / 账户 ws 经 7898 代理被拒（HTTP 400，2026-12-01 与 12-02 复现），
+# 直连正常 → mainnet.zklighter.elliot.ai 进 NO_PROXY（.scratch/cross-live/assets/probe_live_adapters-20261202.txt）
+Environment=HTTPS_PROXY=http://127.0.0.1:7898
+Environment=NO_PROXY=mainnet.zklighter.elliot.ai,api.rh.lighter.xyz,api.arcus.xyz,localhost,127.0.0.1
+# 停机（Halt）与拒绝启动都是要人看的：不自动重启
+Restart=no
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=entropy-xlive
+
+[Install]
+WantedBy=default.target
