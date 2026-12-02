@@ -367,3 +367,30 @@ def test_arcus_and_hl_ages_come_from_the_socket_clock(monkeypatch):
     assert feed.snapshot(ant, 1000.0) == (200, [("1", "2")], [("1.1", "3")])
     hl = '{"channel":"l2Book","data":{"coin":"io:SNDK","time":1796099909636,"levels":[[],[]]}}'
     assert _stamp(_HL_TIME, hl, 1e3) == 1796099909.636
+
+
+def test_discover_asks_only_the_venues_it_is_told_to(monkeypatch):
+    import asyncio
+    from entropy_arb.cross import venues
+    from entropy_arb.cross.symbols import Market
+    asked = []
+
+    async def hl(session):
+        asked.append("hl")
+        return [Market("hl", "ANT", "ANT")]
+
+    async def arcus(session):
+        asked.append("arcus")
+        return [Market("arcus", "ANT", "ANT-USD")]
+
+    async def lighter(session, venue):
+        asked.append(venue)
+        return [Market(venue, "ANT", "88")]
+    monkeypatch.setattr(venues, "discover_hl", hl)
+    monkeypatch.setattr(venues, "discover_arcus", arcus)
+    monkeypatch.setattr(venues, "discover_lighter", lighter)
+    got = asyncio.run(venues.discover(None, only={"arcus", "lighter"}))
+    assert sorted(asked) == ["arcus", "lighter"] and {m.venue for m in got} == {"arcus", "lighter"}
+    asked.clear()
+    asyncio.run(venues.discover(None))
+    assert sorted(asked) == sorted(["hl", "arcus", *venues.LIGHTER_PROFILES])

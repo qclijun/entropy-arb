@@ -66,7 +66,7 @@ def params(cfg: dict) -> sim.Params:
 
 async def resolve(session: aiohttp.ClientSession, cfg: dict) -> tuple[Market, Market, float]:
     """The pair's two listings, A first by market id as the replay orders them, and its round-trip fee."""
-    found = [m for m in await venues.discover(session) if m.venue in cfg["venues"]]
+    found = await venues.discover(session, only=set(cfg["venues"]))
     listings = groups(found, load_aliases(), {cfg["symbol"]}).get(cfg["symbol"], [])
     if sorted(m.venue for m in listings) != sorted(cfg["venues"]):
         raise SystemExit(f"{cfg['symbol']}: need one listing on each of {cfg['venues']}, found "

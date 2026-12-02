@@ -1,0 +1,24 @@
+# 安装: cp deploy/systemd/entropy-xlive-paper.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now entropy-xlive-paper
+# 配置 live/config-xlive-ant.yaml（gitignored，须 mode: paper）；账本 logs/xlive/ANT.sqlite，门槛 ② 用
+# `tools/xgate.py paper --ledger logs/xlive/ANT.sqlite` 对照同期 1s 回放。不下单、不需要交易所凭证。
+[Unit]
+Description=entropy-arb paper executor for the ANT arcus~lighter regression pair (no orders)
+After=network-online.target entropy-xcollect-1s.service
+Wants=entropy-xcollect-1s.service
+
+[Service]
+WorkingDirectory=%h/workspace/GitHub/entropy-arb
+# 中枢从 1s 采集器的 logs/xbooks-1s 预热；SIGTERM 写 stop 事件后退出
+ExecStart=%h/workspace/GitHub/entropy-arb/.venv/bin/python tools/xlive.py --paper --config live/config-xlive-ant.yaml
+Environment=PYTHONUNBUFFERED=1
+# 盘口与 1s 采集器同一套公共 feed（entropy_arb/cross/venues.py），沿用其网络设置：Arcus 绕开代理变量
+Environment=HTTPS_PROXY=http://127.0.0.1:7898
+Environment=NO_PROXY=api.rh.lighter.xyz,api.arcus.xyz,localhost,127.0.0.1
+Restart=always
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=entropy-xlive-paper
+
+[Install]
+WantedBy=default.target

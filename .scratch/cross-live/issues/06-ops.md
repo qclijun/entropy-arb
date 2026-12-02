@@ -9,3 +9,9 @@
 - [ ] `--flatten` / `--status` 在纸面与伪造场所下可用
 - [ ] 告警发送失败不影响交易循环
 - [ ] service 文件头注释写安装方法；纸面模式下 service 跑 24h 无异常
+
+## 进展（2026-12-02）
+
+- 纸面 service 已装：`deploy/systemd/entropy-xlive-paper.service`（user unit，`--paper`，账本 `logs/xlive/ANT.sqlite`，网络设置同 `entropy-xcollect-1s`：`HTTPS_PROXY=127.0.0.1:7898`、`NO_PROXY` 含 arcus/RH）。2026-12-02 13:49 CST 起常驻；前 2 分钟每分钟 60/60 拍有效，盘口 age ≤ 0.9s，NRestarts=0。
+- 首启失败原因：`xlive.resolve` 调 `venues.discover` 问了全部场所，`api.rh.lighter.xyz` 连不上即整体失败；改为 `discover(session, only=配置的场所)`（变异证明：`venues.py:131` `"hl" in only`→`True`，`test_discover_asks_only_the_venues_it_is_told_to` 失败；lighter 过滤删去同样失败）。
+- 实盘 unit、lighter 下单 ws 的代理问题、`--flatten` / `--status`、Telegram、每日汇总仍待做；“纸面 24h 无异常”从上述时间起算。

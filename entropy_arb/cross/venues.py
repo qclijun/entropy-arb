@@ -125,11 +125,13 @@ async def discover_arcus(session: aiohttp.ClientSession) -> list[Market]:
             for m in raw["markets"] if m.get("status") == "ONLINE"]
 
 
-async def discover(session: aiohttp.ClientSession) -> list[Market]:
-    """Every live perp on every venue. Raises if any venue fails to answer:
-    a partial universe would silently drop pairs."""
-    found = await asyncio.gather(discover_hl(session), discover_arcus(session),
-                                 *(discover_lighter(session, v) for v in LIGHTER_PROFILES))
+async def discover(session: aiohttp.ClientSession, only: Optional[set[str]] = None) -> list[Market]:
+    """Every live perp on every venue (or only on the `only` venues; "hl" covers the hl dexes).
+    Raises if any asked venue fails to answer: a partial universe would silently drop pairs."""
+    asks = [discover_hl(session)] if only is None or "hl" in only else []
+    asks += [discover_arcus(session)] if only is None or "arcus" in only else []
+    asks += [discover_lighter(session, v) for v in LIGHTER_PROFILES if only is None or v in only]
+    found = await asyncio.gather(*asks)
     return [m for part in found for m in part if _SAFE.fullmatch(m.base)]
 
 
