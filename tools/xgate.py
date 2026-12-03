@@ -50,12 +50,12 @@ def utc(t: float) -> str:
     return time.strftime("%m-%d %H:%M", time.gmtime(t))
 
 
-def pair_of(data: Path, symbol: str) -> tuple[Market, Market, float]:
-    """The pair's two listings, A first by market id as the replay orders them, and its round-trip fee."""
-    markets = {m.id: m for day in store.days(data) for m in store.read_manifest(data, day)[1]}
+def pair_of(data: Path, symbol: str, venues: list[str]) -> tuple[Market, Market, float]:
+    """The pair's listings on `venues`, A first by market id as the replay orders them, and its round-trip fee."""
+    markets = {m.id: m for day in store.days(data) for m in store.read_manifest(data, day)[1] if m.venue in venues}
     listings = groups(list(markets.values()), load_aliases(), {symbol}).get(symbol, [])
-    if len(listings) != 2:
-        sys.exit(f"{symbol}: need exactly two listings under {data}, found {[m.id for m in listings]}")
+    if sorted(m.venue for m in listings) != sorted(venues):
+        sys.exit(f"{symbol}: need one listing on each of {venues} under {data}, found {[m.id for m in listings]}")
     a, b = listings
     fees = resolve_fees(listings, load_fee_discounts())
     return a, b, 2 * (fees[a.id] + fees[b.id])
@@ -90,7 +90,7 @@ def replay(data: Path, a: Market, b: Market, fee_rt: float, entries: list[float]
 
 
 def cmd_replay(args: argparse.Namespace) -> None:
-    a, b, fee_rt = pair_of(args.data, args.symbol)
+    a, b, fee_rt = pair_of(args.data, args.symbol, args.venues)
     p = dataclasses.replace(sim.Params(), interval=1, notional=args.notional, window=args.window,
                             exit_bps=args.exit_bps, stop_bps=args.stop_bps, max_hold=args.max_hold)
     days = store.days(args.data)
@@ -172,7 +172,7 @@ def cmd_paper(args: argparse.Namespace) -> None:
     ledger.close()
     if not found:
         sys.exit(f"no paper runs in {args.ledger}")
-    a, b, _ = pair_of(args.data, found[0][0]["market"])
+    a, b, _ = pair_of(args.data, found[0][0]["market"], [found[0][0][k].split(".")[0] for k in ("a", "b")])
     rates = (funding(a, int(found[0][0]["ts"]), int(found[-1][1])),
              funding(b, int(found[0][0]["ts"]), int(found[-1][1])))
     tot = {"days": 0.0, "paper": 0.0, "replay": 0.0, "pn": 0, "rn": 0, "matched": 0}
@@ -235,6 +235,8 @@ def main() -> None:
     r.add_argument("--since", type=ts_arg, help="UTC ISO time or epoch; default the first recorded day")
     r.add_argument("--until", type=ts_arg, help="default the end of the last recorded day")
     r.add_argument("--first", default="lighter", help="venue whose IOC goes first")
+    r.add_argument("--venues", type=lambda s: s.split(","), default=["arcus", "lighter"],
+                   help="the pair's two venues (funding is fetched for arcus and lighter only)")
     pp = sub.add_parser("paper", help="gate ②: paper ledger vs the 1s replay of the same seconds")
     pp.add_argument("--ledger", type=Path, default=ROOT / "logs" / "xlive" / "ANT.sqlite")
     pp.add_argument("--tol", type=int, default=5, help="seconds between matched opens")

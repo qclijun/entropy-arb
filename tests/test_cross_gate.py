@@ -67,3 +67,19 @@ def test_gate_two_needs_three_paper_days_net_positive_within_half_of_the_replay(
     assert not gate.gate2(days=2.9, paper_usd_day=4.0, replay_usd_day=4.0)
     assert not gate.gate2(days=3.0, paper_usd_day=-1.0, replay_usd_day=-1.0)
     assert not gate.gate2(days=3.0, paper_usd_day=1.0, replay_usd_day=-1.0)
+
+
+def test_xgate_picks_the_pair_on_the_named_venues_when_the_collector_records_more(tmp_path):
+    import os
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+    import xgate
+    from entropy_arb.cross import store
+    from entropy_arb.cross.symbols import Market
+    ms = [Market(v, "ANT", n) for v, n in (("arcus", "ANT-PERP"), ("lighter", "170"), ("hl-xyz", "xyz:ANT"),
+                                           ("lighter-rh", "9"))]
+    store.write_manifest(tmp_path, "2026-12-02", ms, {"interval": 1, "depth_usd": 25000})
+    a, b, _ = xgate.pair_of(tmp_path, "ANT", ["lighter", "arcus"])
+    assert {a.id, b.id} == {"arcus.ANT", "lighter.ANT"}
+    with pytest.raises(SystemExit):
+        xgate.pair_of(tmp_path, "ANT", ["arcus", "hl"])
