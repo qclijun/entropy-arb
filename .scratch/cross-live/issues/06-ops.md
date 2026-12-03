@@ -68,3 +68,13 @@
 
 - 资金费先忽略：一般持仓时间很短，每日汇总不含实付资金费；待实盘运行后再按账户实付统计（届时为 lighter / arcus 补账户资金费拉取并 `book_funding`）。
 - 纸面 24h 核对不阻塞关票：12-03 13:57 定时任务核对后追记于此；若有异常另开票。
+
+## 纸面 24h 核对（2026-12-03 15:17 补跑，原定 13:57 定时任务错过）
+
+范围 12-02 14:30 → 12-03 15:17 CST，账本 `logs/xlive/ANT.sqlite`：
+- service `active`，`NRestarts=0`；12-02 16:36 的 stop/start 是部署重启，不是崩溃。
+- journal 14 行 `Traceback|ERROR`：全是断线重连的 asyncio `connection_lost` 回调日志（15:09 代理 7898 短暂拒连；22:47–22:49 与 07:33 arcus / lighter `keepalive ping timeout`），均自动重连，无未处理异常。
+- stale 5 次（22:47 两腿、22:49 arcus、07:33 两腿，均 31s 后恢复）；每分钟 tick 有效率 95.4%（85100 / 89248），170 分钟低于 90%（多为 52–53/60）。
+- 29 轮 −$9.47；09:00 汇总事件正常写入（27 轮 −$10.47，有效率 94.7%）。
+- **异常并已修**：8 次 `alert_failed`，Telegram 一条都没发出去 —— 7898 代理拒连 api.telegram.org，直连 200。两个 unit 的 NO_PROXY 加 `api.telegram.org`，纸面 service 15:2x 重启后 start 告警发送成功（无 alert_failed）。
+- 结论：24h 无崩溃、无停机；告警通道此前不可用，已修复。

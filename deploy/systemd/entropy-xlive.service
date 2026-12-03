@@ -13,10 +13,11 @@ Wants=entropy-xcollect-1s.service
 WorkingDirectory=%h/workspace/GitHub/entropy-arb
 ExecStart=%h/workspace/GitHub/entropy-arb/.venv/bin/python tools/xlive.py --confirm-live --config live/config-xlive-ant-live.yaml
 Environment=PYTHONUNBUFFERED=1
+# Telegram 经 7898 代理连不上、直连正常（2026-12-03）→ api.telegram.org 进 NO_PROXY。
 # 公共 feed 同 1s 采集器；lighter 下单 adapter 的盘口 / 账户 ws 经 7898 代理被拒（HTTP 400，2026-12-01 与 12-02 复现），
 # 直连正常 → mainnet.zklighter.elliot.ai 进 NO_PROXY（.scratch/cross-live/assets/probe_live_adapters-20261202.txt）
 Environment=HTTPS_PROXY=http://127.0.0.1:7898
-Environment=NO_PROXY=mainnet.zklighter.elliot.ai,api.rh.lighter.xyz,api.arcus.xyz,localhost,127.0.0.1
+Environment=NO_PROXY=api.telegram.org,mainnet.zklighter.elliot.ai,api.rh.lighter.xyz,api.arcus.xyz,localhost,127.0.0.1
 # 停机（Halt）与拒绝启动都是要人看的：不自动重启
 Restart=no
 StandardOutput=journal

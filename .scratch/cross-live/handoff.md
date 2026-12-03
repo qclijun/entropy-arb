@@ -4,7 +4,8 @@
 
 ## 前沿
 
-- `08` done（arcus 一市场一 socket，12-02 00:14 重启 10s 采集器）；`03` done（`tools/xlive.py --paper`，纸面与 1s 回放逐拍一致）；`04` done（`entropy_arb/cross/execute.py`：B 顺序 IOC、单腿补平即停机、closing 逐拍重试；xlive 实盘需 `mode: live` + `--confirm-live` 且两所零仓位，尚未真实下单）；`05` done（账本持久化 + 重启对账、$250 保证金、当日亏损 / 连续错误停开、单腿补平、后台成交对账；未真实下单）；`06` done（纸面 service 常驻 + Telegram 告警 + 09:00 汇总 + `--status` / `--flatten`；实盘 unit 已写未装，lighter 下单 ws 需 `mainnet.zklighter.elliot.ai` 进 NO_PROXY；资金费待实盘后统计；纸面 24h 核对 12-03 13:57 定时追记）；待：纸面 24h 核对 12-03 13:49 后、实盘 unit / lighter 下单代理验证 / 账户资金费，见票）；`07` done（门槛 ① 未过，见下）。门槛 ② 的纸面运行 2026-12-02 13:49 CST 起由 `entropy-xlive-paper.service` 常驻（≥3 天后用 `tools/xgate.py paper` 对照；注意门槛 ① 未过，参数未冻结）。`11` done：arcus 安静市场用受限额的应用层 ping/pong 推进 socket 时钟；arcus ws 有按 IP 共享的消息限额，实盘程序须计入（见 03 / 04 票）。
+- `08` done（arcus 一市场一 socket，12-02 00:14 重启 10s 采集器）；`03` done（`tools/xlive.py --paper`，纸面与 1s 回放逐拍一致）；`04` done（`entropy_arb/cross/execute.py`：B 顺序 IOC、单腿补平即停机、closing 逐拍重试；xlive 实盘需 `mode: live` + `--confirm-live` 且两所零仓位，尚未真实下单）；`05` done（账本持久化 + 重启对账、$250 保证金、当日亏损 / 连续错误停开、单腿补平、后台成交对账；未真实下单）；`06` done（纸面 service 常驻 + Telegram 告警 + 09:00 汇总 + `--status` / `--flatten`；实盘 unit 已写未装，lighter 下单 ws 需 `mainnet.zklighter.elliot.ai` 进 NO_PROXY；资金费待实盘后统计；纸面 24h 核对 12-03 已做：无崩溃，Telegram 原经代理全失败、已改直连）；待：实盘 unit / lighter 下单代理验证 / 账户资金费，见票）；`07` done（门槛 ① 未过，见下）。门槛 ② 的纸面运行 2026-12-02 13:49 CST 起由 `entropy-xlive-paper.service` 常驻（≥3 天后用 `tools/xgate.py paper` 对照；注意门槛 ① 未过，参数未冻结）。`11` done：arcus 安静市场用受限额的应用层 ping/pong 推进 socket 时钟；arcus ws 有按 IP 共享的消息限额，实盘程序须计入（见 03 / 04 票）。
+- 1s 采集器 12-02 起加录 MU、COIN、NVDA、SKHY、MRNA（arcus / lighter / lighter-rh / hl-xyz，门槛 ① 跨配对合并候选）；首个 US 时段 1s 回测均无优势，攒 3–5 个 US 时段再定去留；`tools/xgate.py replay --venues` 选配对（默认 arcus,lighter）。
 - `09` done：entropy-collect 晚间无积压（p99 < 1s），SNDK 前向检验数据可用。`02`、`10`、`12` done。
 - **先决问题**（已定位并修复，见 map Notes「修复第二步」）：10s 采集器 arcus 自 12-02 00:15 起与 1s 单市场 socket 同秒一致，此前的 arcus 配对结论仍存疑。
 
