@@ -5,7 +5,7 @@ maker:
   market: SNDK-USD.P
   ledger: logs/maker-live.db       # 相对 live/ 解析为 live/logs/maker-live.db（已 gitignore），独立于回放账本
 capital:
-  side_usd: 500            # 每侧资金；下面 size/cap/未对冲/亏损金额按 base_usd 写，加载时乘 side_usd / base_usd
+  side_usd: 250            # 每侧资金；下面 size/cap/未对冲/亏损金额按 base_usd 写，加载时乘 side_usd / base_usd
   base_usd: 500            # 现有数值即按每侧 $500 手工缩好；改规模只改 side_usd
 quote:                            # 2026-11-23 用户确认：每侧资金 $500 的缩容机制验证
   size_usd: 300

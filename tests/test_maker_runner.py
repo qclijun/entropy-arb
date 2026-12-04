@@ -109,6 +109,22 @@ def test_an_ineligible_weekend_stays_shut_and_alerts(cfg):
     assert any("weekend not opened" in text for text in alerts)
 
 
+
+def test_skip_eligibility_opens_a_weekend_the_schedule_would_refuse(cfg):
+    in_window = at(20, 5)
+    ondo, hedge = sims(cfg, in_window)
+    ledger = Ledger(":memory:")
+    weekend = weekend_for(in_window, cfg["window"])
+    first = iter([weekend.open_ts - 60])  # the gate is read pre-open, then the window is live
+    code = run(runner.run_process(cfg, "hash", ondo, hedge, weekend=weekend,
+                                  schedule=schedule(weekend.open_ts, pool=20_000.0),
+                                  check_eligibility=False, clock=lambda: next(first, in_window),
+                                  tick_sec=0.01, max_steps=2, ledger=ledger))
+    assert code == 0
+    assert not ledger.events("window_refused")
+    assert [e for e in ledger.events("intent")
+            if e.get("action") == "place" and e.get("venue") == "ondo"]
+
 def test_a_missing_schedule_keeps_the_window_shut(cfg):
     now = at(20, 4)
     ondo, hedge = sims(cfg, now)

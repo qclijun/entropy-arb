@@ -86,3 +86,11 @@
 - `live/config-maker.yaml`：`weekly_loss_usd` 从 6 改为 35，`total_loss_usd` 从 45 改为 100。
 - 依据：拆股后工作日回测（`assets/backtest-report-2026-11-28.md`）里，计入 Ondo maker 2 bps 后周亏损峰值 $22.9；原来的 $6 在开窗 2 h 46 min 就触发了 L2。按 35 / 100 复测，没有 L2，交易损益 −$14.04，奖励另计。
 - 规格第 189 行阶段表和第 6.3 节风控表里的限额（$40/$300 等）还没改；首个周末跑完后按实际手续费和峰值再定。
+
+## 规模减半（2026-12-05，用户决定）
+
+- `live/config-maker.yaml`：`capital.side_usd` 从 500 改为 250（`base_usd` 仍为 500），加载后的值：挂单 $150/侧、持仓上限 $450、未对冲告警 $75、周亏损 $17.5、累计亏损 $50。
+- 资金：每边 ≥ 450/5/0.6 + 450×6.4% ≈ $179，建议两所各入金 $200（保证金占用到 60% 的 L2 线时，还能扛住周一开盘 639 bps 的跳变）。
+- 本周（第 6 周）核对：Ondo SNDK 最小价格变动已回到 0.01（约 1 bps）；Lighter 主网 key 可用（market 11649）；`ondo-maker.timer` 仍是 disabled。
+- 第 6 周合格市场核对（官方规则文档 https://docs.ondoperps.xyz/usdc-rewards-program.md，2026-12-04 08:16 UTC 更新）：SNDK-USD.P 在列，共 20 个合格市场，与配置 `eligible_count: 20` 一致，单市场预算 6,250 USDC。
+- 资格核对改为人工（2026-12-05，用户决定）：`runner.py` 新增 `--skip-eligibility`，跳过奖励时间表与合格名单核对（启动清场、对账、保证金检查不变）；`ondo-maker.service` 的 ExecStart 已加上该参数。每周开窗前由用户在官方规则文档核对 SNDK 是否在合格名单。

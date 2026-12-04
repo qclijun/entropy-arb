@@ -12,6 +12,7 @@ startup still runs (cancel stale orders, backfill fills, strict reconcile), then
 the window stays shut and the process exits.
 
     python -m entropy_arb.maker.runner --config live/config-maker.yaml [--ack-risk]
+        [--skip-eligibility]   # a human checks the eligible-market list each week instead
 
 Use a live config (`live/` is gitignored) whose `maker.ledger` is its own file:
 `maker.example.yaml` points at the replay ledger, which the runner refuses.
@@ -171,6 +172,7 @@ async def run_process(cfg: Dict[str, Any], cfg_hash: str, ondo: Venue, lighter: 
                       stop: Optional[asyncio.Event] = None,
                       wake: Optional[asyncio.Event] = None, weekend: Optional[Weekend] = None,
                       schedule: Optional[Mapping[str, Any]] = None, ack_risk: bool = False,
+                      check_eligibility: bool = True,
                       alert: Alert = None, clock: Callable[[], float] = time.time,
                       tick_sec: float = TICK_SEC, max_steps: Optional[int] = None,
                       ledger: Optional[Ledger] = None) -> int:
@@ -180,7 +182,9 @@ async def run_process(cfg: Dict[str, Any], cfg_hash: str, ondo: Venue, lighter: 
     weekend = weekend or weekend_for(now, cfg["window"])
     reason: Optional[str] = None
     budget = 0.0
-    if schedule is None:
+    if not check_eligibility:
+        log.info("eligibility check skipped: market list confirmed by hand for this week")
+    elif schedule is None:
         reason = "rewards schedule unavailable"
     else:
         reason, budget = eligibility(schedule, market.removesuffix("-USD.P"), weekend,
@@ -270,6 +274,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--config", default="maker.example.yaml")
     parser.add_argument("--ack-risk", action="store_true",
                         help="clear a latched L2 / L3 / HALT (a human has looked at it)")
+    parser.add_argument("--skip-eligibility", action="store_true",
+                        help="do not gate the open on the rewards schedule (checked by hand)")
     parser.add_argument("--max-steps", type=int, help="stop after N steps (smoke test)")
     parser.add_argument("--log-level", default="INFO")
     args = parser.parse_args(argv)
@@ -312,6 +318,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         asyncio.get_running_loop().add_signal_handler(sig, _stopped)
                 return await run_process(cfg, cfg_hash, ondo, lighter, stop=stop, wake=wake,
                                          schedule=schedule, ack_risk=args.ack_risk,
+                                         check_eligibility=not args.skip_eligibility,
                                          alert=telegram_from_env(session),
                                          max_steps=args.max_steps)
             finally:
