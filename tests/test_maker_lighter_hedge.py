@@ -1047,8 +1047,13 @@ def test_ws_trades_reach_fill_subscribers_with_the_rest_fill_id(monkeypatch):
     base.start_tasks = lambda stop, notify, live: (setattr(base, "orders_feed", feed), [])[1]
     pushed = []
     v.subscribe_fills(pushed.append)
-    v.start_tasks(stop)
-    asyncio.run(feed.run(stop))
+
+    async def go():
+        tasks = v.start_tasks(stop)                      # includes the keepalive loop
+        await feed.run(stop)
+        await asyncio.gather(*tasks)
+
+    asyncio.run(go())
     base.responses["/api/v1/trades"] = {"code": 200, "trades": [ours]}
     rest, _ = asyncio.run(v.fetch_fills(MARKET, "ts:0"))
     assert [f.fill_id for f in pushed] == [rest[0].fill_id, "7"] and pushed[0] == rest[0]
@@ -1121,3 +1126,27 @@ def test_auth_refresh_waits_for_the_trade_frame_that_trails_an_order(monkeypatch
 
     assert asyncio.run(go())["status"] == "filled"
     assert got == [ours] and len(conns) == 1
+
+
+def test_start_tasks_keeps_the_send_tx_pool_warm_until_stopped():
+    v, base = venue()
+    warms = []
+
+    async def warm_signer():
+        warms.append(1)
+
+    base.warm_signer = warm_signer
+    v.keepalive_sec = 0.01
+
+    async def go():
+        stop = asyncio.Event()
+        tasks = v.start_tasks(stop)
+        await asyncio.sleep(0.055)
+        stop.set()
+        await asyncio.gather(*tasks)
+        n = len(warms)
+        await asyncio.sleep(0.03)
+        return n
+
+    n = asyncio.run(go())
+    assert n >= 3 and len(warms) == n

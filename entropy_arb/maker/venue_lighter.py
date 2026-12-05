@@ -142,6 +142,7 @@ class LighterHedgeVenue:
         self._liquidating = False
         self._settled = False  # a market-settlement trade was seen (delist, decision 12)
         self.send_stamps: Dict[str, Dict[str, float]] = {}  # coid -> latency-chain stamps
+        self.keepalive_sec = 10.0  # under aiohttp's 15 s idle close; ~6 req/min of Lighter's 60
 
     async def load(self) -> None:
         await self.base.load_market()
@@ -155,7 +156,15 @@ class LighterHedgeVenue:
         tasks = self.base.start_tasks(stop, notify or (lambda: None), live=True)
         if self.base.orders_feed is not None:
             self.base.orders_feed.on_trades = self._on_ws_trades
+        tasks.append(asyncio.create_task(self._keepalive(stop), name=f"keepalive-{self.name}"))
         return tasks
+
+    async def _keepalive(self, stop: asyncio.Event) -> None:
+        while not stop.is_set():
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=self.keepalive_sec)
+            except asyncio.TimeoutError:
+                await self.base.warm_signer()
 
     async def close(self) -> None:
         await self.base.close()

@@ -353,11 +353,16 @@ class LighterVenue:
             await self._get("/api/v1/status")
         except Exception as e:
             log.debug("[%s] keepalive ping failed: %r", self.name, e)
+        await self.warm_signer()
+
+    async def warm_signer(self) -> None:
+        """Touch the SDK pool sendTx uses: aiohttp drops a connection idle for 15 s, and a
+        cold TLS handshake put 0.8-1.3 s on each hedge after a quiet spell (live 2026-12-05)."""
         if self.signer is None:
             return
         try:
             sess = self.signer.api_client.rest_client.pool_manager
-            async with sess.get(self.profile.api_url + "/api/v1/status",
+            async with sess.get(self.profile.api_url + "/",  # 200; /api/v1/status answers 403
                                 timeout=aiohttp.ClientTimeout(total=5)) as r:
                 await r.read()
         except Exception as e:
