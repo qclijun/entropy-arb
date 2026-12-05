@@ -37,6 +37,7 @@ log = logging.getLogger("lighter")
 
 OPEN_STATUSES = {"in-progress", "pending", "open"}
 AUTH_REFRESH_SEC = 8 * 60
+TRADE_TAIL_SEC = 2.0  # an order's trade frame trails its status frame: no auth refresh in between
 REST_TIMEOUT = 10.0
 
 
@@ -105,6 +106,7 @@ class AccountOrdersFeed:
         self._pending: dict[int, asyncio.Future] = {}
         self._terminal: OrderedDict[int, dict] = OrderedDict()
         self.on_trades: Optional[Callable[[list], None]] = None  # raw Trade dicts of this market
+        self._resolved_at = float("-inf")
 
     def _mark_down(self) -> None:
         if self.down_since is None:
@@ -129,6 +131,7 @@ class AccountOrdersFeed:
             fut.cancel()
 
     def _resolve(self, coi: int, info: dict) -> None:
+        self._resolved_at = self.clock()
         self._terminal[coi] = info
         while len(self._terminal) > 512:
             self._terminal.popitem(last=False)
@@ -214,7 +217,8 @@ class AccountOrdersFeed:
                         if stop.is_set():
                             break
                         if (self.clock() - connected_at > AUTH_REFRESH_SEC
-                                and not self._pending):
+                                and not self._pending
+                                and self.clock() - self._resolved_at > TRADE_TAIL_SEC):
                             log.info("[%s] refreshing account ws auth", self.name)
                             break
             except asyncio.CancelledError:

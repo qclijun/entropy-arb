@@ -107,7 +107,8 @@ class Core:
                  loss_period: Optional[str] = None,
                  campaign_id: Optional[str] = None,
                  reduce_only_mode: Optional[bool] = None,
-                 corporate: Optional[CorporateWatch] = None) -> None:
+                 corporate: Optional[CorporateWatch] = None,
+                 passive_pull_sec: float = 0.0) -> None:
         self.venue, self.hedge_venue = venue, hedge_venue
         self.ledger, self.cfg, self.clock = ledger, cfg, clock
         self.market = cfg["maker"]["market"]
@@ -146,6 +147,10 @@ class Core:
         if weekend is not None:
             self._restore_window(weekend)
         self._cursor = ledger.last_cursor(venue.name, self.market)
+        # step() pulls passive fills only on an unconfirmed push or this often; a pull every
+        # step drew Ondo 429s once steps ran on every push (live 2026-12-05 15:03)
+        self.passive_pull_sec = passive_pull_sec
+        self._pulled_at = float("-inf")
         self._last_check: Optional[float] = None
         self._pending_deviation: Dict[str, float] = {}  # venue name -> deviation at the last check
         self._started = False
@@ -318,7 +323,9 @@ class Core:
     async def step(self) -> None:
         if not self._started:
             raise StartupError("step() before a successful start()")
-        await self._pull_fills()  # booking only: never an order
+        if self._unconfirmed or self.clock() - self._pulled_at >= self.passive_pull_sec:
+            await self._pull_fills()  # booking only: never an order
+            self._pulled_at = self.clock()
         if self.gate.level >= HALT:
             return
         await self._expire_pushes()

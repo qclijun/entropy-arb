@@ -556,3 +556,28 @@ def test_strategy_sees_the_lifecycle_min_rest_for_the_anti_flicker_hold():
     cfg = {**CFG, "hedge": {**CFG["hedge"], "idle_sync_sec": 7.0}}
     assert World(cfg).core.hedger.idle_sync_sec == 7.0
     assert World().core.hedger.idle_sync_sec == 0.0  # absent (SPY schema): pull every step
+
+
+def test_passive_fills_are_pulled_on_a_push_or_once_per_interval():
+    # live 2026-12-05: a REST pull on every push-driven step drew Ondo 429s
+    w = World()
+    w.core = Core(w.ondo, w.lighter, w.ledger, w.cfg, clock=lambda: w.ondo.now,
+                  weekend=w.weekend, passive_pull_sec=1.0)
+    asyncio.run(w.core.start())
+    pulls = []
+    real = w.ondo.fetch_fills
+
+    async def counting(market, cursor):
+        pulls.append(w.ondo.now)
+        return await real(market, cursor)
+
+    w.ondo.fetch_fills = counting
+    for ts in (1.0, 1.2, 1.4):
+        w.step(ts)
+    assert pulls == [1.0]                              # no push: one pull per second
+    w.fill_our_bid(1.5)
+    w.step(1.6)
+    assert pulls == [1.0, 1.6]                         # a waiting push is booked at once
+    assert w.booked("ondo", M) > 0
+    w.step(2.7)
+    assert pulls[-1] == 2.7

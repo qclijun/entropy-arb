@@ -1077,3 +1077,47 @@ def test_place_result_carries_the_signing_and_send_tx_stamps():
     base.send_taker = real
     asyncio.run(v.place(req("h2")))
     assert v.send_stamps["h2"] == {"t_send": 100.4}
+
+
+def test_auth_refresh_waits_for_the_trade_frame_that_trails_an_order(monkeypatch):
+    # live 2026-12-05 15:20: the 8-minute auth refresh fired on the hedge's status frame and
+    # dropped its trade frame, so the fill waited for REST
+    from entropy_arb import venue_lighter as vl
+
+    payload = json.loads((FIXTURES / "lighter-trades-sample-2026-11-20.json").read_text())
+    ours = dict(payload["trades"][1], ask_account_id=ACCOUNT, bid_account_id=888888)
+    now, stop, conns = [1000.0], asyncio.Event(), []
+
+    def late():
+        now[0] += vl.AUTH_REFRESH_SEC + 1
+        return {"type": "update/account_orders", "orders": {"139": [
+            {"client_order_index": 5, "status": "filled", "filled_base_amount": "1",
+             "filled_quote_amount": "100"}]}}
+
+    def finish():
+        stop.set()
+        raise StopAsyncIteration
+
+    def connect(*_a, **_kw):
+        conns.append(1)
+        if len(conns) > 1:                               # reconnected: the trade frame is gone
+            return FakeWS([finish])
+        return FakeWS([{"type": "connected"},
+                       {"type": "subscribed/account_orders", "orders": {}},
+                       late,
+                       {"type": "update/account_all_trades", "trades": {"139": [ours]}},
+                       finish])
+
+    monkeypatch.setattr(vl, "ws_connect", connect)
+    feed = vl.AccountOrdersFeed("LIGHTER", "wss://example/stream", 139, ACCOUNT, Signer(),
+                                clock=lambda: now[0])
+    got = []
+    feed.on_trades = got.extend
+
+    async def go():
+        fut = feed.watch(5)
+        await feed.run(stop)
+        return fut.result()
+
+    assert asyncio.run(go())["status"] == "filled"
+    assert got == [ours] and len(conns) == 1

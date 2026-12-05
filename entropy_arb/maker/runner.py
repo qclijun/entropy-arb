@@ -71,6 +71,8 @@ from entropy_arb.maker.window import Weekend, eligibility, weekend_for
 
 log = logging.getLogger("maker.runner")
 TICK_SEC = 1.0
+MIN_STEP_SEC = 0.2          # steps run on every push; this caps per-step REST calls at 5/s
+PASSIVE_PULL_SEC = 1.0      # Ondo REST fill pull when no push is waiting (live 2026-12-05 429s)
 PRE_OPEN_WAIT_SEC = 30.0    # idle until just before the window; no per-second polling
 LIMIT_RETRIES = 5           # a persistent 429 becomes a step error the loop can recover from
 STEP_ERRORS_BEFORE_CANCEL = 3
@@ -90,13 +92,15 @@ def build_core(cfg: Dict[str, Any], ondo: Venue, lighter: Venue, ledger: Ledger,
                                max_retries=LIMIT_RETRIES)
     hedge = RateLimitedVenue(lighter, limit["lighter_per_sec"], limit["pause_sec"],
                              _log_rate_limit, max_retries=LIMIT_RETRIES)
-    return Core(passive, hedge, ledger, cfg, clock=clock, alert=alert, weekend=weekend)
+    return Core(passive, hedge, ledger, cfg, clock=clock, alert=alert, weekend=weekend,
+                passive_pull_sec=PASSIVE_PULL_SEC)
 
 
 async def run_weekend(core: Core, *, stop: asyncio.Event, wake: asyncio.Event,
                       clock: Callable[[], float] = time.time, tick_sec: float = TICK_SEC,
                       max_steps: Optional[int] = None,
-                      on_step_error: Optional[Callable[[int, Exception], Awaitable[None]]] = None
+                      on_step_error: Optional[Callable[[int, Exception], Awaitable[None]]] = None,
+                      min_step_sec: float = 0.0
                       ) -> int:
     """Step on every push and once per tick; return after the weekend's cash close.
 
@@ -117,6 +121,7 @@ async def run_weekend(core: Core, *, stop: asyncio.Event, wake: asyncio.Event,
         wake.clear()
     errors = 0
     while not stop.is_set():
+        started = time.monotonic()
         wake.clear()  # a push during this step must make the next wait return at once
         steps += 1
         try:
@@ -131,6 +136,9 @@ async def run_weekend(core: Core, *, stop: asyncio.Event, wake: asyncio.Event,
             return steps
         if weekend is not None and clock() >= weekend.cash_close_ts + tick_sec:
             return steps  # the weekend is over; the next process covers the next Friday
+        rest = min_step_sec - (time.monotonic() - started)
+        if rest > 0:
+            await asyncio.sleep(rest)
         try:
             await asyncio.wait_for(wake.wait(), timeout=tick_sec)
         except asyncio.TimeoutError:
@@ -244,7 +252,8 @@ async def run_process(cfg: Dict[str, Any], cfg_hash: str, ondo: Venue, lighter: 
                  instance, market, weekend.open_ts, weekend.cash_close_ts, budget,
                  effective_ahead, cfg_ahead, venue_ahead)
         steps = await run_weekend(core, stop=stop, wake=wake, clock=clock, tick_sec=tick_sec,
-                                  max_steps=max_steps, on_step_error=on_step_error)
+                                  max_steps=max_steps, on_step_error=on_step_error,
+                                  min_step_sec=MIN_STEP_SEC)
         log.info("stopped after %d step(s)", steps)
         return 0
     finally:

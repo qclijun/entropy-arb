@@ -195,6 +195,7 @@ def test_run_weekend_returns_after_one_step_past_the_close(cfg):
     steps = run(runner.run_weekend(core, stop=asyncio.Event(), wake=asyncio.Event(),
                                    clock=lambda: now, tick_sec=0.01))
     assert steps == 1
+    assert core.passive_pull_sec == runner.PASSIVE_PULL_SEC > 0
     assert not [e for e in ledger.events("intent") if e.get("venue") == "ondo"]
 
 
@@ -274,3 +275,23 @@ def test_venue_impact_quote_size_drives_quoting_when_config_is_zero(cfg):
     places = [e for e in ledger.events("intent")
               if e.get("action") == "place" and e.get("venue") == "ondo"]
     assert [e["side"] for e in places] == ["sell"]
+
+
+def test_steps_are_spaced_by_min_step_sec_even_when_pushes_keep_waking(cfg):
+    import time as _time
+
+    class Core:
+        weekend = None
+
+        def __init__(self):
+            self.at = []
+
+        async def step(self):
+            self.at.append(_time.monotonic())
+            wake.set()                                   # a push lands during every step
+
+    wake, core = asyncio.Event(), Core()
+    run(runner.run_weekend(core, stop=asyncio.Event(), wake=wake, tick_sec=1.0,
+                           max_steps=4, min_step_sec=0.05))
+    gaps = [b - a for a, b in zip(core.at, core.at[1:])]
+    assert len(core.at) == 4 and min(gaps) >= 0.045
