@@ -202,9 +202,12 @@ class Core:
         # shortcut: replay steps after every event; a live loop must also wake on this push
         if f.market == self.market and not self.ledger.has_fill(self.venue.name, f.fill_id):
             self._unconfirmed[f.fill_id] = (f, self.clock())
+            hedge_book = self.hedge_venue.book(self.hedger.market)
             self.ledger.append("fill_push", ts=self.clock(), market=self.market,
                                venue=self.venue.name, coid=f.coid, push_fill_id=f.fill_id,
-                               side=f.side, qty=f.qty)
+                               side=f.side, qty=f.qty, px=f.px,  # hedge context: was it picked off?
+                               ondo_mid=self.venue.book(self.market).mid(),
+                               hedge_mid=hedge_book.mid(), fair=self._fair(hedge_book))
 
     async def _expire_pushes(self) -> None:
         now, window = self.clock(), self.cfg["hedge"]["push_confirm_sec"]
@@ -408,6 +411,7 @@ class Core:
             campaign_budget_left=max(0.0, camp_lim - loss.campaign_loss) if self._reduce_only_mode else None,
             boost_window_open=boost_open,
             valuation_known=loss.valuation_known,
+            fair=self._fair(hedge_book),
         )
         await self.lifecycle.apply(
             Desired() if (adjusted or mismatch or hold_unwind) else self._desired(snap, level, now)
@@ -419,9 +423,17 @@ class Core:
         if wk is not None and now >= wk.cash_close_ts and not self._carry_done:
             await self._carry_over(now)
 
+    def _fair(self, hedge_book: OrderBook) -> Optional[float]:
+        """The leading hedge-venue mid moved onto the passive venue's level (basis median)."""
+        basis = self.gate.basis_median()
+        if basis is None or book_stale(hedge_book, self.clock(), self.cfg["quote"]):
+            return None
+        mid = hedge_book.mid()
+        return mid * (1 + basis / 1e4) if mid else None
+
     def _strategy_cfg(self) -> Dict[str, Any]:
         if not self._reduce_only_mode:
-            return self.cfg["quote"]
+            return {**self.cfg["quote"], "t_min_rest_sec": self.cfg["lifecycle"]["t_min_rest_sec"]}
         r, l = self.cfg["risk"], self.cfg["loss"]
         return {
             **self.cfg["quote"],

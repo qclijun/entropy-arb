@@ -32,6 +32,7 @@ def run(coro):
 @pytest.fixture(scope="module")
 def cfg():
     loaded, _ = load_maker_config(os.path.join(ROOT, "maker.example.yaml"))
+    del loaded["quote"]["guard_cancel_bps"]  # wiring tests: a few steps never warm the basis
     return loaded
 
 

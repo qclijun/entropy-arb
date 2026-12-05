@@ -16,6 +16,8 @@ quote:                     # spec section 5 / 8; mechanism-validation sizes
   d_max_bps: 4             # placeholder until the replay gate (ticket 11)
   ahead_depth_min_usd: 1000  # Ondo impactPriceQuoteSize floor (live uses max with /v1/markets; 0 = venue only)
   t_stale_book_sec: 90     # live: 5; replay depth is one snapshot a minute
+  guard_cancel_bps: 1      # Lighter 护栏：公允价离我方挂单不足 1 bps 立即撤单（Lighter 领先，2026-12-05）
+  guard_place_bps: 2       # 新挂单要离公允价 ≥ 2 bps；与撤单线之差是防来回抖的滞回
 lifecycle:                 # debounce; placeholders until the replay gate (ticket 11)
   t_min_rest_sec: 5
   min_reprice_bps: 0.5

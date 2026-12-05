@@ -215,7 +215,9 @@ class OndoRest:
                 raise PostOnlyReject(code)
             if code == "order_not_found":
                 raise OrderNotFound(code)
-            if code in ("order_already_cancelled", "order_already_filled",
+            # the first two are what production returns (2026-12-05); the rest were guessed
+            if code in ("order_already_canceled", "order_already_fully_filled",
+                        "order_already_cancelled", "order_already_filled",
                         "order_not_in_cancellable_state"):
                 raise AlreadyTerminal(code)
             if code == "account_in_liquidation":

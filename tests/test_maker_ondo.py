@@ -193,8 +193,11 @@ def test_query_order_maps_status_and_filled_quantity():
     assert asyncio.run(v.query_order("c1")).state == CANCELED
 
 
-def test_cancel_treats_already_terminal_as_done():
-    v, fake = venue((400, {"success": False, "error_code": "order_already_filled"}))
+@pytest.mark.parametrize("code", ["order_already_canceled", "order_already_fully_filled",
+                                  "order_already_filled"])
+def test_cancel_treats_already_terminal_as_done(code):
+    # the first two are the codes production returned on 2026-12-05
+    v, fake = venue((400, {"success": False, "error_code": code}))
     assert asyncio.run(v.cancel("c1"))
     assert fake.calls[0][1] == "/v1/perps/orders/client:c1"
 

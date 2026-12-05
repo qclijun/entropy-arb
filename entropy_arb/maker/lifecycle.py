@@ -100,7 +100,7 @@ class Lifecycle:
 
     def resting(self) -> Desired:
         """Our non-terminal orders as (price, remaining), for the strategy snapshot."""
-        q = {s: Quote(o.px, o.remaining) for s, o in self.live.items()}
+        q = {s: Quote(o.px, o.remaining, placed_at=o.placed_at) for s, o in self.live.items()}
         return Desired(bid=q.get("buy"), ask=q.get("sell"))
 
     def chain_remainings(self) -> Dict[str, float]:

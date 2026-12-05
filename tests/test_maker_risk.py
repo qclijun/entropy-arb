@@ -181,3 +181,11 @@ def test_total_loss_is_l2_and_disables_the_strategy():
     assert (c.trigger, c.level, c.value, c.threshold) == ("total_loss", L2, 301.0, 300.0)
     assert g.disabled
     assert g.evaluate(obs(2000.0)) == [] and g.level == L2 and g.disabled
+
+
+def test_basis_median_for_the_guard_needs_a_minute_of_samples():
+    g = gate()
+    run(g, [obs(float(t), ondo_mid=1000.2) for t in range(59)])  # Ondo 2 bps over the hedge
+    assert g.basis_median() is None
+    run(g, [obs(59.0, ondo_mid=1000.2)])
+    assert abs(g.basis_median() - 2.0) < 1e-6

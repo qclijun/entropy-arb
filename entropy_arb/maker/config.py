@@ -23,7 +23,7 @@ SCHEMA: Dict[str, Any] = {
     "capital": {"side_usd": float, "base_usd": float},
     "quote": {"size_usd": float, "pos_cap_usd": float, "d_target_bps": float, "d_cap_bps": float,
               "d_min_bps": float, "d_max_bps": float, "ahead_depth_min_usd": float,
-              "t_stale_book_sec": float},
+              "t_stale_book_sec": float, "guard_cancel_bps": float, "guard_place_bps": float},
     "lifecycle": {"t_min_rest_sec": float, "min_reprice_bps": float, "n_reject": int,
                   "t_backoff_sec": float, "qty_tol": float, "unknown_window_sec": float},
     "core": {"reconcile_sec": float, "reconcile_tol": float},
@@ -132,6 +132,10 @@ def load_maker_config(path: str) -> Tuple[Dict[str, Any], str]:
         raw = yaml.safe_load(f) or {}
     _validate(raw, SCHEMA)
     _require(raw, SCHEMA)
+    q = raw["quote"]
+    if not 0 <= q["guard_cancel_bps"] <= q["guard_place_bps"]:
+        raise ConfigError("quote.guard_place_bps must be >= guard_cancel_bps >= 0 (the gap is "
+                          "the hysteresis that stops place/cancel loops)")
     w = raw["window"]
     for key in ("eligible_markets", "holidays"):  # dates must be quoted strings, not YAML dates
         if not isinstance(w[key], list) or not all(isinstance(v, str) for v in w[key]):

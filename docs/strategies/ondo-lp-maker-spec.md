@@ -114,7 +114,8 @@
 5. **持仓上限**：Ondo 已成交净持仓 + 加仓侧未终态挂单剩余量（名义额）达到 `pos_cap_usd` 时，停挂加仓侧；减仓侧照常挂、不加量、价格不倾斜。
 6. **重挂与撤单**：
    - 普通跟价：挂单距 mid 超出 `[d_min, d_max]` 且已驻留 ≥ `T_min_rest` 时才重挂。
-   - 位置失效：挂单成了最优价、前方深度不足或超出 `d_cap` 时立即撤单，不受驻留时间限制。
+   - 位置失效：挂单成了最优价时立即撤单（会带动 mid）；前方深度不足或超出 `d_cap` 时先驻留满 `T_min_rest` 再撤（2026-12-05 改：实盘中 mid 约每 1.7 s 跳 1–4 档，原规则使挂单存活中位只有 2.2 s，构成闪烁报价风险）。
+   - Lighter 护栏（2026-12-05 加）：Lighter 领先 Ondo，公允价 = Lighter mid ×（1 + Ondo/Lighter 价差滚动中位数）。挂单在公允价安全一侧不足 `guard_cancel` 时立即撤单；新挂单须 ≥ `guard_place`，两者之差为滞回。价差中位数不足 1 分钟样本或 Lighter 盘口不新鲜时不挂单。依据：首个实盘周末 8 笔成交中 7 笔被挑单，成交后约 1 s Lighter mid 均已越过我方价格（`.scratch/ondo-lp-maker-build/assets/live-weekend1-review-2026-12-05.md`）。
    - 数据失效：盘口不新鲜、买卖交叉，或窗口结束时全撤。
    - 剧烈波动、死人开关、kill switch 见第 6.3 节。
 7. **post-only 被拒**：不追价，等下一次盘口更新后按规则 2 重算。同侧连续被拒 `N_reject` 次后，该侧暂停 `T_backoff`。
@@ -234,6 +235,7 @@ L3 平仓目标量：两所都能交易时为 0；Lighter 不可用时取 −(Li
 | `d_target` | 3 bps | 06；按 k 校准 |
 | `d_cap` | 4.5 bps | 06 |
 | `ahead_depth_min` | `impactPriceQuoteSize`（当前 1000 USDC） | 06、11 |
+| `guard_cancel`、`guard_place` | 1 / 2 bps | 2026-12-05 首个实盘周末复盘；待实盘成交上下文数据校准 |
 | `d_min`、`d_max`、`T_min_rest` | 2 / 4.5 bps、5 s（2026-11-28 用户签字） | 06、build 11 回放 |
 | 窗口起点偏移、`t_end_buffer` | 300 s、10800 s（周日 17:00 ET 收窗；2026-11-28 用户签字） | 06、build 11；须在 19:45 ET 检查前完成全撤与对冲核对 |
 | `N_reject`、`T_backoff` | 3、60 s（占位未校准，2026-11-28 用户签字接受） | 06、10 |

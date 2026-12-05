@@ -134,3 +134,43 @@ def test_monday_unwind_ignores_its_own_order_and_holds_on_a_one_sided_or_stale_b
     plain = Quote(1000.1, 1.0)                    # resting() does not carry the flag
     assert decide_unwind(snap(position=1.0, asks={}, resting=Desired(ask=plain)), CFG) == Desired(ask=ours)
     assert decide_unwind(snap(position=1.0, age=6.0), CFG) == Desired()   # stale: cancel
+
+
+# --- Lighter guard (fair = hedge-venue mid on Ondo's level) and anti-flicker hold ---
+GUARD = {**CFG, "guard_cancel_bps": 1.0, "guard_place_bps": 2.0, "t_min_rest_sec": 5.0}
+
+
+def gsnap(fair, **kw):
+    return replace(snap(**kw), fair=fair)
+
+
+def test_guard_without_a_fair_price_quotes_nothing():
+    assert decide(gsnap(None), GUARD) == Desired()
+
+
+def test_guard_skips_the_side_the_hedge_venue_is_moving_toward():
+    assert decide(gsnap(1000.0), GUARD) == decide(snap(), CFG)  # 3 bps clear of fair: both sides
+    d = decide(gsnap(1000.15), GUARD)  # Lighter up: our 1000.30 ask is only 1.5 bps above fair
+    assert d.ask is None and d.bid == Quote(999.7, 2.0)
+
+
+def test_guard_hysteresis_keeps_a_live_order_until_the_cancel_line():
+    live = Desired(ask=Quote(1000.3, 1.999, placed_at=100.0))
+    kept = decide(gsnap(1000.15, resting=live, age=1.0), GUARD)  # 1.5 bps: below place, above cancel
+    assert kept.ask == Quote(1000.3, 1.999)
+    dropped = decide(gsnap(1000.22, resting=live, age=0.1), GUARD)  # 0.8 bps: picked off next
+    assert dropped.ask is None
+
+
+def test_an_order_that_drifted_beyond_d_cap_rests_the_minimum_before_cancelling():
+    live = Desired(ask=Quote(1000.5, 1.999, placed_at=100.0))  # 5 bps from mid 1000.00 > d_cap
+    cfg = {**GUARD, "t_stale_book_sec": 60.0}  # keep the book fresh past t_min_rest
+    assert decide(gsnap(1000.0, resting=live, age=1.0), cfg).ask == Quote(1000.5, 1.999)
+    later = decide(gsnap(1000.0, resting=live, age=6.0), cfg)
+    assert later.ask is None and later.bid is not None  # only the drifted order goes
+
+
+def test_an_order_that_became_the_touch_is_cancelled_at_once():
+    live = Desired(ask=Quote(1000.3, 1.999, placed_at=100.0))
+    d = decide(gsnap(1000.0, asks={1000.4: 10.0}, resting=live, age=0.5), GUARD)  # ours is best
+    assert d.ask is None

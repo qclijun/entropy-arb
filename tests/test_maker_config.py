@@ -15,7 +15,8 @@ GOOD = """
 maker: {instance: t1, market: SNDK-USD.P, ledger: logs/maker.db}
 capital: {side_usd: 3200, base_usd: 3200}
 quote: {size_usd: 2000, pos_cap_usd: 6000, d_target_bps: 3, d_cap_bps: 4.5, d_min_bps: 2,
-        d_max_bps: 4, ahead_depth_min_usd: 1000, t_stale_book_sec: 5}
+        d_max_bps: 4, ahead_depth_min_usd: 1000, t_stale_book_sec: 5,
+        guard_cancel_bps: 1, guard_place_bps: 2}
 lifecycle: {t_min_rest_sec: 5, min_reprice_bps: 0.5, n_reject: 3, t_backoff_sec: 60,
             qty_tol: 0, unknown_window_sec: 30}
 core: {reconcile_sec: 30, reconcile_tol: 0.001}
@@ -95,3 +96,8 @@ def test_capital_too_small_for_the_venue_minimum_is_rejected():
     load_maker_config(write(GOOD.replace("side_usd: 3200", "side_usd: 32")))  # size $20 = 2x $10 min
     with pytest.raises(ConfigError, match="min_notional_usd"):  # size $19.375 leaves no rounding room
         load_maker_config(write(GOOD.replace("side_usd: 3200", "side_usd: 31")))
+
+
+def test_guard_place_line_below_the_cancel_line_is_refused():
+    with pytest.raises(ConfigError, match="guard_place_bps must be >= guard_cancel_bps"):
+        load_maker_config(write(GOOD.replace("guard_place_bps: 2", "guard_place_bps: 0.5")))

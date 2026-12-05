@@ -10,10 +10,16 @@ Weekend quoting rules, spec section 5:
 - size is size_usd in base units; the adding side is shrunk so the booked
   position plus its remaining quantity stays within pos_cap_usd, valued at the
   order's own price so a resting order's size does not churn with mid.
-- a live order inside [d_min, d_max] that kept its position is left alone; one
-  that lost its position (became the touch, too little ahead, beyond d_cap)
-  is dropped at once, so the lifecycle cancels it before re-placing. A valid
-  order outside the band stays if no valid new price exists.
+- a live order inside [d_min, d_max] that kept its position is left alone. One
+  that became the touch is dropped at once (it would set the mid); one that only
+  drifted out (too little ahead, beyond d_cap) rests out `t_min_rest_sec` first,
+  so quotes do not flicker. A valid order outside the band stays if no valid new
+  price exists.
+- Lighter guard (`guard_cancel_bps` set): the hedge venue leads, so `fair` (its
+  mid moved by the rolling basis) is where the passive book is about to go. A
+  live order fewer than `guard_cancel_bps` on the safe side of fair is dropped at
+  once; a new one needs `guard_place_bps` (the gap is the hysteresis). No fair
+  price, no quotes.
 
 Monday unwind, spec 6.2 (`decide_unwind`): one reduce-only post-only order for
 the whole booked position on the reducing side, joining others' best price
@@ -38,6 +44,7 @@ class Quote:
     reduce_only: bool = False
     is_reducing: bool = False  # local metadata: quote only closes existing position
     open_qty: Optional[float] = None  # opening portion when mixed with close_qty
+    placed_at: Optional[float] = field(default=None, compare=False)  # resting orders: sent at
 
 
 @dataclass(frozen=True)
@@ -62,6 +69,7 @@ class Snapshot:
     campaign_budget_left: Optional[float] = None
     boost_window_open: Optional[bool] = None
     valuation_known: bool = True
+    fair: Optional[float] = None  # hedge-venue mid on the passive venue's level
 
 
 def _others(levels: Dict[float, float], ours: Optional[Quote]) -> Dict[float, float]:
@@ -82,27 +90,42 @@ def effective_ahead_depth(cfg: Mapping[str, Any], meta: MarketMeta) -> float:
 
 def _side(buy: bool, same: Dict[float, float], mid: float,
           meta: MarketMeta, cfg: Mapping[str, Any], position: float,
-          live: Optional[Quote]) -> Optional[Quote]:
+          live: Optional[Quote], now: float = 0.0,
+          fair: Optional[float] = None) -> Optional[Quote]:
     sign = -1 if buy else 1               # direction away from mid
     touch = max(same) if buy else min(same)
+    guard = cfg.get("guard_cancel_bps") is not None
+    if guard and not fair:
+        return None
+
+    def safe(px: float, need_bps: float) -> bool:  # far enough on our side of the hedge price
+        return not guard or sign * (px - fair) / fair * 1e4 >= need_bps - _EPS  # type: ignore[operator]
+
+    def behind(px: float) -> bool:
+        return px < touch if buy else px > touch
 
     def dist(px: float) -> float:
         return sign * (px - mid) / mid * 1e4
 
     def valid(px: float) -> bool:
-        behind = px < touch if buy else px > touch
         ahead = sum(p * q for p, q in same.items() if (p > px if buy else p < px))
-        return behind and ahead >= effective_ahead_depth(cfg, meta) - _EPS and dist(px) <= cfg["d_cap_bps"] + _EPS
+        return behind(px) and ahead >= effective_ahead_depth(cfg, meta) - _EPS and dist(px) <= cfg["d_cap_bps"] + _EPS
 
+    if live is not None and not safe(live.px, cfg.get("guard_cancel_bps", 0.0)):
+        return None  # the hedge venue is already at our price: about to be picked off
     if live is not None and not valid(live.px):
-        return None
-    if live is not None and cfg["d_min_bps"] - _EPS <= dist(live.px) <= cfg["d_max_bps"] + _EPS:
+        young = live.placed_at is not None \
+            and now - live.placed_at < cfg.get("t_min_rest_sec", 0.0)
+        if not (young and behind(live.px)):
+            return None
+        px = live.px  # drifted out of band or depth: rest the minimum before cancelling
+    elif live is not None and cfg["d_min_bps"] - _EPS <= dist(live.px) <= cfg["d_max_bps"] + _EPS:
         px = live.px
     else:
         by_d = meta.round_px(mid * (1 + sign * cfg["d_target_bps"] / 1e4), up=not buy)
         by_touch = touch + sign * meta.price_tick
         px = round(min(by_d, by_touch) if buy else max(by_d, by_touch), 10)
-        if not valid(px):
+        if not (valid(px) and safe(px, cfg.get("guard_place_bps", 0.0))):
             if live is None:
                 return None
             px = live.px  # out of band, but still valid: keep it rather than cancel early
@@ -129,8 +152,8 @@ def decide(snap: Snapshot, cfg: Mapping[str, Any]) -> Desired:
         return Desired()
     mid = (max(bids) + min(asks)) / 2
     return Desired(
-        bid=_side(True, bids, mid, snap.meta, cfg, snap.position, rest.bid),
-        ask=_side(False, asks, mid, snap.meta, cfg, snap.position, rest.ask))
+        bid=_side(True, bids, mid, snap.meta, cfg, snap.position, rest.bid, snap.now, snap.fair),
+        ask=_side(False, asks, mid, snap.meta, cfg, snap.position, rest.ask, snap.now, snap.fair))
 
 
 def decide_unwind(snap: Snapshot, cfg: Mapping[str, Any]) -> Desired:

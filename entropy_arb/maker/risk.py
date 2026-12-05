@@ -25,6 +25,7 @@ L0, REDUCE_ONLY, L1, L2, L3, HALT = 0, 1, 2, 3, 4, 5
 VOL_WINDOW_SEC = 60.0
 BASIS_SAMPLE_SEC = 1.0
 BASIS_WARMUP_SEC = 600.0
+GUARD_MIN_BASIS_SAMPLES = 60  # about a minute at BASIS_SAMPLE_SEC
 NAMES = {L0: "L0", REDUCE_ONLY: "REDUCE_ONLY", L1: "L1", L2: "L2", L3: "L3", HALT: "HALT"}
 
 
@@ -155,6 +156,12 @@ class RiskGate:
             return 0.0
         lo, hi = min(m for _, m in win), max(m for _, m in win)
         return (hi - lo) / lo * 1e4
+
+    def basis_median(self) -> Optional[float]:
+        """Rolling median of (passive mid / hedge mid - 1) in bps; None for the first minute."""
+        if len(self._basis) < GUARD_MIN_BASIS_SAMPLES:
+            return None
+        return statistics.median(v for _, v in self._basis)
 
     def _basis_dev(self, o: Observation) -> Optional[float]:
         """Deviation from the rolling median; None when it cannot be judged."""

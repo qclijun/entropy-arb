@@ -97,3 +97,5 @@
 - 首个实盘周末启动（2026-12-05 00:52 CST）：两所各约 $200 入金后打开 `ondo-maker.timer`，因补跑错过的触发立即拉起 service；启动清场、对账、保证金检查通过，开窗 01:05 UTC（周五 20:05 ET）→ 周一 16:00 ET 收盘退出。
 - **首个窗口 L2（2026-12-05 09:06 CST）**：开窗 35 s 内 SNDK 跌约 25 bps，买侧连续成交 3 笔（4.583 SNDK ≈ $450，到持仓上限）。对冲 IOC 限价为 Lighter 对手价 −2 bps，下单往返 1.3–2 s，hedge-2/3/4 连续 0 成交；未对冲 $299 超过 $75 并持续 10 s → L2 撤单，3 s 后 hedge-5 补齐。锁定亏损约 $0.58（对冲滑点 + Ondo 手续费）。
 - 处理：`hedge.slip_bps` 2 → 8；用户 09:39 用 `--ack-risk --max-steps 1` 确认 L2 后由 systemd 重启，配置哈希 2f02785e 生效，持仓在上限，只挂卖侧（减仓侧）。
+- **暂停与复盘（2026-12-05 10:00 CST）**：09:45 本机网络中断触发 L2 api_errors；用户要求暂停新挂单，`ahead_depth_min_usd` 临时改为 1e15（未提交），重启被未确认的 L2 拒绝，service 停在 failed。两所持仓 Ondo 空 1.522 / Lighter 多 1.522，已对冲，Ondo 无挂单。复盘见 `assets/live-weekend1-review-2026-12-05.md`（挑单、闪烁挂单、Ondo 错误码不符 bug、告警断网）。
+- **第 3、4 条修复（2026-12-05，未提交）**：Lighter 护栏（公允价 = Lighter mid × 价差中位数，`guard_cancel_bps` 1 / `guard_place_bps` 2，样本不足 1 分钟不挂单）；挂单只在「成了最优价」或护栏触发时立即撤，超出 d_cap / 前方深度不足先驻留满 t_min_rest；fill_push 记录成交时 Ondo mid、Lighter mid、公允价；Ondo 错误码修正。规格第 5 节与参数表已同步。实盘配置仍处暂停值（`ahead_depth_min_usd` 1e15），L2 api_errors 未确认。

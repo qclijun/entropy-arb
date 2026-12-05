@@ -530,3 +530,26 @@ def test_total_loss_limit_disables_the_strategy_and_restart_needs_ack():
     w.core = w.new_core()
     with pytest.raises(StartupError, match="unacknowledged"):
         asyncio.run(w.core.start())
+
+
+def test_lighter_guard_quotes_only_after_a_minute_of_basis_and_logs_fill_context():
+    quote = {**CFG["quote"], "guard_cancel_bps": 1.0, "guard_place_bps": 2.0}
+    w = World(cfg={**CFG, "quote": quote})
+
+    def places():
+        return [e for e in w.ledger.events("intent")
+                if e.get("venue") == "ondo" and e.get("action") == "place"]
+
+    for t in range(1, 50):
+        w.step(float(t))
+    assert not places()  # no basis median yet: no fair price, no quotes
+    for t in range(50, 70):
+        w.step(float(t))
+    assert places()
+    w.fill_our_bid(70.0)
+    push = w.ledger.events("fill_push")[-1]
+    assert push["hedge_mid"] == 1000.0 and abs(push["fair"] - 1000.0) < 1e-6 and push["px"]
+
+
+def test_strategy_sees_the_lifecycle_min_rest_for_the_anti_flicker_hold():
+    assert World().core._strategy_cfg()["t_min_rest_sec"] == CFG["lifecycle"]["t_min_rest_sec"]
