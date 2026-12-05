@@ -174,3 +174,14 @@ def test_an_order_that_became_the_touch_is_cancelled_at_once():
     live = Desired(ask=Quote(1000.3, 1.999, placed_at=100.0))
     d = decide(gsnap(1000.0, asks={1000.4: 10.0}, resting=live, age=0.5), GUARD)  # ours is best
     assert d.ask is None
+
+
+def test_an_empty_side_says_why_so_the_cancel_can_be_logged():
+    live = Desired(ask=Quote(1000.3, 1.999, placed_at=100.0))
+    assert decide(gsnap(None), GUARD).why == {"buy": "no_fair", "sell": "no_fair"}
+    assert decide(gsnap(1000.22, resting=live, age=0.1), GUARD).why["sell"] == "guard"
+    assert decide(gsnap(1000.0, asks={1000.4: 10.0}, resting=live, age=0.5), GUARD).why["sell"] == "touch"
+    drifted = Desired(ask=Quote(1000.5, 1.999, placed_at=100.0))
+    cfg = {**GUARD, "t_stale_book_sec": 60.0}
+    assert decide(gsnap(1000.0, resting=drifted, age=6.0), cfg).why["sell"] == "rested_out"
+    assert decide(snap(age=6.0), CFG).why == {"buy": "stale_book", "sell": "stale_book"}

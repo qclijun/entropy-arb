@@ -230,6 +230,9 @@ class Lifecycle:
                 await self._probe(o)
                 o = self.live.get(side)
             if o and o.state in (LIVE, PARTIAL) and self._must_cancel(o, want):
+                reason = (desired.why.get(side) or "dropped") if want is None else (
+                    "oversize" if o.remaining > want.qty + self.cfg["qty_tol"]
+                    + self.venue.meta(self.market).qty_step / 2 else "reprice")
                 if self._order_chain and (
                     want is None or want.is_reducing
                     or (want.open_qty is not None and want.open_qty <= 0)
@@ -237,7 +240,7 @@ class Lifecycle:
                     c = self._chains.get(side)
                     if c is not None and c.open_filled >= self.venue.meta(self.market).qty_step / 2:
                         c.closed = True
-                if await self._cancel(o):
+                if await self._cancel(o, reason):
                     o.state = CANCEL_PENDING
             if o and o.state == CANCEL_PENDING:
                 st = await self.venue.query_order(o.coid)
@@ -311,9 +314,9 @@ class Lifecycle:
                 self._backoff_until[side] = self.clock() + self.cfg["t_backoff_sec"]
                 self._log("side_backoff", coid, side=side, until=self._backoff_until[side])
 
-    async def _cancel(self, o: _Order) -> bool:
+    async def _cancel(self, o: _Order, reason: str = "") -> bool:
         """Send a cancel; False if it failed in transport (the order stays as it was)."""
-        self._log("intent", o.coid, action="cancel")
+        self._log("intent", o.coid, action="cancel", reason=reason)
         try:
             ack = await self.venue.cancel(o.coid)
         except VenueError as e:

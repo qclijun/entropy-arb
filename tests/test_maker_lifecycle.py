@@ -161,3 +161,13 @@ def test_rate_limited_quote_waits_for_the_next_book_without_counting_as_a_reject
     depth(3.0, sim)
     at(sim, lc, 3.0, bid(999.70))
     assert lc.resting() == bid(999.70)
+
+
+def test_each_cancel_logs_its_reason():
+    sim, led, lc = setup()
+    at(sim, lc, 0.0, bid(999.70))
+    at(sim, lc, 4.0, bid(999.60))                          # rested and moved: reprice
+    at(sim, lc, 4.5, bid(999.60, qty=0.4))                 # cap shrank the side: oversize
+    at(sim, lc, 5.0, Desired(why={"buy": "guard"}))        # strategy dropped it: its reason
+    reasons = [e["reason"] for e in led.events("intent") if e["action"] == "cancel"]
+    assert reasons == ["reprice", "oversize", "guard"]

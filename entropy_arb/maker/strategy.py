@@ -28,7 +28,7 @@ there; the depth-ahead and mid rules do not apply. Debounce is the lifecycle's.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 from entropy_arb.book import OrderBook, floor_step
 from entropy_arb.maker.batch_view import BatchView
@@ -51,6 +51,8 @@ class Quote:
 class Desired:
     bid: Optional[Quote] = None
     ask: Optional[Quote] = None
+    # why a side is empty ("buy"/"sell" -> reason), logged with the cancel it causes
+    why: Mapping[str, str] = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True)
@@ -91,12 +93,13 @@ def effective_ahead_depth(cfg: Mapping[str, Any], meta: MarketMeta) -> float:
 def _side(buy: bool, same: Dict[float, float], mid: float,
           meta: MarketMeta, cfg: Mapping[str, Any], position: float,
           live: Optional[Quote], now: float = 0.0,
-          fair: Optional[float] = None) -> Optional[Quote]:
+          fair: Optional[float] = None) -> Tuple[Optional[Quote], str]:
+    """(quote, '') or (None, why the side is empty)."""
     sign = -1 if buy else 1               # direction away from mid
     touch = max(same) if buy else min(same)
     guard = cfg.get("guard_cancel_bps") is not None
     if guard and not fair:
-        return None
+        return None, "no_fair"
 
     def safe(px: float, need_bps: float) -> bool:  # far enough on our side of the hedge price
         return not guard or sign * (px - fair) / fair * 1e4 >= need_bps - _EPS  # type: ignore[operator]
@@ -112,12 +115,14 @@ def _side(buy: bool, same: Dict[float, float], mid: float,
         return behind(px) and ahead >= effective_ahead_depth(cfg, meta) - _EPS and dist(px) <= cfg["d_cap_bps"] + _EPS
 
     if live is not None and not safe(live.px, cfg.get("guard_cancel_bps", 0.0)):
-        return None  # the hedge venue is already at our price: about to be picked off
+        return None, "guard"  # the hedge venue is already at our price: about to be picked off
     if live is not None and not valid(live.px):
         young = live.placed_at is not None \
             and now - live.placed_at < cfg.get("t_min_rest_sec", 0.0)
-        if not (young and behind(live.px)):
-            return None
+        if not behind(live.px):
+            return None, "touch"
+        if not young:
+            return None, "rested_out"
         px = live.px  # drifted out of band or depth: rest the minimum before cancelling
     elif live is not None and cfg["d_min_bps"] - _EPS <= dist(live.px) <= cfg["d_max_bps"] + _EPS:
         px = live.px
@@ -127,13 +132,13 @@ def _side(buy: bool, same: Dict[float, float], mid: float,
         px = round(min(by_d, by_touch) if buy else max(by_d, by_touch), 10)
         if not (valid(px) and safe(px, cfg.get("guard_place_bps", 0.0))):
             if live is None:
-                return None
+                return None, "no_valid_price"
             px = live.px  # out of band, but still valid: keep it rather than cancel early
     headroom = cfg["pos_cap_usd"] / px - (position if buy else -position)
     qty = floor_step(min(cfg["size_usd"] / px, headroom), meta.qty_step)
     if qty <= 0 or qty * px < meta.min_notional:
-        return None
-    return Quote(px, qty)
+        return None, "size"
+    return Quote(px, qty), ""
 
 
 def book_stale(book: OrderBook, now: float, cfg: Mapping[str, Any]) -> bool:
@@ -143,17 +148,22 @@ def book_stale(book: OrderBook, now: float, cfg: Mapping[str, Any]) -> bool:
 def decide(snap: Snapshot, cfg: Mapping[str, Any]) -> Desired:
     book = snap.book
     if book_stale(book, snap.now, cfg):
-        return Desired()
+        return Desired(why=_both("stale_book"))
     rest = snap.resting
     bids, asks = _others(book.bids, rest.bid), _others(book.asks, rest.ask)
     if not bids or not asks:  # no mid: keep the side that still has a book, place nothing
-        return Desired(bid=rest.bid if bids else None, ask=rest.ask if asks else None)
+        return Desired(bid=rest.bid if bids else None, ask=rest.ask if asks else None,
+                       why=_both("one_sided_book"))
     if max(bids) >= min(asks):
-        return Desired()
+        return Desired(why=_both("crossed_book"))
     mid = (max(bids) + min(asks)) / 2
-    return Desired(
-        bid=_side(True, bids, mid, snap.meta, cfg, snap.position, rest.bid, snap.now, snap.fair),
-        ask=_side(False, asks, mid, snap.meta, cfg, snap.position, rest.ask, snap.now, snap.fair))
+    bid, why_bid = _side(True, bids, mid, snap.meta, cfg, snap.position, rest.bid, snap.now, snap.fair)
+    ask, why_ask = _side(False, asks, mid, snap.meta, cfg, snap.position, rest.ask, snap.now, snap.fair)
+    return Desired(bid=bid, ask=ask, why={"buy": why_bid, "sell": why_ask})
+
+
+def _both(reason: str) -> Dict[str, str]:
+    return {"buy": reason, "sell": reason}
 
 
 def decide_unwind(snap: Snapshot, cfg: Mapping[str, Any]) -> Desired:

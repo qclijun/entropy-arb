@@ -453,7 +453,8 @@ class Core:
     def _desired(self, snap: Snapshot, level: int, now: float) -> Desired:
         wk = self.weekend
         if level >= L1 or self.disabled:
-            return Desired()
+            why = f"risk_{NAMES[level]}" if level >= L1 else "disabled"
+            return Desired(why={"buy": why, "sell": why})
         if self._in_window(now):
             return self._decider(snap, self._strategy_cfg())
         if wk is not None and wk.monday_quotes(now) and self.hedger.tradable:
