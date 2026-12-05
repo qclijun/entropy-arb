@@ -1,40 +1,143 @@
-"""Record every Lighter top-of-book change with millisecond stamps.
+"""Raw market-data recorder for the hedge-cost study (phase 0), public data only.
 
-The 1 s collector cannot show what happens inside the first second after an Ondo
-fill (hedge-cost review 2026-12-05). This keeps one row per change of best
-bid/ask price or size: `recv_ms,srv_ms,bid,bid_sz,ask,ask_sz` (srv_ms = Lighter
-frame timestamp, empty if absent), one file per UTC day:
-`<out>/<YYYY-MM-DD>/<venue>.<SYMBOL>.csv`.
+Per UTC day under `<out>/<YYYY-MM-DD>/`:
+- `<venue>.raw.tsv.gz`: every websocket frame, `wall_ms<TAB>mono_ns<TAB>frame` (Lighter
+  order_book + trade channels, Ondo depthBooksPerps + tradesPerps); exchange stamps stay
+  inside the frame.
+- `<venue>.<SYMBOL>.csv`: one row per top-of-book change, `recv_ms,srv_ms,bid,bid_sz,ask,ask_sz`
+  (srv_ms = Lighter frame timestamp / Ondo book time).
+- `clock.csv`: chrony tracking once a minute (offset of this clock against NTP).
+- `rtt.csv`: once a minute, HTTPS round trip to each venue through the default route
+  (Mihomo TUN, what the live runner uses) and through the DIRECT port 7898, on a fresh
+  connection (TCP+TLS) and then reused.
 
-    .venv/bin/python tools/tickrec.py --symbols SNDK
+    .venv/bin/python tools/tickrec.py --symbols SNDK --ondo-market SNDK-USD.P
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import calendar
+import gzip
+import json
 import logging
+import signal
 import sys
 import time
 from pathlib import Path
-from typing import Optional, TextIO
+from typing import Any, Callable, Optional, TextIO
 
 import aiohttp
+from websockets.asyncio.client import connect as ws_connect
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from entropy_arb.cross.venues import LighterFeed, discover_lighter  # noqa: E402
+from entropy_arb.cross.venues import WS_ARGS, LighterFeed, _forever, discover_lighter  # noqa: E402
 
 log = logging.getLogger("tickrec")
+ONDO_WS = "wss://api.ondoperps.xyz/ws"
+PROBES = (("lighter", "https://mainnet.zklighter.elliot.ai/"), ("ondo", "https://api.ondoperps.xyz/status"))
+PATHS = (("tun", None), ("direct7898", "http://127.0.0.1:7898"))
+TOP_HEADER = "recv_ms,srv_ms,bid,bid_sz,ask,ask_sz"
+
+
+class DayFile:
+    """Append-only file that rolls over at UTC midnight; `.gz` names are gzip members."""
+
+    def __init__(self, out: Path, name: str, header: Optional[str] = None) -> None:
+        self.out, self.name, self.header = out, name, header
+        self.day: Optional[str] = None
+        self.f: Optional[TextIO] = None
+
+    def write(self, line: str, wall_ms: int) -> None:
+        day = time.strftime("%Y-%m-%d", time.gmtime(wall_ms / 1000))
+        if day != self.day or self.f is None:
+            self.close()
+            path = self.out / day / self.name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            new = not path.exists()
+            self.f = gzip.open(path, "at") if self.name.endswith(".gz") \
+                else path.open("a", buffering=1)  # type: ignore[assignment]
+            if new and self.header:
+                self.f.write(self.header + "\n")
+            self.day = day
+        self.f.write(line)
+
+    def flush(self) -> None:
+        if self.f is not None:
+            self.f.flush()
+
+    def close(self) -> None:
+        if self.f is not None:
+            self.f.close()
+            self.f = None
+
+
+def raw_line(raw: str | bytes) -> tuple[str, int]:
+    wall_ms = int(time.time() * 1000)
+    text = raw.decode() if isinstance(raw, bytes) else raw
+    return f"{wall_ms}\t{time.monotonic_ns()}\t{text.strip()}\n", wall_ms
+
+
+def top_line(recv_ms: int, srv_ms: Optional[int], top: tuple) -> str:
+    cells = ["" if v is None else repr(v) for v in top]
+    return f"{recv_ms},{'' if srv_ms is None else srv_ms},{','.join(cells)}\n"
+
+
+def iso_ms(s: Any) -> Optional[int]:
+    """RFC 3339 with nanoseconds ('...T06:23:54.525148193Z') -> unix ms."""
+    if not isinstance(s, str) or not s.endswith("Z"):
+        return None
+    head, _, frac = s[:-1].partition(".")
+    t = time.strptime(head, "%Y-%m-%dT%H:%M:%S")
+    return calendar.timegm(t) * 1000 + int((frac + "000")[:3])
+
+
+def ondo_top(msg: dict) -> Optional[tuple[Optional[int], tuple]]:
+    """(book time ms, (bid, bid_sz, ask, ask_sz)) of a depthBooksPerps update."""
+    if msg.get("type") != "update" or msg.get("channel") != "depthBooksPerps":
+        return None
+    data = msg.get("data") or []
+    if not data:
+        return None
+    book = data[0]
+    bids = [(float(p), float(q)) for p, q in book.get("bids") or []]
+    asks = [(float(p), float(q)) for p, q in book.get("asks") or []]
+    bid = max(bids) if bids else (None, None)
+    ask = min(asks) if asks else (None, None)
+    return iso_ms(book.get("time")), (bid[0], bid[1], ask[0], ask[1])
 
 
 class TickFeed(LighterFeed):
     def __init__(self, venue: str, markets: list, out: Path) -> None:
         super().__init__(venue, markets)
-        self.out = out
         self.names = {int(m.native): m.base for m in markets}
         self.last: dict[int, tuple] = {}
-        self.files: dict[int, tuple[str, TextIO]] = {}
+        self.tops = {i: DayFile(out, f"{venue}.{n}.csv", TOP_HEADER) for i, n in self.names.items()}
+        self.raw = DayFile(out, f"{venue}.raw.tsv.gz")
+
+    async def _stream(self, n: int) -> None:  # LighterFeed._stream plus the raw tap and trades
+        ids = self.chunks[n]
+        async with ws_connect(self.ws_url, **WS_ARGS) as ws:
+            for i in ids:
+                self.books[i].clear()
+                self.nonce.pop(i, None)
+            for i in ids:
+                for ch in (f"order_book/{i}", f"trade/{i}"):
+                    await ws.send(json.dumps({"type": "subscribe", "channel": ch}))
+            async for raw in ws:
+                self.raw.write(*raw_line(raw))
+                msg = json.loads(raw)
+                kind = msg.get("type")
+                if kind == "ping":
+                    await ws.send('{"type":"pong"}')
+                elif kind in ("subscribed/order_book", "update/order_book"):
+                    lost = self.on_book(msg, snapshot=kind.startswith("subscribed"))
+                    if lost is not None:
+                        log.warning("[%s] market %d missed a diff — resubscribing", self.venue, lost)
+                        for verb in ("unsubscribe", "subscribe"):
+                            await ws.send(json.dumps({"type": verb, "channel": f"order_book/{lost}"}))
 
     def on_book(self, msg: dict, snapshot: bool) -> Optional[int]:
         lost = super().on_book(msg, snapshot)
@@ -46,31 +149,94 @@ class TickFeed(LighterFeed):
             if top != self.last.get(market_id):
                 self.last[market_id] = top
                 stamp = msg.get("timestamp")
-                self.write(market_id, int(time.time() * 1000),
-                           int(stamp) if isinstance(stamp, (int, float)) else None, top)
+                recv_ms = int(time.time() * 1000)
+                self.tops[market_id].write(
+                    top_line(recv_ms, int(stamp) if isinstance(stamp, (int, float)) else None, top), recv_ms)
         return lost
 
-    def write(self, market_id: int, recv_ms: int, srv_ms: Optional[int], top: tuple) -> None:
-        day = time.strftime("%Y-%m-%d", time.gmtime(recv_ms / 1000))
-        cur = self.files.get(market_id)
-        if cur is None or cur[0] != day:
-            if cur is not None:
-                cur[1].close()
-            path = self.out / day / f"{self.venue}.{self.names[market_id]}.csv"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            new = not path.exists()
-            f = path.open("a", buffering=1)  # line-buffered: a crash loses at most one row
-            if new:
-                f.write("recv_ms,srv_ms,bid,bid_sz,ask,ask_sz\n")
-            cur = self.files[market_id] = (day, f)
-        cells = ["" if v is None else repr(v) for v in top]
-        cur[1].write(f"{recv_ms},{'' if srv_ms is None else srv_ms},{','.join(cells)}\n")
+
+class OndoFeed:
+    def __init__(self, market: str, out: Path) -> None:
+        self.market = market
+        self.raw = DayFile(out, "ondo.raw.tsv.gz")
+        self.top = DayFile(out, f"ondo.{market.split('-')[0]}.csv", TOP_HEADER)
+        self.last: Optional[tuple] = None
+
+    def on_frame(self, raw: str | bytes) -> None:
+        line, wall_ms = raw_line(raw)
+        self.raw.write(line, wall_ms)
+        got = ondo_top(json.loads(raw))
+        if got is not None and got[1] != self.last:
+            self.last = got[1]
+            self.top.write(top_line(wall_ms, got[0], got[1]), wall_ms)
+
+    async def stream(self) -> None:
+        async with ws_connect(ONDO_WS, max_size=2**20, open_timeout=10) as ws:
+            for ch in ("depthBooksPerps", "tradesPerps"):
+                await ws.send(json.dumps({"op": "subscribe", "channel": ch, "markets": [self.market]}))
+            pinger = asyncio.create_task(self._ping(ws))
+            try:
+                async for raw in ws:
+                    self.on_frame(raw)
+            finally:
+                pinger.cancel()
+
+    @staticmethod
+    async def _ping(ws: Any) -> None:
+        while True:  # the server drops connections idle for 180 s
+            await asyncio.sleep(30)
+            await ws.send('{"op":"ping"}')
+
+
+async def _rtt(url: str, proxy: Optional[str]) -> tuple[Optional[float], Optional[float], str]:
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as s:
+            times = []
+            for _ in range(2):  # first: TCP + TLS + request; second: request on the kept connection
+                t0 = time.perf_counter()
+                async with s.get(url, proxy=proxy) as r:
+                    await r.read()
+                times.append((time.perf_counter() - t0) * 1000)
+            return round(times[0], 1), round(times[1], 1), ""
+    except Exception as e:  # noqa: BLE001 - a failed probe is a data point, not a crash
+        return None, None, type(e).__name__
+
+
+async def probe_loop(out: Path, period: float = 60.0) -> None:
+    clock = DayFile(out, "clock.csv",
+                    "wall_ms,mono_ns,ref_time,system_time_s,last_offset_s,rms_offset_s,freq_ppm")
+    rtt = DayFile(out, "rtt.csv", "wall_ms,venue,path,fresh_ms,reused_ms,err")
+    while True:
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "chronyc", "-c", "tracking", stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL)
+            f = (await proc.communicate())[0].decode().strip().split(",")
+            if len(f) >= 8:
+                now = int(time.time() * 1000)
+                clock.write(f"{now},{time.monotonic_ns()},{f[3]},{f[4]},{f[5]},{f[6]},{f[7]}\n", now)
+        except OSError as e:
+            log.warning("chronyc: %r", e)
+        for venue, url in PROBES:
+            for path, proxy in PATHS:
+                fresh, reused, err = await _rtt(url, proxy)
+                now = int(time.time() * 1000)
+                rtt.write(f"{now},{venue},{path},{'' if fresh is None else fresh},"
+                          f"{'' if reused is None else reused},{err}\n", now)
+        await asyncio.sleep(period)
+
+
+async def flush_loop(flush: Callable[[], None], period: float = 5.0) -> None:
+    while True:  # a sync point every few seconds: a crash loses at most this much of the .gz
+        await asyncio.sleep(period)
+        flush()
 
 
 async def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--venue", default="lighter")
     ap.add_argument("--symbols", default="SNDK", help="comma-separated Lighter tickers")
+    ap.add_argument("--ondo-market", default="SNDK-USD.P", help="'' to skip Ondo")
     ap.add_argument("--out", type=Path, default=ROOT / "logs" / "ticks")
     args = ap.parse_args()
     want = {s.strip().upper() for s in args.symbols.split(",") if s.strip()}
@@ -79,8 +245,28 @@ async def main() -> None:
     missing = want - {m.base for m in markets}
     if missing:
         raise SystemExit(f"not active on {args.venue}: {sorted(missing)}")
-    log.info("recording %s on %s -> %s", sorted(want), args.venue, args.out)
-    await TickFeed(args.venue, markets, args.out).run()
+    lighter = TickFeed(args.venue, markets, args.out)
+    ondo = OndoFeed(args.ondo_market, args.out) if args.ondo_market else None
+    files = [lighter.raw, *lighter.tops.values()] + ([ondo.raw, ondo.top] if ondo else [])
+    log.info("recording %s on %s, ondo %s -> %s", sorted(want), args.venue, args.ondo_market, args.out)
+    def flush_all() -> None:
+        for f in files:
+            f.flush()
+
+    jobs = [lighter.run(), probe_loop(args.out), flush_loop(flush_all)]
+    if ondo is not None:
+        jobs.append(_forever("ondo", ondo.stream))
+    task = asyncio.gather(*jobs)
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, task.cancel)
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    finally:
+        for f in files:
+            f.close()  # completes the gzip member so the day file reads to the end
 
 
 if __name__ == "__main__":

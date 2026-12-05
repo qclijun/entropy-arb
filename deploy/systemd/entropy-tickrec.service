@@ -1,13 +1,14 @@
 # 安装: cp deploy/systemd/entropy-tickrec.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now entropy-tickrec
 [Unit]
-Description=entropy-arb Lighter SNDK top-of-book tick recorder, ms stamps (public data, read-only)
+Description=entropy-arb raw WS recorder: Lighter + Ondo SNDK book/trades, chrony, RTT probes (public data, read-only)
 After=network-online.target
 
 [Service]
 WorkingDirectory=%h/workspace/GitHub/entropy-arb
-# 对冲成本复盘（2026-12-05）：成交后 1 s 内漂移需亚秒数据；约 6 行/秒、25 MB/天；srv_ms 为 Lighter 帧时间戳
-ExecStart=%h/workspace/GitHub/entropy-arb/.venv/bin/python tools/tickrec.py --symbols SNDK --out logs/ticks
+# 对冲成本阶段 0（2026-12-05）：两所原始帧 ~16 KB/s，gzip 后约 150 MB/天；每分钟 chrony 偏差与两条路径往返时间
+ExecStart=%h/workspace/GitHub/entropy-arb/.venv/bin/python tools/tickrec.py --symbols SNDK --ondo-market SNDK-USD.P --out logs/ticks
 Environment=PYTHONUNBUFFERED=1
+# WS 走 mihomo DIRECT 口省 JMS 流量（websockets 读 HTTPS_PROXY）；rtt.csv 另测 TUN 路径
 Environment=HTTPS_PROXY=http://127.0.0.1:7898
 Restart=always
 RestartSec=30

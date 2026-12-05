@@ -223,7 +223,8 @@ class Hedger:
             self.errors += 1
             self._log("venue_error", coid, call="place", error=str(e))
             result = UNKNOWN
-        self._log("place_result", coid, result=result)
+        stamps = getattr(self.venue, "send_stamps", None)  # optional: Lighter latency chain
+        self._log("place_result", coid, result=result, **(stamps.pop(coid, {}) if stamps else {}))
         if result in (RATE_LIMITED, REJECTED):  # never placed: re-price on the next hedge-venue book
             self._log("order_final", coid, state=result, filled=0.0)
             self._wait_book_after = book.last_update_ts

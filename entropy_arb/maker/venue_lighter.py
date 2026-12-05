@@ -141,6 +141,7 @@ class LighterHedgeVenue:
         self._subs: List[Callable[[Fill], None]] = []
         self._liquidating = False
         self._settled = False  # a market-settlement trade was seen (delist, decision 12)
+        self.send_stamps: Dict[str, Dict[str, float]] = {}  # coid -> latency-chain stamps
 
     async def load(self) -> None:
         await self.base.load_market()
@@ -192,6 +193,7 @@ class LighterHedgeVenue:
     async def place(self, req: OrderRequest) -> str:
         if req.qty <= 0:  # live 2026-11-20: a zero-size reduce-only IOC filled the whole position
             raise VenueError(f"lighter place: non-positive qty {req.qty}")
+        t_send = self.clock()  # past the rate limiter: signing starts now
         coi = self.base._next_coi()  # one counter per venue, shared with the legacy path
         self._cois[req.coid] = coi
         self._by_coi[coi] = req.coid
@@ -204,6 +206,8 @@ class LighterHedgeVenue:
                 self._raise_call_error("place", e)
             except RateLimited:
                 return RATE_LIMITED
+        ack = getattr(self.base, "last_tx_ack", None)
+        self.send_stamps[req.coid] = {"t_send": t_send, **({"t_tx_ack": ack} if ack and ack >= t_send else {})}
         err = str(result.get("err") or "")
         status = str(result.get("status") or "")
         if "liquidation" in err.lower() or "liquidation" in status.lower():

@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import heapq
 import time
-from typing import Any, Awaitable, Callable, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from entropy_arb.book import OrderBook
 from entropy_arb.maker.venue import (RATE_LIMITED, Fill, MarketMeta, OrderRequest,
@@ -94,6 +94,10 @@ class RateLimitedVenue:
 
     def subscribe_fills(self, cb: Callable[[Fill], None]) -> None:
         self.inner.subscribe_fills(cb)
+
+    @property
+    def send_stamps(self) -> Optional[Dict[str, Dict[str, float]]]:
+        return getattr(self.inner, "send_stamps", None)
 
     def start_tasks(self, stop: asyncio.Event,
                     notify: Optional[Callable[[], None]] = None) -> List[asyncio.Task]:

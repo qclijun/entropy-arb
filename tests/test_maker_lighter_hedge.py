@@ -1053,3 +1053,27 @@ def test_ws_trades_reach_fill_subscribers_with_the_rest_fill_id(monkeypatch):
     rest, _ = asyncio.run(v.fetch_fills(MARKET, "ts:0"))
     assert [f.fill_id for f in pushed] == [rest[0].fill_id, "7"] and pushed[0] == rest[0]
     assert v.in_liquidation() and len(wakes) == 2
+
+
+def test_place_result_carries_the_signing_and_send_tx_stamps():
+    v, base = venue()
+    now = [100.0]
+    v.clock = lambda: now[0]
+    real = base.send_taker
+
+    async def send_taker(**kw):
+        now[0] = 100.4                                # sign + sendTx took 0.4 s
+        base.last_tx_ack = now[0]
+        return await real(**kw)
+
+    base.send_taker = send_taker
+    led = Ledger(":memory:")
+    h = Hedger(RateLimitedVenue(v, per_sec=100.0, pause_sec=0.01, log=lambda kind, **d: None),
+               led, MARKET, "t1", clock=lambda: now[0], slip_bps=5.0, unknown_window_sec=10.0)
+    asyncio.run(h.step(1.0))
+    (res,) = led.events("place_result")
+    assert res["t_send"] == 100.0 and res["t_tx_ack"] == 100.4 and v.send_stamps == {}
+    base.last_tx_ack = 50.0                           # stale ack from an earlier order: not stamped
+    base.send_taker = real
+    asyncio.run(v.place(req("h2")))
+    assert v.send_stamps["h2"] == {"t_send": 100.4}

@@ -256,6 +256,7 @@ class LighterVenue:
         self.cap_usd = conf.cap_usd
         self.orders_per_min = conf.orders_per_min
         self.last_traded_ts = 0.0
+        self.last_tx_ack: Optional[float] = None
         self.market_id = -1
         self.price_decimals = 2
         self.size_decimals = 4
@@ -394,6 +395,7 @@ class LighterVenue:
                 reduce_only=reduce_only,
                 order_expiry=SignerClient.DEFAULT_IOC_EXPIRY,
             )
+            self.last_tx_ack = time.time()  # signed and sendTx answered (latency chain)
         except Exception as e:
             if feed is not None:
                 feed.unwatch(coi)

@@ -66,3 +66,13 @@
 - 实现：账户 WS 多订阅 `account_all_trades`，只处理 update（首帧是历史，归 REST），只取本市场、只取本账户成交，转成 Fill 推给订阅者并唤醒主循环；强平 / 交割类型照样置位。Hedger `book_pushes`（配置 `hedge.book_ws_fills: true`）先入账推送成交，在途 IOC 已入账就直接收尾；没收到推送时下单 1 s 后回退 REST。账本按 (venue, fill_id) 去重，REST 迟到的同一笔是空操作。
 - 测试与变异：5 个变异（不入账推送 / 总是拉 REST / 永不回退 / 不过滤账户 / 入账首帧）均被测试抓到。
 - 待验证：实盘推送到达时间（预期成交后 ~30 ms，对比 REST 1.3 s）。
+
+## 阶段 0 实施（2026-12-05，用户批准）
+- `tools/tickrec.py`（服务 `entropy-tickrec`，常驻）按 UTC 日写 `logs/ticks/<日期>/`：
+  - `lighter.raw.tsv.gz` / `ondo.raw.tsv.gz`：两所公开频道每一帧原样落盘（Lighter order_book + trade；Ondo depthBooksPerps + tradesPerps，公开频道免登录，不碰实盘会话），每行 `墙钟 ms<TAB>单调钟 ns<TAB>原始帧`；交易所时间戳在帧内。每 5 s 刷一次盘，SIGTERM 正常收尾。
+  - `lighter.SNDK.csv` / `ondo.SNDK.csv`：最优价/量变化逐行，带服务器时间。
+  - `clock.csv`：每分钟 chrony tracking。
+  - `rtt.csv`：每分钟两所 × 两条路径（默认 TUN = 实盘路径；mihomo DIRECT 口 7898），新连接与复用连接各一次。
+- 账本：Lighter 对冲 `place_result` 新增 `t_send`（过了限流、开始签名）与 `t_tx_ack`（sendTx 返回）。延迟链现为：Ondo 撮合（fill.ts）→ 收到推送（fill_push）→ 对冲意图（intent）→ 开始签名（t_send）→ sendTx 返回（t_tx_ack）→ Lighter 成交（fill.ts）→ WS 确认（place_result.ts）。
+- 首批探测（复用连接）：Lighter TUN ~110 ms vs DIRECT 26–62 ms；Ondo TUN ~125–138 ms vs DIRECT 300–960 ms（DIRECT 到 Ondo 更差）。阶段 2「交易所接口绕开代理」只对 Lighter 有望，需更多样本。
+- 未做：Ondo 私有订单推送原始帧（只在实盘进程里有；账本已有 fill_push / place_result / order_final 时间）；Lighter 完整深度只在原始帧里，CSV 只记最优价。

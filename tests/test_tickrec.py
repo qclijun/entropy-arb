@@ -27,3 +27,32 @@ def test_records_only_top_changes(tmp_path):
     assert rows[0] == "recv_ms,srv_ms,bid,bid_sz,ask,ask_sz"
     assert [r.split(",", 1)[1] for r in rows[1:]] == ["1000,100.0,2.0,100.2,3.0",
                                                        "1002,100.0,1.0,100.2,3.0"]
+
+
+def test_ondo_top_and_nanosecond_book_time():
+    from tools.tickrec import iso_ms, ondo_top
+    assert iso_ms("2026-12-05T06:23:54.525148193Z") == 1796451834525
+    assert iso_ms("2026-12-05T06:23:54Z") == 1796451834000 and iso_ms(None) is None
+    msg = {"type": "update", "channel": "depthBooksPerps",
+           "data": [{"market": "SNDK-USD.P", "time": "2026-12-05T06:23:54.525148193Z",
+                     "asks": [["102.11", "271.0"], ["102.1", "0.008"]],
+                     "bids": [["102.05", "3"], ["102.08", "1.5"]]}]}
+    assert ondo_top(msg) == (1796451834525, (102.08, 1.5, 102.1, 0.008))
+    assert ondo_top({"type": "update", "channel": "tradesPerps", "data": []}) is None
+
+
+def test_ondo_feed_writes_raw_frames_and_top_changes_only(tmp_path):
+    import gzip
+    from tools.tickrec import OndoFeed
+    feed = OndoFeed("SNDK-USD.P", tmp_path)
+    book = ('{"type":"update","channel":"depthBooksPerps","data":[{"time":"2026-12-05T06:23:54.5Z",'
+            '"asks":[["102.1","1"]],"bids":[["102","2"]]}]}')
+    trade = '{"type":"update","channel":"tradesPerps","data":[{"price":"102.1"}]}'
+    for raw in (book, trade, book):
+        feed.on_frame(raw)
+    feed.raw.close()
+    (day,) = os.listdir(tmp_path)
+    raws = gzip.open(tmp_path / day / "ondo.raw.tsv.gz", "rt").read().splitlines()
+    assert [r.split("\t")[2] for r in raws] == [book, trade, book]
+    tops = (tmp_path / day / "ondo.SNDK.csv").read_text().splitlines()
+    assert len(tops) == 2 and tops[1].split(",", 1)[1] == "1796451834500,102.0,2.0,102.1,1.0"
