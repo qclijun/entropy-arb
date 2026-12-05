@@ -44,6 +44,25 @@ DEPTH_LINE = re.compile(
     re.M,
 )
 _LATCHED_LEVELS = (NAMES[L2], NAMES[L3], NAMES[HALT])
+_HALT_LEVEL = NAMES[HALT]
+
+
+def _format_latched(lat: List[Dict[str, Any]]) -> str:
+    return ", ".join(f"{e['level']} {e.get('trigger')}" for e in lat)
+
+
+def _has_halt(lat: List[Dict[str, Any]]) -> bool:
+    return any(e.get("level") == _HALT_LEVEL for e in lat)
+
+
+def _is_passive_place_intent(e: LedgerEvent, market: str, hedge_venue: str = "lighter") -> bool:
+    return (
+        e.kind == "intent"
+        and e.market == market
+        and e.venue != hedge_venue
+        and e.data.get("action") == "place"
+        and not e.data.get("ioc", False)
+    )
 
 
 class Exposure(str, Enum):
@@ -90,7 +109,10 @@ def restore_config_text(text: str, depth: float) -> Tuple[str, float]:
 def committed_depth(config_path: str) -> Optional[float]:
     """Read quote.ahead_depth_min_usd from git HEAD for config_path, or None."""
     rel = os.path.relpath(os.path.abspath(config_path), os.path.abspath(ROOT))
-    r = subprocess.run(["git", "-C", ROOT, "show", f"HEAD:{rel}"], capture_output=True, text=True)
+    try:
+        r = subprocess.run(["git", "-C", ROOT, "show", f"HEAD:{rel}"], capture_output=True, text=True)
+    except OSError:
+        return None
     if r.returncode:
         return None
     try:
@@ -100,7 +122,7 @@ def committed_depth(config_path: str) -> Optional[float]:
     return d if 0 < d < NO_QUOTE_DEPTH else None
 
 
-def write_validated_config(config_path: str, new_text: str) -> Tuple[Dict[str, Any], str]:
+def write_validated_config(config_path: str, new_text: str) -> None:
     """Write new_text when changed, validate via load_maker_config, restore on error."""
     with open(config_path) as f:
         original = f.read()
@@ -108,13 +130,12 @@ def write_validated_config(config_path: str, new_text: str) -> Tuple[Dict[str, A
         with open(config_path, "w") as f:
             f.write(new_text)
     try:
-        cfg = load_maker_config(config_path)[0]
+        load_maker_config(config_path)
     except Exception as exc:
         if new_text != original:
             with open(config_path, "w") as f:
                 f.write(original)
         raise SystemExit(f"ABORT: config invalid, file restored: {exc}") from exc
-    return cfg, original
 
 
 def classify_exposure(ondo_pos: float, hedge_pos: float, px: Optional[float],
@@ -188,11 +209,7 @@ class ReadOnlyLedger:
         return [
             e.seq
             for e in self.events_after(seq)
-            if e.kind == "intent"
-            and e.market == market
-            and e.venue != hedge_venue
-            and e.data.get("action") == "place"
-            and not e.data.get("ioc", False)
+            if _is_passive_place_intent(e, market, hedge_venue)
         ]
 
     def accepted_passive_quotes_after(self, seq: int, market: str,
@@ -202,12 +219,7 @@ class ReadOnlyLedger:
         coids = {
             e.coid
             for e in evs
-            if e.kind == "intent"
-            and e.market == market
-            and e.venue != hedge_venue
-            and e.data.get("action") == "place"
-            and not e.data.get("ioc", False)
-            and e.coid is not None
+            if _is_passive_place_intent(e, market, hedge_venue) and e.coid is not None
         }
         if not coids:
             return []
@@ -235,15 +247,12 @@ class Target:
 def load_target(config_path: str, service: str, dust_usd: float) -> Target:
     abs_cfg = os.path.abspath(config_path)
     cfg = load_maker_config(abs_cfg)[0]
-    led_path = cfg["maker"]["ledger"]
-    if not os.path.isabs(led_path):
-        led_path = os.path.join(os.path.dirname(abs_cfg), led_path)
     return Target(
         config_path=abs_cfg,
         service=service,
         maker_market=cfg["maker"]["market"],
         hedge_market=cfg["hedge"]["market"],
-        ledger=ReadOnlyLedger(led_path),
+        ledger=ReadOnlyLedger(cfg["maker"]["ledger"]),
         dust_usd=dust_usd,
     )
 
@@ -261,12 +270,22 @@ def service_state(service: str) -> Dict[str, str]:
         "systemctl", "--user", "show", service,
         "-p", "ActiveState", "-p", "SubState", "-p", "NRestarts", "-p", "Result",
     )
+    if r.returncode != 0:
+        raise SystemExit(
+            f"ABORT: systemctl show {service} failed (rc {r.returncode}): {r.stderr.strip()}"
+        )
     out: Dict[str, str] = {}
     for line in r.stdout.splitlines():
         if "=" in line:
             k, v = line.split("=", 1)
             out[k.strip()] = v.strip()
+    if "ActiveState" not in out:
+        raise SystemExit(f"ABORT: systemctl show {service} returned no ActiveState")
     return out
+
+
+def is_service_stopped(st: Mapping[str, str]) -> bool:
+    return st.get("ActiveState") in ("inactive", "failed")
 
 
 def is_service_healthy(st: Mapping[str, str]) -> bool:
@@ -343,7 +362,7 @@ async def read_positions(target: Target, *,
                 ref_px = target.ledger.last_fill_px((target.maker_market, target.hedge_market))
             return ondo_pos, hedge_pos, ref_px
         finally:
-            await hedge.base.close()
+            await hedge.close()
 
 
 def poll_positions(target: Target, *,
@@ -380,7 +399,6 @@ def cmd_stop(args: argparse.Namespace) -> int:
     target = load_target(args.config, args.service, args.dust_usd)
     st = service_state(target.service)
     active = is_service_healthy(st)
-    lat = target.ledger.latched_risk()
 
     o, h, px = poll_positions(target)
     exp = classify_exposure(o, h, px, target.dust_usd)
@@ -398,20 +416,29 @@ def cmd_stop(args: argparse.Namespace) -> int:
         say(f"quiesced quoting (ahead_depth_min_usd {old:g} -> {NO_QUOTE_DEPTH}); "
             f"resume: set back to {old:g}")
 
-    # 2. Decide whether to leave active L2 hedging, restart quiesced, or proceed directly to stop.
-    if not active and exp == Exposure.OPEN and lat:
-        names = ", ".join(f"{e['level']} {e.get('trigger')}" for e in lat)
-        raise SystemExit(
-            f"ABORT: service inactive with open exposure (ondo {o}, lighter {h}) and latched risk "
-            f"({names}); cannot auto-start to hedge. Inspect and resolve before resuming/hedging."
-        )
+    # Re-read latched risk after poll_positions so an L2/HALT tripped mid-poll is never missed.
+    lat = target.ledger.latched_risk()
 
+    # 2. Decide whether to abort on HALT+open, leave active L2/L3 hedging, restart, or stop.
     run_seq: Optional[int] = None
     need_wait = False
-    if active and lat:
-        names = ", ".join(f"{e['level']} {e.get('trigger')}" for e in lat)
-        say(f"latched risk active ({names}): keeping current process running to finish hedging "
-            "(not restarting)")
+    if active and _has_halt(lat) and exp == Exposure.OPEN:
+        raise SystemExit(
+            f"ABORT: service active under HALT ({_format_latched(lat)}) with open exposure "
+            f"(ondo {o}, lighter {h}); HALT does not hedge — inspect and hedge manually."
+        )
+    elif active and _has_halt(lat):
+        say(f"service active under HALT ({_format_latched(lat)}) with no open exposure; "
+            "proceeding straight to stop")
+    elif not active and exp == Exposure.OPEN and lat:
+        raise SystemExit(
+            f"ABORT: service inactive with open exposure (ondo {o}, lighter {h}) and latched risk "
+            f"({_format_latched(lat)}); cannot auto-start to hedge. Inspect and resolve before "
+            "resuming/hedging."
+        )
+    elif active and lat:
+        say(f"latched risk active ({_format_latched(lat)}): keeping current process running to "
+            "finish hedging (not restarting)")
         need_wait = True
     elif active or exp == Exposure.OPEN:
         since = target.ledger.max_seq()
@@ -423,11 +450,11 @@ def cmd_stop(args: argparse.Namespace) -> int:
         say(f"restarted quiesced (run seq {run_seq}); startup reconcile ok")
         need_wait = True
 
-    # 3. Wait for flat (2 consecutive polls) or dust (2 consecutive polls after 30 s).
+    # 3. Wait for flat (2 consecutive polls) or dust (2 consecutive polls >= 30s after entering dust).
     if need_wait:
-        t0 = time.time()
-        end = t0 + args.timeout
+        end = time.time() + args.timeout
         flat_polls, dust_polls = 0, 0
+        dust_since: Optional[float] = None
         while True:
             if not is_service_healthy(service_state(target.service)):
                 raise SystemExit(
@@ -437,8 +464,16 @@ def cmd_stop(args: argparse.Namespace) -> int:
             o, h, px = poll_positions(target)
             exp = classify_exposure(o, h, px, target.dust_usd)
             flat_polls = flat_polls + 1 if exp == Exposure.FLAT else 0
-            dust_polls = dust_polls + 1 if exp == Exposure.DUST else 0
-            if flat_polls >= 2 or (dust_polls >= 2 and time.time() - t0 > 30.0):
+            if exp == Exposure.DUST:
+                dust_polls += 1
+                if dust_since is None:
+                    dust_since = time.time()
+            else:
+                dust_polls = 0
+                dust_since = None
+            if flat_polls >= 2 or (
+                dust_polls >= 2 and dust_since is not None and time.time() - dust_since >= 30.0
+            ):
                 break
             if time.time() > end:
                 raise SystemExit(
@@ -446,6 +481,16 @@ def cmd_stop(args: argparse.Namespace) -> int:
                     f"(ondo {o} lighter {h}); service left running quiesced"
                 )
             time.sleep(3)
+
+    # 4. Stop, optional disable timer, inspect post-restart quotes, final REST cancel + final read.
+    r = sh("systemctl", "--user", "stop", target.service)
+    if r.returncode:
+        raise SystemExit(f"ABORT: stop failed: {r.stderr.strip()}")
+    if args.disable_timer:
+        tr = sh("systemctl", "--user", "disable", "--now", f"{target.service}.timer")
+        if tr.returncode:
+            raise SystemExit(f"ABORT: disable timer failed: {tr.stderr.strip()}")
+        say(f"{target.service}.timer disabled")
 
     unexpected_quotes: List[int] = []
     if run_seq is not None:
@@ -455,16 +500,6 @@ def cmd_stop(args: argparse.Namespace) -> int:
         if unexpected_quotes:
             say(f"ERROR: {len(unexpected_quotes)} passive Ondo place intents after quiesced "
                 f"restart (seq {unexpected_quotes[:5]})")
-
-    # 4. Stop, optional disable timer, final REST cancel + final read.
-    r = sh("systemctl", "--user", "stop", target.service)
-    if r.returncode:
-        raise SystemExit(f"ABORT: stop failed: {r.stderr.strip()}")
-    if args.disable_timer:
-        tr = sh("systemctl", "--user", "disable", "--now", f"{target.service}.timer")
-        if tr.returncode:
-            raise SystemExit(f"ABORT: disable timer failed: {tr.stderr.strip()}")
-        say(f"{target.service}.timer disabled")
 
     o, h, px = poll_positions(target, cancel=True)
     exp = classify_exposure(o, h, px, target.dust_usd)
@@ -484,12 +519,19 @@ def cmd_stop(args: argparse.Namespace) -> int:
     return 2 if exp == Exposure.DUST else 0
 
 
+def _rollback_resume(target: Target, rollback_text: str, restored_text: str) -> None:
+    sh("systemctl", "--user", "stop", target.service)
+    if restored_text != rollback_text:
+        with open(target.config_path, "w") as f:
+            f.write(rollback_text)
+
+
 def cmd_resume(args: argparse.Namespace) -> int:
-    # 1. Service must be stopped.
+    # 1. Service must be stopped (allowlist rejects active, transitional, auto-restart, unknown).
     st = service_state(args.service)
-    if st.get("ActiveState") == "active" or st.get("SubState") == "auto-restart":
+    if not is_service_stopped(st):
         raise SystemExit(
-            f"ABORT: {args.service} is running ({st.get('ActiveState')}/{st.get('SubState')}); "
+            f"ABORT: {args.service} is not stopped ({st.get('ActiveState')}/{st.get('SubState')}); "
             "stop it first (.venv/bin/python tools/maker_ctl.py stop)"
         )
 
@@ -501,6 +543,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
     with open(target.config_path) as f:
         original = f.read()
     restored_text, old = restore_config_text(original, depth)
+    rollback_text = original
 
     # 3. Read current positions before risk ack / start.
     o, h, px = poll_positions(target)
@@ -508,19 +551,22 @@ def cmd_resume(args: argparse.Namespace) -> int:
     say(f"ondo {o} lighter {h} net {o + h:+.6f} -> {exp.value}"
         + ("  (the service will hedge the gap on start)" if exp == Exposure.OPEN else ""))
 
-    # 4. Check/ack latched risk while config on disk is still untouched/quiesced.
+    # 4. Check/ack latched risk while config on disk is quiesced.
     lat = target.ledger.latched_risk()
     if lat:
-        names = ", ".join(f"{e['level']} {e.get('trigger')}" for e in lat)
+        names = _format_latched(lat)
         if not args.ack_risk:
             raise SystemExit(f"ABORT: latched risk ({names}); inspect it, then rerun with --ack-risk")
+        if depth_of(original) < NO_QUOTE_DEPTH:
+            rollback_text, _ = quiesce_config_text(original)
+            write_validated_config(target.config_path, rollback_text)
+            say("quiesced config before --ack-risk step")
         say(f"acknowledging latched risk: {names}")
         cmd = [
             sys.executable, "-m", "entropy_arb.maker.runner",
             "--config", target.config_path, "--ack-risk", "--max-steps", "1",
+            "--skip-eligibility",
         ]
-        if not args.check_eligibility:
-            cmd.append("--skip-eligibility")
         ack_since = target.ledger.max_seq()
         try:
             r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=180)
@@ -540,17 +586,19 @@ def cmd_resume(args: argparse.Namespace) -> int:
     write_validated_config(target.config_path, restored_text)
     say(f"ahead_depth_min_usd {old:g} -> {depth:g}")
 
-    # 6. Start service and wait for new run + startup_ok.
+    # 6. Start service and wait for new run + startup_ok; roll back config and stop on failure.
     since = target.ledger.max_seq()
     started = time.strftime("%Y-%m-%d %H:%M:%S")
     sh("systemctl", "--user", "reset-failed", target.service)
     r = sh("systemctl", "--user", "start", target.service)
     if r.returncode:
-        if restored_text != original:
-            with open(target.config_path, "w") as f:
-                f.write(original)
+        _rollback_resume(target, rollback_text, restored_text)
         raise SystemExit(f"ABORT: start failed: {r.stderr.strip()}")
-    run_seq = wait_startup(target.ledger, since, target.service, 90.0)
+    try:
+        run_seq = wait_startup(target.ledger, since, target.service, 90.0)
+    except SystemExit:
+        _rollback_resume(target, rollback_text, restored_text)
+        raise
     say(f"started (run seq {run_seq}); startup reconcile ok; waiting for accepted Ondo quote "
         "(basis warm-up ~1 min)")
 
@@ -621,8 +669,6 @@ def build_parser() -> argparse.ArgumentParser:
                    help="ahead_depth_min_usd to restore (default: git HEAD)")
     r.add_argument("--ack-risk", action="store_true",
                    help="acknowledge a latched L2/L3/HALT first")
-    r.add_argument("--check-eligibility", action="store_true",
-                   help="do not pass --skip-eligibility during --ack-risk step")
     r.add_argument("--quote-timeout", type=float, default=240.0,
                    help="seconds to wait for the first accepted passive quote")
     r.add_argument("--enable-timer", action="store_true",

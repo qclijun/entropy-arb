@@ -293,3 +293,257 @@ def test_cli_subcommands_parse_stop_and_resume():
 
     with pytest.raises(SystemExit):
         p.parse_args([])
+    with pytest.raises(SystemExit):
+        p.parse_args(["resume", "--check-eligibility"])
+
+
+def test_service_state_aborts_on_systemctl_failure(monkeypatch):
+    monkeypatch.setattr(ctl, "sh", lambda *_c: subprocess.CompletedProcess(_c, 1, "", "dbus down"))
+    with pytest.raises(SystemExit, match="failed"):
+        ctl.service_state("ondo-maker")
+
+    monkeypatch.setattr(ctl, "sh", lambda *_c: subprocess.CompletedProcess(_c, 0, "SubState=dead\n", ""))
+    with pytest.raises(SystemExit, match="no ActiveState"):
+        ctl.service_state("ondo-maker")
+
+
+def test_resume_refuses_transitional_service_states(tmp_path, monkeypatch):
+    assert ctl.is_service_stopped({"ActiveState": "inactive"}) is True
+    assert ctl.is_service_stopped({"ActiveState": "failed"}) is True
+    for bad in (
+        {"ActiveState": "activating", "SubState": "start-pre"},
+        {"ActiveState": "deactivating", "SubState": "stop-sigterm"},
+        {"ActiveState": "reloading", "SubState": "reload"},
+        {"ActiveState": "active", "SubState": "running"},
+        {"ActiveState": "activating", "SubState": "auto-restart"},
+        {},
+    ):
+        assert ctl.is_service_stopped(bad) is False
+
+    db_path = tmp_path / "rt.db"
+    Ledger(str(db_path)).close()
+    cfg = _make_valid_cfg(tmp_path, db_path, depth=ctl.NO_QUOTE_DEPTH)
+    monkeypatch.setattr(ctl, "service_state",
+                        lambda _svc: {"ActiveState": "activating", "SubState": "start-pre"})
+    args = ctl.build_parser().parse_args(["resume", "--config", str(cfg), "--depth", "1000"])
+    with pytest.raises(SystemExit, match="not stopped"):
+        ctl.cmd_resume(args)
+    assert ctl.depth_of(cfg.read_text()) == ctl.NO_QUOTE_DEPTH
+
+
+def test_resume_stops_service_and_restores_config_when_wait_startup_fails(tmp_path, monkeypatch):
+    db_path = tmp_path / "rf.db"
+    Ledger(str(db_path)).close()
+    cfg = _make_valid_cfg(tmp_path, db_path, depth=ctl.NO_QUOTE_DEPTH)
+    calls = []
+
+    def fake_sh(*cmd):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def fake_wait(*_a, **_kw):
+        raise SystemExit("ABORT: startup failed")
+
+    monkeypatch.setattr(ctl, "sh", fake_sh)
+    monkeypatch.setattr(ctl, "wait_startup", fake_wait)
+    monkeypatch.setattr(ctl, "service_state",
+                        lambda _svc: {"ActiveState": "inactive", "SubState": "dead", "NRestarts": "0"})
+    monkeypatch.setattr(ctl, "poll_positions", lambda _t, cancel=False: (0.0, 0.0, 100.0))
+
+    args = ctl.build_parser().parse_args(["resume", "--config", str(cfg), "--depth", "1000"])
+    with pytest.raises(SystemExit, match="startup failed"):
+        ctl.cmd_resume(args)
+    assert any(c[:3] == ("systemctl", "--user", "stop") for c in calls)
+    assert ctl.depth_of(cfg.read_text()) == ctl.NO_QUOTE_DEPTH
+
+
+def test_resume_quiesces_config_before_ack_risk_and_passes_skip_eligibility(tmp_path, monkeypatch):
+    db_path = tmp_path / "ra.db"
+    led = Ledger(str(db_path))
+    led.append("risk_level", ts=1.0, level="L2", trigger="api_errors", active=True)
+    led.close()
+    cfg = _make_valid_cfg(tmp_path, db_path, depth=1000)
+
+    seen = []
+
+    def fake_subproc_err(cmd, **_kw):
+        seen.append((list(cmd), ctl.depth_of(cfg.read_text())))
+        rw = Ledger(str(db_path))
+        rw.append("risk_ack", ts=2.0, cleared=["api_errors"])
+        rw.append("startup_ok", ts=2.1, market="SNDK-USD.P", venue="ondo")
+        rw.close()
+        return subprocess.CompletedProcess(cmd, 0, "", "ERROR step failed (1 in a row)")
+
+    monkeypatch.setattr(ctl, "service_state",
+                        lambda _svc: {"ActiveState": "inactive", "SubState": "dead", "NRestarts": "0"})
+    monkeypatch.setattr(ctl, "poll_positions", lambda _t, cancel=False: (0.0, 0.0, 100.0))
+    monkeypatch.setattr(ctl.subprocess, "run", fake_subproc_err)
+
+    args = ctl.build_parser().parse_args(["resume", "--config", str(cfg), "--depth", "1000", "--ack-risk"])
+    with pytest.raises(SystemExit, match="ack step failed"):
+        ctl.cmd_resume(args)
+    assert "--skip-eligibility" in seen[0][0]
+    assert seen[0][1] == ctl.NO_QUOTE_DEPTH
+    assert ctl.depth_of(cfg.read_text()) == ctl.NO_QUOTE_DEPTH
+
+    # Also cover TimeoutExpired during ack step with unquiesced disk config.
+    db_path2 = tmp_path / "ra2.db"
+    led2 = Ledger(str(db_path2))
+    led2.append("risk_level", ts=1.0, level="L2", trigger="api_errors", active=True)
+    led2.close()
+    cfg2 = _make_valid_cfg(tmp_path, db_path2, depth=1000)
+
+    def fake_subproc_timeout(cmd, **_kw):
+        assert ctl.depth_of(cfg2.read_text()) == ctl.NO_QUOTE_DEPTH
+        raise subprocess.TimeoutExpired(cmd, 180)
+
+    monkeypatch.setattr(ctl.subprocess, "run", fake_subproc_timeout)
+    args2 = ctl.build_parser().parse_args(["resume", "--config", str(cfg2), "--depth", "1000", "--ack-risk"])
+    with pytest.raises(SystemExit, match="timed out"):
+        ctl.cmd_resume(args2)
+    assert ctl.depth_of(cfg2.read_text()) == ctl.NO_QUOTE_DEPTH
+
+
+def test_stop_aborts_immediately_on_active_halt_with_open_exposure(tmp_path, monkeypatch):
+    db_path = tmp_path / "sh.db"
+    led = Ledger(str(db_path))
+    led.append("risk_level", ts=1.0, level="HALT", trigger="unhedged_timeout", active=True)
+    led.close()
+    cfg = _make_valid_cfg(tmp_path, db_path, depth=1000)
+    calls = []
+
+    monkeypatch.setattr(ctl, "sh", lambda *c: calls.append(c) or subprocess.CompletedProcess(c, 0, "", ""))
+    monkeypatch.setattr(ctl, "service_state",
+                        lambda _svc: {"ActiveState": "active", "SubState": "running", "NRestarts": "0"})
+    monkeypatch.setattr(ctl, "poll_positions", lambda _t, cancel=False: (0.5, 0.0, 100.0))
+
+    args = ctl.build_parser().parse_args(["stop", "--config", str(cfg)])
+    with pytest.raises(SystemExit, match="HALT"):
+        ctl.cmd_stop(args)
+    assert ctl.depth_of(cfg.read_text()) == ctl.NO_QUOTE_DEPTH
+    assert not any("restart" in c or "stop" in c for c in calls)
+
+
+def test_stop_rereads_latched_risk_after_poll_positions(tmp_path, monkeypatch):
+    db_path = tmp_path / "sp.db"
+    Ledger(str(db_path)).close()
+    cfg = _make_valid_cfg(tmp_path, db_path, depth=1000)
+    calls = []
+
+    def fake_sh(*cmd):
+        calls.append(cmd)
+        if cmd[:3] == ("systemctl", "--user", "is-active"):
+            return subprocess.CompletedProcess(cmd, 0, "inactive\n", "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    seq_pos = iter([
+        (0.5, 0.0, 100.0),    # initial: L2 latches during this read
+        (0.5, -0.5, 100.0),   # poll 1: flat
+        (0.5, -0.5, 100.0),   # poll 2: flat
+        (0.5, -0.5, 100.0),   # final after stop
+    ])
+    first = [True]
+
+    def fake_pos(_t, cancel=False):
+        if first[0]:
+            first[0] = False
+            rw = Ledger(str(db_path))
+            rw.append("risk_level", ts=2.0, level="L2", trigger="api_errors", active=True)
+            rw.close()
+        return next(seq_pos)
+
+    monkeypatch.setattr(ctl, "sh", fake_sh)
+    monkeypatch.setattr(ctl, "service_state",
+                        lambda _svc: {"ActiveState": "active", "SubState": "running", "NRestarts": "0"})
+    monkeypatch.setattr(ctl, "poll_positions", fake_pos)
+    monkeypatch.setattr(ctl.time, "sleep", lambda _s: None)
+
+    args = ctl.build_parser().parse_args(["stop", "--config", str(cfg)])
+    assert ctl.cmd_stop(args) == 0
+    assert not any("restart" in c for c in calls)
+    assert any("stop" in c for c in calls)
+
+
+def test_stop_detects_unexpected_quotes_logged_during_shutdown(tmp_path, monkeypatch):
+    db_path = tmp_path / "sq.db"
+    Ledger(str(db_path)).close()
+    cfg = _make_valid_cfg(tmp_path, db_path, depth=1000)
+
+    def fake_sh(*cmd):
+        if cmd[:3] == ("systemctl", "--user", "restart"):
+            rw = Ledger(str(db_path))
+            rw.append("run", ts=1.0, instance="sndk1")
+            rw.append("startup_ok", ts=1.1, market="SNDK-USD.P", venue="ondo")
+            rw.close()
+        elif cmd[:3] == ("systemctl", "--user", "stop"):
+            rw = Ledger(str(db_path))
+            rw.append("intent", ts=2.0, market="SNDK-USD.P", venue="ondo",
+                      coid="rogue-shutdown", action="place", side="buy", px=100.0, qty=0.2)
+            rw.close()
+        elif cmd[:3] == ("systemctl", "--user", "is-active"):
+            return subprocess.CompletedProcess(cmd, 0, "inactive\n", "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(ctl, "sh", fake_sh)
+    monkeypatch.setattr(ctl, "service_state",
+                        lambda _svc: {"ActiveState": "active", "SubState": "running", "NRestarts": "0"})
+    monkeypatch.setattr(ctl, "poll_positions", lambda _t, cancel=False: (0.0, 0.0, 100.0))
+    monkeypatch.setattr(ctl.time, "sleep", lambda _s: None)
+
+    args = ctl.build_parser().parse_args(["stop", "--config", str(cfg)])
+    assert ctl.cmd_stop(args) == 1
+
+
+def test_stop_dust_timer_starts_when_entering_dust_not_loop_start(tmp_path, monkeypatch):
+    db_path = tmp_path / "sd.db"
+    Ledger(str(db_path)).close()
+    cfg = _make_valid_cfg(tmp_path, db_path, depth=1000)
+    now = [1000.0]
+    dust_poll_times = []
+
+    def fake_sh(*cmd):
+        if cmd[:3] == ("systemctl", "--user", "restart"):
+            rw = Ledger(str(db_path))
+            rw.append("run", ts=1.0, instance="sndk1")
+            rw.append("startup_ok", ts=1.1, market="SNDK-USD.P", venue="ondo")
+            rw.close()
+        elif cmd[:3] == ("systemctl", "--user", "is-active"):
+            return subprocess.CompletedProcess(cmd, 0, "inactive\n", "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    steps = iter([
+        (0.0, (0.5, 0.0, 100.0)),    # initial read
+        (35.0, (0.5, 0.0, 100.0)),   # iter 1: still OPEN at +35s
+        (5.0, (0.5, -0.45, 100.0)),  # iter 2: enter DUST ($5 < $10) at t=1040
+        (5.0, (0.5, -0.45, 100.0)),  # iter 3: DUST at t=1045 (+5s in dust, +45s since loop start)
+        (26.0, (0.5, -0.45, 100.0)), # iter 4: DUST at t=1071 (+31s in dust -> exit loop)
+        (0.0, (0.5, -0.45, 100.0)),  # final read after stop
+    ])
+
+    def fake_pos(_t, cancel=False):
+        dt, pos = next(steps)
+        now[0] += dt
+        if abs(pos[0] + pos[1]) < 0.1 and not cancel:
+            dust_poll_times.append(now[0])
+        return pos
+
+    monkeypatch.setattr(ctl, "sh", fake_sh)
+    monkeypatch.setattr(ctl, "service_state",
+                        lambda _svc: {"ActiveState": "active", "SubState": "running", "NRestarts": "0"})
+    monkeypatch.setattr(ctl, "poll_positions", fake_pos)
+    monkeypatch.setattr(ctl.time, "time", lambda: now[0])
+    monkeypatch.setattr(ctl.time, "sleep", lambda _s: None)
+
+    args = ctl.build_parser().parse_args(["stop", "--config", str(cfg), "--timeout", "180"])
+    assert ctl.cmd_stop(args) == 2
+    assert dust_poll_times == [1040.0, 1045.0, 1071.0]
+
+
+def test_write_validated_config_restores_original_on_invalid_config(tmp_path):
+    db_path = tmp_path / "vc.db"
+    cfg = _make_valid_cfg(tmp_path, db_path, depth=1000)
+    orig_bytes = cfg.read_text()
+
+    with pytest.raises(SystemExit, match="config invalid"):
+        ctl.write_validated_config(str(cfg), "quote:\n  size_usd: 10\n")
+    assert cfg.read_text() == orig_bytes
