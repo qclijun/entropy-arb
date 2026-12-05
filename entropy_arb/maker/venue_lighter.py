@@ -58,7 +58,8 @@ class LighterHedgeVenue:
                  base_url: Optional[str] = None,
                  ws_url: Optional[str] = None,
                  chain_id: Optional[int] = None,
-                 orders_per_min: int = RH_STANDARD_ORDERS_PER_MIN) -> "LighterHedgeVenue":
+                 orders_per_min: int = RH_STANDARD_ORDERS_PER_MIN,
+                 proxy: Optional[str] = None) -> "LighterHedgeVenue":
         """Build the adapter from `.env` (spec: live entry and the ticket-16 gate).
 
         The recorded profile's WS URL carries `?readonly=true` for data
@@ -115,20 +116,21 @@ class LighterHedgeVenue:
                          fee_bps=0.0, cap_usd=0.0, orders_per_min=orders_per_min,
                          lighter_profile=live_profile,
                          lighter_creds=LighterCreds(account_index, key_index, vals[secret_key]))
-        return cls(LighterVenue(conf, session, settle_timeout_sec), market, name=name)
+        return cls(LighterVenue(conf, session, settle_timeout_sec, proxy=proxy), market, name=name)
 
     @classmethod
     def from_rh_env(cls, session: Any, market: str = "SPY", *, name: str = "lighter-rh",
                     settle_timeout_sec: float = 10.0, env: Optional[Mapping[str, str]] = None,
                     base_url: Optional[str] = None, ws_url: Optional[str] = None,
                     chain_id: Optional[int] = None,
-                    orders_per_min: int = RH_STANDARD_ORDERS_PER_MIN) -> "LighterHedgeVenue":
+                    orders_per_min: int = RH_STANDARD_ORDERS_PER_MIN,
+                    proxy: Optional[str] = None) -> "LighterHedgeVenue":
         """Build the Robinhood Lighter hedge adapter (60 req/min Standard tier, independent chain/keys)."""
         return cls.from_env(
             session, market, profile="lighter-rh", name=name,
             settle_timeout_sec=settle_timeout_sec, env=env,
             base_url=base_url, ws_url=ws_url, chain_id=chain_id,
-            orders_per_min=orders_per_min,
+            orders_per_min=orders_per_min, proxy=proxy,
         )
 
     def __init__(self, base: LighterVenue, market: str = "SNDK", *, name: str = "lighter",
@@ -161,10 +163,11 @@ class LighterHedgeVenue:
 
     async def _keepalive(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
+            await self.base.warm_signer()
             try:
                 await asyncio.wait_for(stop.wait(), timeout=self.keepalive_sec)
             except asyncio.TimeoutError:
-                await self.base.warm_signer()
+                pass
 
     async def close(self) -> None:
         await self.base.close()

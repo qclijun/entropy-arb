@@ -47,8 +47,31 @@ SCHEMA: Dict[str, Any] = {
 
 # Amounts that scale with our capital; bps, seconds, ratios and market-side USD
 # (ahead depth, incentive budget, sim book) do not.
-CAPITAL_SCALED = (("quote", "size_usd"), ("quote", "pos_cap_usd"), ("risk", "unhedged_alarm_usd"),
-                  ("risk", "weekly_loss_usd"), ("risk", "total_loss_usd"))
+CAPITAL_SCALED = (("quote", "size_usd"), ("quote", "pos_cap_usd"), ("hedge", "band_usd"),
+                  ("risk", "unhedged_alarm_usd"), ("risk", "weekly_loss_usd"),
+                  ("risk", "total_loss_usd"))
+
+OPTIONAL_DEFAULTS: Dict[str, Dict[str, Any]] = {
+    "quote": {
+        "fair_center": False,
+        "fair_source": "mid",
+    },
+    "hedge": {
+        "direct_push_hedge": False,
+        "proxy": "",
+        "band_usd": 0.0,
+    },
+}
+
+OPTIONAL_SCHEMA: Dict[str, Dict[str, Any]] = {
+    "quote": {"fair_center": bool, "fair_source": str},
+    "hedge": {"direct_push_hedge": bool, "proxy": str, "band_usd": float},
+}
+
+FULL_SCHEMA: Dict[str, Any] = {
+    sec: ({**fields, **OPTIONAL_SCHEMA[sec]} if sec in OPTIONAL_SCHEMA else fields)
+    for sec, fields in SCHEMA.items()
+}
 
 SPY_SCHEMA: Dict[str, Any] = {
     "maker": {"instance": str, "market": str, "ledger": str},
@@ -130,12 +153,22 @@ def load_maker_config(path: str) -> Tuple[Dict[str, Any], str]:
     """
     with open(path) as f:
         raw = yaml.safe_load(f) or {}
-    _validate(raw, SCHEMA)
+    _validate(raw, FULL_SCHEMA)
     _require(raw, SCHEMA)
+    for sec, defaults in OPTIONAL_DEFAULTS.items():
+        for key, default in defaults.items():
+            raw[sec].setdefault(key, default)
     q = raw["quote"]
     if not 0 <= q["guard_cancel_bps"] <= q["guard_place_bps"]:
         raise ConfigError("quote.guard_place_bps must be >= guard_cancel_bps >= 0 (the gap is "
                           "the hysteresis that stops place/cancel loops)")
+    if q["fair_source"] not in ("mid", "microprice"):
+        raise ConfigError(f"quote.fair_source must be 'mid' or 'microprice', got {q['fair_source']!r}")
+    h = raw["hedge"]
+    if h["proxy"] and not h["proxy"].startswith(("http://", "https://", "socks5://", "socks5h://")):
+        raise ConfigError(f"hedge.proxy must be empty or a proxy URL, got {h['proxy']!r}")
+    if not (math.isfinite(h["band_usd"]) and h["band_usd"] >= 0.0):
+        raise ConfigError(f"hedge.band_usd must be finite and >= 0, got {h['band_usd']!r}")
     w = raw["window"]
     for key in ("eligible_markets", "holidays"):  # dates must be quoted strings, not YAML dates
         if not isinstance(w[key], list) or not all(isinstance(v, str) for v in w[key]):
@@ -150,11 +183,15 @@ def load_maker_config(path: str) -> Tuple[Dict[str, Any], str]:
     if w["t_end_buffer_sec"] <= CHECK_BEFORE_SWITCH_SEC:
         raise ConfigError("window.t_end_buffer_sec must close before the Sunday check "
                           f"(> {CHECK_BEFORE_SWITCH_SEC})")
-    return _apply_capital_and_paths(
+    cfg, digest = _apply_capital_and_paths(
         raw, path, CAPITAL_SCALED,
         (("maker", "ledger"), ("replay", "depth_csv"), ("replay", "trades_csv"),
          ("replay", "hedge_book_csv"), ("replay", "schedule_json")),
     )
+    if cfg["hedge"]["band_usd"] > 0 and cfg["hedge"]["band_usd"] >= cfg["risk"]["unhedged_alarm_usd"]:
+        raise ConfigError(f"hedge.band_usd ({cfg['hedge']['band_usd']:g}) must be < "
+                          f"risk.unhedged_alarm_usd ({cfg['risk']['unhedged_alarm_usd']:g})")
+    return cfg, digest
 
 
 def load_spy_config(path: str) -> Tuple[Dict[str, Any], str]:

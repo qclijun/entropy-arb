@@ -185,3 +185,56 @@ def test_an_empty_side_says_why_so_the_cancel_can_be_logged():
     cfg = {**GUARD, "t_stale_book_sec": 60.0}
     assert decide(gsnap(1000.0, resting=drifted, age=6.0), cfg).why["sell"] == "rested_out"
     assert decide(snap(age=6.0), CFG).why == {"buy": "stale_book", "sell": "stale_book"}
+
+
+# --- Fair-value-centered quoting within Ondo reward constraints ---
+FAIR_CFG = {**GUARD, "fair_center": True}
+
+
+def test_fair_center_shifts_quotes_with_fair_while_respecting_reward_and_guard_bounds():
+    # Ondo mid = 1000.00 (bids 999.90 / asks 1000.10, depth $10k each at touch),
+    # fair = 1000.12 (+1.2 bps above Ondo mid):
+    # - old Ondo-centered quoting skips ask (1000.30 is only 1.8 bps > fair < guard_place 2.0)
+    # - fair_center shifts ask outward to 1000.42 (3.0 bps above fair, 4.2 bps <= d_cap 4.5!)
+    # - fair_center shifts bid inward to 999.82 (3.0 bps below fair), behind touch & $10k ahead
+    d = decide(gsnap(1000.12), FAIR_CFG)
+    assert d.bid == Quote(999.81, 2.0)  # floor(1000.12 * 0.9997) = 999.81
+    assert d.ask == Quote(1000.43, 1.999)  # ceil(1000.12 * 1.0003) = 1000.43
+
+    # Safe side clamped by ahead_depth wall when fair moves far away:
+    # fair = 1000.24 (+2.4 bps): ideal bid 999.94 is inside touch 999.90 (0 ahead < $1000),
+    # so bid clamps to behind touch + $1000 ahead (999.89). Ask ideal 1000.54 > d_cap 4.5 (1000.45),
+    # so ask clamps at 1000.45 (which is 2.10 bps >= guard_place 2.0 above fair 1000.24!).
+    d2 = decide(gsnap(1000.24), FAIR_CFG)
+    assert d2.bid == Quote(999.89, 2.0)
+    assert d2.ask == Quote(1000.45, 1.999)
+
+    # Multi-level ahead-depth wall: touch 999.90 has only $500 (<$1000), 999.80 brings cumulative
+    # depth >$1000 -> bid clamps behind 999.80 at 999.79 (not 999.89 behind touch).
+    d3 = decide(gsnap(1000.24, bids={999.9: 0.5, 999.8: 10.0}), FAIR_CFG)
+    assert d3.bid == Quote(999.79, 2.0)
+
+    # Guard bound pushes target outward into [guard_place, d_cap] when d_target < guard_place:
+    tight_target = {**FAIR_CFG, "d_target_bps": 1.0}
+    d4 = decide(gsnap(1000.24), tight_target)
+    assert d4.ask == Quote(1000.45, 1.999)  # ceil(1000.24 * 1.0002) = 1000.45 (clamped from 1000.35)
+
+
+def test_fair_center_returns_no_valid_price_when_feasible_interval_is_empty_and_checks_deadband():
+    # fair = 1000.30 (+3.0 bps): ask needs >= 1000.50 (guard_place 2.0) > d_cap 1000.45 -> empty!
+    d = decide(gsnap(1000.30), FAIR_CFG)
+    assert d.ask is None and d.why["sell"] == "no_valid_price"
+    assert d.bid == Quote(999.89, 2.0)
+
+    # Deadband hysteresis relative to fair: live ask at 1000.42 is 3.6 bps above fair=1000.06
+    # (inside [d_min=2.0, d_max=4.0] & <= d_cap=4.5 from Ondo mid) -> kept!
+    # if fair drops to 999.90, 1000.42 is 5.2 bps above fair (> d_max 4.0) -> reprices toward fair!
+    live = Desired(ask=Quote(1000.42, 1.999, placed_at=100.0))
+    kept = decide(gsnap(1000.06, resting=live, age=1.0), FAIR_CFG)
+    assert kept.ask == Quote(1000.42, 1.999)
+    repriced = decide(gsnap(999.90, resting=live, age=1.0), FAIR_CFG)
+    assert repriced.ask == Quote(1000.20, 1.999)
+
+    # fair_center without guard_cancel_bps still requires fair
+    no_guard_fair = {**CFG, "fair_center": True}
+    assert decide(gsnap(None), no_guard_fair).why == {"buy": "no_fair", "sell": "no_fair"}

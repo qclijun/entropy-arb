@@ -18,7 +18,7 @@ import asyncio
 import json
 import logging
 import time
-from typing import Callable, Optional
+from typing import Any, Callable, Dict, Optional
 
 try:
     from websockets.asyncio.client import connect as ws_connect
@@ -45,13 +45,15 @@ class LighterBookFeed:
     """zkLighter order book for one market over one connection."""
 
     def __init__(self, name: str, ws_url: str, market_id: int, book: OrderBook,
-                 notify: Callable[[], None], clock: Callable[[], float] = time.time) -> None:
+                 notify: Callable[[], None], clock: Callable[[], float] = time.time,
+                 proxy: Optional[str] = None) -> None:
         self.name = name
         self.ws_url = ws_url
         self.market_id = market_id
         self.book = book
         self.notify = notify
         self.clock = clock
+        self.proxy = proxy or None
         self.down_since: Optional[float] = None
         self._nonce: Optional[int] = None
         self._synced = False
@@ -104,8 +106,15 @@ class LighterBookFeed:
         while not stop.is_set():
             self._mark_down()  # preserve the earliest drop timestamp until a snapshot arrives
             try:
-                async with ws_connect(self.ws_url, max_size=2**23, open_timeout=10,
-                                      ping_interval=15, ping_timeout=15) as ws:
+                ws_kwargs: Dict[str, Any] = {
+                    "max_size": 2**23,
+                    "open_timeout": 10,
+                    "ping_interval": 15,
+                    "ping_timeout": 15,
+                }
+                if self.proxy is not None:
+                    ws_kwargs["proxy"] = self.proxy
+                async with ws_connect(self.ws_url, **ws_kwargs) as ws:
                     log.info("[%s] connected (%s)", self.name, self.ws_url)
                     self.book.clear()
                     self._nonce = None

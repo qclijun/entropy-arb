@@ -295,3 +295,62 @@ def test_steps_are_spaced_by_min_step_sec_even_when_pushes_keep_waking(cfg):
                            max_steps=4, min_step_sec=0.05))
     gaps = [b - a for a, b in zip(core.at, core.at[1:])]
     assert len(core.at) == 4 and min(gaps) >= 0.045
+
+
+def test_urgent_interrupts_min_step_sec_immediately():
+    import time as _time
+
+    class Core:
+        weekend = None
+
+        def __init__(self, urgent):
+            self.at = []
+            self.urgent = urgent
+
+        async def step(self):
+            self.at.append(_time.monotonic())
+            self.urgent.set()
+
+    urgent = asyncio.Event()
+    t0 = _time.monotonic()
+    run(runner.run_weekend(Core(urgent), stop=asyncio.Event(), wake=asyncio.Event(),
+                           tick_sec=1.0, max_steps=3, min_step_sec=0.4, urgent=urgent))
+    assert _time.monotonic() - t0 < 0.15
+
+
+def test_run_process_wires_urgent_on_fill_and_guard_and_closes_tasks(cfg):
+    now = at(20, 5)
+    ondo, hedge = sims(cfg, now)
+    captured = []
+    real_start = ondo.start_tasks
+
+    def spy_start(stop, notify=None):
+        captured.append(notify)
+        return real_start(stop, notify)
+
+    ondo.start_tasks = spy_start
+    closed = []
+    orig_close = runner.Core.close_tasks
+
+    async def spy_close(self):
+        closed.append(True)
+        await orig_close(self)
+
+    runner.Core.close_tasks = spy_close
+    try:
+        urgent = asyncio.Event()
+        ledger = Ledger(":memory:")
+        weekend = weekend_for(now, cfg["window"])
+        code = run(runner.run_process(cfg, "hash", ondo, hedge, urgent=urgent, weekend=weekend,
+                                      schedule=schedule(weekend.open_ts), clock=lambda: now,
+                                      tick_sec=0.01, max_steps=1, ledger=ledger))
+        assert code == 0 and closed == [True] and captured
+        urgent.clear()
+        # Non-urgent book notify when no order needs action -> urgent stays clear
+        captured[0]()
+        assert not urgent.is_set()
+        # Fill push sets urgent immediately
+        ondo._subs[0](Fill("f1", "c1", MARKET, "buy", 999.0, 0.1, now))
+        assert urgent.is_set()
+    finally:
+        runner.Core.close_tasks = orig_close

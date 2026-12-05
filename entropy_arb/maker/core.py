@@ -44,6 +44,8 @@ it counts toward the next weekend's position cap through the ledger.
 """
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import subprocess
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Tuple
@@ -52,13 +54,24 @@ from entropy_arb.book import OrderBook
 from entropy_arb.maker.batch_view import BatchView, BatchViewTracker, OrderState
 from entropy_arb.maker.hedge import Hedger
 from entropy_arb.maker.ledger import Ledger
-from entropy_arb.maker.lifecycle import Lifecycle
+from entropy_arb.maker.lifecycle import CANCEL_PENDING, LIVE, PARTIAL, Lifecycle
 from entropy_arb.maker.loss import Leg, Loss, LossTracker
 from entropy_arb.maker.risk import HALT, L1, L2, L3, NAMES, Change, Observation, RiskGate
-from entropy_arb.maker.strategy import Desired, Snapshot, book_stale, decide, decide_unwind
+from entropy_arb.maker.strategy import Desired, Snapshot, _others, book_stale, decide, decide_unwind
 from entropy_arb.maker.venue import Fill, Venue, VenueError
 from entropy_arb.maker.corporate import SETTLEMENT, CorporateWatch
 from entropy_arb.maker.window import BoostWindow, Weekend
+
+log = logging.getLogger("maker.core")
+
+
+def _book_microprice(book: OrderBook) -> Optional[float]:
+    bid, ask = book.best_bid(), book.best_ask()
+    if bid is None or ask is None:
+        return None
+    bsz, asz = book.bids.get(bid, 0.0), book.asks.get(ask, 0.0)
+    tot = bsz + asz
+    return (bid * asz + ask * bsz) / tot if tot > 0 else (bid + ask) / 2.0
 
 
 def git_commit() -> str:
@@ -133,7 +146,13 @@ class Core:
             max_slip_bps=cfg["hedge"].get("max_slip_bps"),  # SPY schema has none: mid +/- slip
             idle_sync_sec=float(cfg["hedge"].get("idle_sync_sec", 0.0)),
             book_pushes=bool(cfg["hedge"].get("book_ws_fills", False)),
+            band_usd=float(cfg["hedge"].get("band_usd", 0.0)),
         )
+        self._direct_push_hedge = bool(cfg["hedge"].get("direct_push_hedge", False))
+        self._hedge_lock = asyncio.Lock()
+        self._push_hedge_task: Optional[asyncio.Task[None]] = None
+        self._push_hedge_dirty = False
+        self._on_urgent: Optional[Callable[[], None]] = None
         self.unwinder = Hedger(venue, ledger, self.market, instance, clock,
                                cfg["hedge"]["unwind_slip_bps"], cfg["lifecycle"]["unknown_window_sec"],
                                reduce_only=True, tag="unwind", pull_fills=self._pull_fills)
@@ -205,6 +224,114 @@ class Core:
                 and await self._cancel_all(now, level=NAMES[level]):
             self._cancelled_at_level = level
 
+    def set_urgent_callback(self, cb: Optional[Callable[[], None]]) -> None:
+        self._on_urgent = cb
+
+    def _can_hedge_now(self) -> bool:
+        return (
+            self._started
+            and not self._corporate_tripped
+            and self.gate.level < HALT
+            and not (self.venue.in_liquidation() or self.hedge_venue.in_liquidation())
+        )
+
+    def _force_hedge(self, now: Optional[float] = None) -> bool:
+        if self.gate.level >= L2:
+            return True
+        wk = self.weekend
+        if wk is None:
+            return False
+        t = self.clock() if now is None else now
+        return t >= wk.close_ts or wk.monday_ioc(t) or wk.monday_quotes(t)
+
+    def _hedge_note(self) -> Dict[str, Any]:
+        note: Dict[str, Any] = {}
+        if self._unconfirmed:
+            note["unconfirmed_fills"] = sorted(self._unconfirmed)
+        if self.batch_tracker is not None:
+            batch_id = self._current_batch_id()
+            if batch_id is not None:
+                note["batch_id"] = batch_id
+        return note
+
+    def _hedge_target(self) -> Optional[float]:
+        if self._corporate_tripped:
+            return None  # the RH leg is settling or gone: book only, never re-hedge it
+        return -self._exposure() * (self._passive_mult / self._hedge_mult)
+
+    async def _hedge_step_locked(self, target: Optional[float] = None, *, sync: bool,
+                                 force: bool,
+                                 target_fn: Optional[Callable[[], Optional[float]]] = None,
+                                 **note: Any) -> None:
+        async with self._hedge_lock:
+            eff_target = target_fn() if target_fn is not None else target
+            await self.hedger.step(eff_target, sync=sync, force=force, **note)
+
+    async def _run_push_hedge(self) -> None:
+        try:
+            while self._push_hedge_dirty:
+                self._push_hedge_dirty = False
+                if not self._can_hedge_now():
+                    return
+                await self._hedge_step_locked(
+                    sync=False, force=self._force_hedge(), target_fn=self._hedge_target,
+                    **self._hedge_note(),
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("direct push hedge failed; main step will retry")
+
+    async def close_tasks(self) -> None:
+        task = self._push_hedge_task
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        self._push_hedge_task = None
+
+    def needs_urgent_step(self) -> bool:
+        """True when a fill or book move demands action before min_step_sec elapses."""
+        if self._unconfirmed or self.hedger.has_pushed_fills:
+            return True
+        if not (self._started and self.lifecycle.live and self.gate.level < L1):
+            return False
+        now = self.clock()
+        if not self._in_window(now):
+            return False
+        qcfg = self.cfg["quote"]
+        book = self.venue.book(self.market)
+        if book_stale(book, now, qcfg):
+            return False
+        rest = self.lifecycle.resting()
+        bids = _others(book.bids, rest.bid)
+        asks = _others(book.asks, rest.ask)
+        if bids and asks and max(bids) >= min(asks):
+            return True
+        guard = qcfg.get("guard_cancel_bps") is not None
+        fair_center = bool(qcfg.get("fair_center", False))
+        fair = self._fair(self.hedge_venue.book(self.hedger.market)) if (guard or fair_center) else None
+        guard_cancel = float(qcfg.get("guard_cancel_bps") or 0.0)
+        for side, order in self.lifecycle.live.items():
+            if order.state not in (LIVE, PARTIAL) or order.state == CANCEL_PENDING:
+                continue
+            buy = side == "buy"
+            same = bids if buy else asks
+            if not same:
+                continue
+            touch = max(same) if buy else min(same)
+            if not (order.px < touch if buy else order.px > touch):
+                return True
+            if guard or fair_center:
+                if not fair:
+                    return True
+                sign = -1 if buy else 1
+                if guard and sign * (order.px - fair) / fair * 1e4 < guard_cancel - 1e-9:
+                    return True
+        return False
+
     def _on_push(self, f: Fill) -> None:
         # shortcut: replay steps after every event; a live loop must also wake on this push
         if f.market == self.market and not self.ledger.has_fill(self.venue.name, f.fill_id):
@@ -215,6 +342,16 @@ class Core:
                                side=f.side, qty=f.qty, px=f.px,  # hedge context: was it picked off?
                                ondo_mid=self.venue.book(self.market).mid(),
                                hedge_mid=hedge_book.mid(), fair=self._fair(hedge_book))
+            if self._on_urgent is not None:
+                self._on_urgent()
+            if self._direct_push_hedge and self._can_hedge_now():
+                try:
+                    loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    return
+                self._push_hedge_dirty = True
+                if self._push_hedge_task is None or self._push_hedge_task.done():
+                    self._push_hedge_task = loop.create_task(self._run_push_hedge())
 
     async def _expire_pushes(self) -> None:
         now, window = self.clock(), self.cfg["hedge"]["push_confirm_sec"]
@@ -323,6 +460,11 @@ class Core:
     async def step(self) -> None:
         if not self._started:
             raise StartupError("step() before a successful start()")
+        if self._direct_push_hedge and self._unconfirmed and self._can_hedge_now():
+            await self._hedge_step_locked(
+                sync=False, force=self._force_hedge(), target_fn=self._hedge_target,
+                **self._hedge_note(),
+            )
         if self._unconfirmed or self.clock() - self._pulled_at >= self.passive_pull_sec:
             await self._pull_fills()  # booking only: never an order
             self._pulled_at = self.clock()
@@ -374,17 +516,10 @@ class Core:
                 await self._cancel_for_level(level, now)
                 adjusted = await self._reconcile(strict=False) or adjusted
                 exposure = self._exposure()
-        note: Dict[str, Any] = {}
-        if self._unconfirmed:
-            note["unconfirmed_fills"] = sorted(self._unconfirmed)
-        if self.batch_tracker is not None:
-            batch_id = self._current_batch_id()
-            if batch_id is not None:
-                note["batch_id"] = batch_id
-        hedge_target: Optional[float] = -exposure * (self._passive_mult / self._hedge_mult)
-        if self._corporate_tripped:
-            hedge_target = None  # the RH leg is settling or gone: book only, never re-hedge it
-        await self.hedger.step(hedge_target, sync=not self._hedge_pulled, **note)
+        note = self._hedge_note()
+        hedge_target = self._hedge_target()
+        await self._hedge_step_locked(hedge_target, sync=not self._hedge_pulled,
+                                      force=self._force_hedge(now), **note)
         self._hedge_pulled = False
         await self._alert_new_hedge_adjusts(now)
         pos = self.ledger.inventory(self.market, self.venue.name)
@@ -437,8 +572,11 @@ class Core:
         basis = self.gate.basis_median()
         if basis is None or book_stale(hedge_book, self.clock(), self.cfg["quote"]):
             return None
-        mid = hedge_book.mid()
-        return mid * (1 + basis / 1e4) if mid else None
+        if self.cfg["quote"].get("fair_source") == "microprice":
+            ref = _book_microprice(hedge_book)
+        else:
+            ref = hedge_book.mid()
+        return ref * (1 + basis / 1e4) if ref else None
 
     def _strategy_cfg(self) -> Dict[str, Any]:
         if not self._reduce_only_mode:

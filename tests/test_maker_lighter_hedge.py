@@ -109,6 +109,9 @@ class Base:
     def start_tasks(self, stop, notify, live):
         return []
 
+    async def warm_signer(self):
+        pass
+
 
 def venue():
     base = Base()
@@ -1150,3 +1153,162 @@ def test_start_tasks_keeps_the_send_tx_pool_warm_until_stopped():
 
     n = asyncio.run(go())
     assert n >= 3 and len(warms) == n
+
+
+def test_proxy_propagates_to_rest_signer_keepalive_and_ws_feeds(monkeypatch):
+    from entropy_arb import feeds as feeds_mod
+    from entropy_arb import venue_lighter as vl
+    from entropy_arb.config import LIGHTER_PROFILES, LighterCreds, VenueConf
+
+    proxy = "http://127.0.0.1:7898"
+    conf = VenueConf(key="hedge", kind="lighter", label="LIGHTER", symbol=MARKET,
+                     fee_bps=0.0, cap_usd=0.0, orders_per_min=60,
+                     lighter_profile=LIGHTER_PROFILES["lighter"],
+                     lighter_creds=LighterCreds(ACCOUNT, 1, "deadbeef"))
+
+    class FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        async def json(self):
+            return self._payload
+
+        async def read(self):
+            return b"ok"
+
+    class FakeSession:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, url, **kwargs):
+            self.calls.append((url, kwargs))
+            return FakeResp({"ok": True})
+
+    # 1. REST _get & warm_signer proxy handling (set vs unset)
+    s_proxy, s_none = FakeSession(), FakeSession()
+    lv_proxy = vl.LighterVenue(conf, s_proxy, 10.0, proxy=proxy)
+    lv_none = vl.LighterVenue(conf, s_none, 10.0, proxy=None)
+    asyncio.run(lv_proxy._get("/api/v1/status"))
+    asyncio.run(lv_none._get("/api/v1/status"))
+    assert s_proxy.calls[0][1]["proxy"] == proxy
+    assert "proxy" not in s_none.calls[0][1]
+
+    # 2. SignerClient gets proxy BEFORE check_client() and warm_signer passes proxy
+    pool_proxy = FakeSession()
+    checked_with = []
+
+    class FakeSignerClient:
+        def __init__(self, **_kw):
+            self.api_client = SimpleNamespace(
+                configuration=SimpleNamespace(proxy=None),
+                rest_client=SimpleNamespace(proxy=None, pool_manager=pool_proxy),
+            )
+
+        def check_client(self):
+            checked_with.append((self.api_client.configuration.proxy, self.api_client.rest_client.proxy))
+            return None
+
+        def create_auth_token_with_expiry(self):
+            return "auth-token", None
+
+    import lighter
+    monkeypatch.setattr(lighter, "SignerClient", FakeSignerClient)
+    lv_proxy.init_signer()
+    assert checked_with == [(proxy, proxy)]
+    asyncio.run(lv_proxy.warm_signer())
+    assert pool_proxy.calls[0][1]["proxy"] == proxy
+
+    # 3. WebSocket feeds pass proxy ONLY when configured (otherwise preserve websockets default proxy=True)
+    ws_calls = []
+
+    def fake_ws_connect(url, **kw):
+        ws_calls.append((url, kw))
+
+        def finish():
+            stop.set()
+            raise StopAsyncIteration
+
+        return FakeWS([finish])
+
+    monkeypatch.setattr(feeds_mod, "ws_connect", fake_ws_connect)
+    monkeypatch.setattr(vl, "ws_connect", fake_ws_connect)
+    stop = asyncio.Event()
+
+    lv_proxy.market_id = 139
+    lv_none.market_id = 139
+    lv_none.signer = lv_proxy.signer
+
+    async def go_ws():
+        for lv, expected in ((lv_proxy, proxy), (lv_none, None)):
+            tasks = lv.start_tasks(stop, lambda: None, live=True)
+            assert lv.book_feed.proxy == expected and lv.orders_feed.proxy == expected
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            stop.clear()
+            await lv.book_feed.run(stop)
+            stop.clear()
+            await lv.orders_feed.run(stop)
+
+    asyncio.run(go_ws())
+
+    assert ws_calls[0][1]["proxy"] == proxy and ws_calls[1][1]["proxy"] == proxy
+    assert "proxy" not in ws_calls[2][1] and "proxy" not in ws_calls[3][1]
+
+    # 4. LighterHedgeVenue.from_env forwards proxy
+    env = {"LIGHTER_MAIN_ACCOUNT_INDEX": "123", "LIGHTER_MAIN_KEY_INDEX": "0",
+           "LIGHTER_MAIN_API_PRIVATE_KEY": "deadbeef"}
+    hv = LighterHedgeVenue.from_env(s_proxy, MARKET, env=env, proxy=proxy)
+    assert hv.base.proxy == proxy
+
+
+def test_keepalive_warms_signer_immediately_on_start():
+    v, base = venue()
+    warms = []
+
+    async def warm_signer():
+        warms.append(1)
+
+    base.warm_signer = warm_signer
+    v.keepalive_sec = 60.0
+
+    async def go():
+        stop = asyncio.Event()
+        tasks = v.start_tasks(stop)
+        await asyncio.sleep(0.01)
+        stop.set()
+        await asyncio.gather(*tasks)
+
+    asyncio.run(go())
+    assert len(warms) == 1
+
+
+def test_warm_http_pings_root_and_warms_signer():
+    from entropy_arb import venue_lighter as vl
+
+    lv = object.__new__(vl.LighterVenue)
+    lv.name = "LIGHTER"
+    lv.signer = None
+    gets = []
+    warms = []
+
+    async def fake_get(path, params=None, headers=None):
+        gets.append(path)
+        return {}
+
+    async def fake_warm_signer():
+        warms.append(1)
+
+    lv._get = fake_get
+    lv.warm_signer = fake_warm_signer
+    asyncio.run(lv.warm_http())
+    assert gets == ["/"] and len(warms) == 1

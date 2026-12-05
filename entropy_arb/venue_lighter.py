@@ -91,7 +91,8 @@ class AccountOrdersFeed:
     def __init__(self, name: str, ws_url: str, market_id: int,
                  account_index: int, signer: Any,
                  notify: Optional[Callable[[], None]] = None,
-                 clock: Callable[[], float] = time.time) -> None:
+                 clock: Callable[[], float] = time.time,
+                 proxy: Optional[str] = None) -> None:
         self.name = name
         self.ws_url = ws_url
         self.market_id = market_id
@@ -99,6 +100,7 @@ class AccountOrdersFeed:
         self.signer = signer
         self.notify = notify
         self.clock = clock
+        self.proxy = proxy or None
         self._started_at = clock()
         self.ready = asyncio.Event()
         self.down_since: Optional[float] = None
@@ -187,8 +189,15 @@ class AccountOrdersFeed:
                 if err is not None:
                     raise RuntimeError(f"auth token: {err}")
                 connected_at = self.clock()
-                async with ws_connect(self.ws_url, max_size=2**23, open_timeout=10,
-                                      ping_interval=15, ping_timeout=15) as ws:
+                ws_kwargs: dict[str, Any] = {
+                    "max_size": 2**23,
+                    "open_timeout": 10,
+                    "ping_interval": 15,
+                    "ping_timeout": 15,
+                }
+                if self.proxy is not None:
+                    ws_kwargs["proxy"] = self.proxy
+                async with ws_connect(self.ws_url, **ws_kwargs) as ws:
                     async for raw in ws:
                         backoff = 1.0
                         msg = json.loads(raw)
@@ -241,13 +250,14 @@ class LighterVenue:
     kind = "lighter"
 
     def __init__(self, conf: VenueConf, session: aiohttp.ClientSession,
-                 settle_timeout_sec: float) -> None:
+                 settle_timeout_sec: float, proxy: Optional[str] = None) -> None:
         assert conf.lighter_profile is not None
         self.conf = conf
         self.key = conf.key
         self.name = conf.label
         self.session = session
         self.settle_timeout = settle_timeout_sec
+        self.proxy = proxy or None
         self.profile = conf.lighter_profile
         self.book = OrderBook()
         self.position = 0.0
@@ -275,9 +285,14 @@ class LighterVenue:
 
     async def _get(self, path: str, params: Optional[dict] = None,
                    headers: Optional[dict] = None):
-        async with self.session.get(
-                self.profile.api_url + path, params=params, headers=headers,
-                timeout=aiohttp.ClientTimeout(total=REST_TIMEOUT)) as r:
+        kwargs: dict[str, Any] = {
+            "params": params,
+            "headers": headers,
+            "timeout": aiohttp.ClientTimeout(total=REST_TIMEOUT),
+        }
+        if self.proxy is not None:
+            kwargs["proxy"] = self.proxy
+        async with self.session.get(self.profile.api_url + path, **kwargs) as r:
             r.raise_for_status()
             return await r.json()
 
@@ -321,6 +336,9 @@ class LighterVenue:
             api_private_keys={c.api_key_index: c.api_private_key},
             chain_id=self.profile.chain_id,
         )
+        if self.proxy is not None:
+            signer.api_client.configuration.proxy = self.proxy
+            signer.api_client.rest_client.proxy = self.proxy
         err = signer.check_client()
         if err is not None:
             raise RuntimeError(f"[{self.name}] API key check failed: {err}")
@@ -329,7 +347,7 @@ class LighterVenue:
 
     def start_tasks(self, stop: asyncio.Event, notify, live: bool) -> list:
         self.book_feed = LighterBookFeed(self.name, self.profile.ws_url, self.market_id,
-                                         self.book, notify)
+                                         self.book, notify, proxy=self.proxy)
         tasks = [asyncio.create_task(self.book_feed.run(stop),
                                      name=f"book-{self.key}")]
         if live:
@@ -338,7 +356,7 @@ class LighterVenue:
                 f"[{self.name}] missing account_index"
             self.orders_feed = AccountOrdersFeed(
                 self.name, self.profile.ws_url, self.market_id,
-                c.account_index, self.signer, notify=notify)
+                c.account_index, self.signer, notify=notify, proxy=self.proxy)
             tasks.append(asyncio.create_task(self.orders_feed.run(stop),
                                              name=f"acct-{self.key}"))
         return tasks
@@ -350,7 +368,7 @@ class LighterVenue:
         """Keep the order-path HTTPS connections warm (a cold TLS handshake
         adds 10-15ms to the first order after an idle spell)."""
         try:
-            await self._get("/api/v1/status")
+            await self._get("/")  # 200; /api/v1/status answers 403
         except Exception as e:
             log.debug("[%s] keepalive ping failed: %r", self.name, e)
         await self.warm_signer()
@@ -362,8 +380,10 @@ class LighterVenue:
             return
         try:
             sess = self.signer.api_client.rest_client.pool_manager
-            async with sess.get(self.profile.api_url + "/",  # 200; /api/v1/status answers 403
-                                timeout=aiohttp.ClientTimeout(total=5)) as r:
+            kwargs: dict[str, Any] = {"timeout": aiohttp.ClientTimeout(total=5)}
+            if self.proxy is not None:
+                kwargs["proxy"] = self.proxy
+            async with sess.get(self.profile.api_url + "/", **kwargs) as r:  # 200; /api/v1/status answers 403
                 await r.read()
         except Exception as e:
             log.debug("[%s] signer keepalive failed: %r", self.name, e)

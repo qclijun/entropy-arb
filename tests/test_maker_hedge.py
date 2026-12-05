@@ -285,3 +285,36 @@ def test_a_missing_push_falls_back_to_rest_after_the_grace():
     sim.now = 2.0
     run(h.step(0.5))
     assert held(led) == 0.5 and len(sends(led)) == 1   # REST booked it; never resent
+
+
+def test_band_holds_inside_threshold_hedges_full_diff_on_breach_and_force_bypasses():
+    sim, led, _ = setup()
+    h = Hedger(sim, led, "SNDK", "t1", clock=lambda: sim.now, slip_bps=5.0,
+               unknown_window_sec=10.0, band_usd=40.0)
+    run(h.step(0.02))                                  # $20 < $40 band -> hold
+    assert sends(led) == [] and held(led) == 0.0
+    run(h.step(0.039))                                 # $39 < $40 band -> still hold
+    assert sends(led) == []
+    run(h.step(0.041))                                 # $41 >= $40 band -> hedge full diff to 0
+    assert sends(led) == [("buy", 1000.5, 0.041)] and held(led) == 0.041
+
+    run(h.step(0.061))                                 # diff $20 < $40 band -> hold
+    assert len(sends(led)) == 1
+    run(h.step(0.061, force=True))                     # force bypasses band
+    assert len(sends(led)) == 2 and held(led) == 0.061
+
+
+def test_has_unknown_is_true_while_place_is_in_flight():
+    sim, led, h = setup()
+    real = sim.place
+    seen = []
+
+    async def slow_place(req):
+        seen.append(h.has_unknown)
+        await asyncio.sleep(0)
+        return await real(req)
+
+    sim.place = slow_place
+    assert not h.has_unknown
+    run(h.step(0.5))
+    assert seen == [True] and not h.has_unknown and held(led) == 0.5

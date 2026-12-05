@@ -90,6 +90,50 @@ def effective_ahead_depth(cfg: Mapping[str, Any], meta: MarketMeta) -> float:
     return max(float(cfg["ahead_depth_min_usd"]), meta.impact_quote_size)
 
 
+def _feasible_fair_px(
+    buy: bool,
+    same: Dict[float, float],
+    mid: float,
+    fair: float,
+    meta: MarketMeta,
+    cfg: Mapping[str, Any],
+    guard: bool,
+) -> Optional[float]:
+    """Price closest to `fair * (1 +/- d_target)` inside the reward-valid and guard-safe range."""
+    sign = -1 if buy else 1
+    touch = max(same) if buy else min(same)
+    ahead_min = effective_ahead_depth(cfg, meta)
+    if ahead_min <= _EPS:
+        near_bound = meta.round_px(touch + sign * meta.price_tick, up=not buy)
+    else:
+        cum = 0.0
+        p_wall: Optional[float] = None
+        for p, q in sorted(same.items(), reverse=buy):
+            cum += p * q
+            if cum >= ahead_min - _EPS:
+                p_wall = p
+                break
+        if p_wall is None:
+            return None
+        near_bound = meta.round_px(p_wall + sign * meta.price_tick, up=not buy)
+    far_bound = meta.round_px(mid * (1 + sign * cfg["d_cap_bps"] / 1e4), up=buy)
+    if guard:
+        guard_need = float(cfg.get("guard_place_bps", 0.0))
+        guard_bound = meta.round_px(fair * (1 + sign * guard_need / 1e4), up=not buy)
+    else:
+        guard_bound = near_bound
+    if buy:
+        hi = min(near_bound, guard_bound)
+        lo = far_bound
+    else:
+        lo = max(near_bound, guard_bound)
+        hi = far_bound
+    if lo > hi + _EPS:
+        return None
+    target = meta.round_px(fair * (1 + sign * cfg["d_target_bps"] / 1e4), up=not buy)
+    return round(min(hi, max(lo, target)), 10)
+
+
 def _side(buy: bool, same: Dict[float, float], mid: float,
           meta: MarketMeta, cfg: Mapping[str, Any], position: float,
           live: Optional[Quote], now: float = 0.0,
@@ -98,7 +142,8 @@ def _side(buy: bool, same: Dict[float, float], mid: float,
     sign = -1 if buy else 1               # direction away from mid
     touch = max(same) if buy else min(same)
     guard = cfg.get("guard_cancel_bps") is not None
-    if guard and not fair:
+    fair_center = bool(cfg.get("fair_center", False))
+    if (guard or fair_center) and not fair:
         return None, "no_fair"
 
     def safe(px: float, need_bps: float) -> bool:  # far enough on our side of the hedge price
@@ -109,6 +154,11 @@ def _side(buy: bool, same: Dict[float, float], mid: float,
 
     def dist(px: float) -> float:
         return sign * (px - mid) / mid * 1e4
+
+    def anchor_dist(px: float) -> float:
+        if fair_center and fair:
+            return sign * (px - fair) / fair * 1e4
+        return dist(px)
 
     def valid(px: float) -> bool:
         ahead = sum(p * q for p, q in same.items() if (p > px if buy else p < px))
@@ -124,16 +174,22 @@ def _side(buy: bool, same: Dict[float, float], mid: float,
         if not young:
             return None, "rested_out"
         px = live.px  # drifted out of band or depth: rest the minimum before cancelling
-    elif live is not None and cfg["d_min_bps"] - _EPS <= dist(live.px) <= cfg["d_max_bps"] + _EPS:
+    elif live is not None and cfg["d_min_bps"] - _EPS <= anchor_dist(live.px) <= cfg["d_max_bps"] + _EPS:
         px = live.px
     else:
-        by_d = meta.round_px(mid * (1 + sign * cfg["d_target_bps"] / 1e4), up=not buy)
-        by_touch = touch + sign * meta.price_tick
-        px = round(min(by_d, by_touch) if buy else max(by_d, by_touch), 10)
-        if not (valid(px) and safe(px, cfg.get("guard_place_bps", 0.0))):
+        if fair_center:
+            assert fair is not None
+            cand = _feasible_fair_px(buy, same, mid, fair, meta, cfg, guard)
+        else:
+            by_d = meta.round_px(mid * (1 + sign * cfg["d_target_bps"] / 1e4), up=not buy)
+            by_touch = touch + sign * meta.price_tick
+            cand = round(min(by_d, by_touch) if buy else max(by_d, by_touch), 10)
+        if cand is None or not (valid(cand) and safe(cand, cfg.get("guard_place_bps", 0.0))):
             if live is None:
                 return None, "no_valid_price"
             px = live.px  # out of band, but still valid: keep it rather than cancel early
+        else:
+            px = cand
     headroom = cfg["pos_cap_usd"] / px - (position if buy else -position)
     qty = floor_step(min(cfg["size_usd"] / px, headroom), meta.qty_step)
     if qty <= 0 or qty * px < meta.min_notional:

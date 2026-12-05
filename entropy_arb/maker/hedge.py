@@ -43,7 +43,8 @@ class Hedger:
                  dynamic_reduce_only: bool = False,
                  max_slip_bps: Optional[float] = None,
                  idle_sync_sec: float = 0.0,
-                 book_pushes: bool = False) -> None:
+                 book_pushes: bool = False,
+                 band_usd: float = 0.0) -> None:
         self.venue, self.ledger, self.market = venue, ledger, market
         self.instance, self.clock, self.slip_bps = instance, clock, slip_bps
         self.unknown_window_sec = unknown_window_sec
@@ -58,12 +59,14 @@ class Hedger:
         # only for a venue whose pushed trades are the REST trades (Lighter: same trade_id);
         # the ledger dedupes by fill_id, so the later REST copy is a no-op
         self.book_pushes = book_pushes
+        self.band_usd = band_usd
         self._pushed: List[Fill] = []
         if book_pushes:
             venue.subscribe_fills(self._pushed.append)
         self._pull = pull_fills or self.sync_fills  # the passive venue's fills go through the core
         self._seq = len(ledger.events("intent"))
         self._cursor = ledger.last_cursor(venue.name, market)
+        self._in_flight = False
         self._pending: Optional[_Sent] = None  # IOC sent, outcome not booked yet
         self._lost_reconcile_coid: Optional[str] = None  # LOST IOC awaiting position reconcile
         self._late: Optional[str] = None  # coid already logged as fill_late
@@ -77,8 +80,13 @@ class Hedger:
 
     @property
     def has_unknown(self) -> bool:
-        """An IOC is out whose outcome is not booked yet, or LOST awaits position reconcile."""
-        return self._pending is not None or self._lost_reconcile_coid is not None
+        """An IOC is in flight or out whose outcome is not booked yet, or LOST awaits reconcile."""
+        return self._in_flight or self._pending is not None or self._lost_reconcile_coid is not None
+
+    @property
+    def has_pushed_fills(self) -> bool:
+        """True when WS fills arrived and have not been booked yet."""
+        return bool(self._pushed)
 
     @property
     def tradable(self) -> bool:
@@ -159,12 +167,16 @@ class Hedger:
         self._pending = None
         return True
 
-    async def step(self, target: Optional[float], *, sync: bool = True, **note: Any) -> None:
+    async def step(self, target: Optional[float], *, sync: bool = True,
+                   force: bool = False, **note: Any) -> None:
         """Move this venue's booked position toward `target`; `note` is logged on the intent.
 
         `target=None` books fills and settles an IOC already out, but sends nothing.
         `sync=False` when the caller already pulled fills for this step.
+        `force=True` bypasses the optional Whalley-Wilmott no-trade band.
         """
+        if self._in_flight:
+            return
         self._book_pushed()
         if sync and self._pending is None and (  # _settle pulls for a pending IOC itself
                 self._lost_reconcile_coid is not None
@@ -187,6 +199,8 @@ class Hedger:
         qty = floor_step(abs(diff), meta.qty_step)
         if qty < meta.min_qty or qty * mid < meta.min_notional:
             return  # inside the dead zone; accumulates into the next fill
+        if not force and self.band_usd > 0 and abs(diff) * mid < self.band_usd:
+            return  # inside the Whalley-Wilmott no-trade band
         side = "buy" if diff > 0 else "sell"
         half_step = meta.qty_step / 2
         order_reduce_only = self.reduce_only or (
@@ -209,6 +223,7 @@ class Hedger:
         coid = f"{self.instance}-{coid_part(self.market)}-{self.tag}-{self._seq}"
         self._log("intent", coid, action="place", side=side, px=px, qty=qty, ioc=True,
                   reduce_only=order_reduce_only, mid=mid, **note)  # mid: weekly slippage
+        self._in_flight = True
         try:
             result = await self.venue.place(OrderRequest(coid, self.market, side, px, qty,
                                                          post_only=False, reduce_only=order_reduce_only))
@@ -223,6 +238,8 @@ class Hedger:
             self.errors += 1
             self._log("venue_error", coid, call="place", error=str(e))
             result = UNKNOWN
+        finally:
+            self._in_flight = False
         stamps = getattr(self.venue, "send_stamps", None)  # optional: Lighter latency chain
         self._log("place_result", coid, result=result, **(stamps.pop(coid, {}) if stamps else {}))
         if result in (RATE_LIMITED, REJECTED):  # never placed: re-price on the next hedge-venue book

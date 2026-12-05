@@ -581,3 +581,170 @@ def test_passive_fills_are_pulled_on_a_push_or_once_per_interval():
     assert w.booked("ondo", M) > 0
     w.step(2.7)
     assert pulls[-1] == 2.7
+
+
+def test_direct_push_hedge_fires_during_inflight_lifecycle_and_before_pull_fills():
+    cfg = {**CFG, "hedge": {**CFG["hedge"], "direct_push_hedge": True}}
+    w = World(cfg)
+
+    async def go():
+        await w.core.step()
+
+        cancel_entered = asyncio.Event()
+        cancel_release = asyncio.Event()
+        orig_cancel = w.ondo.cancel
+        order_log = []
+
+        async def blocked_cancel(coid):
+            cancel_entered.set()
+            await cancel_release.wait()
+            return await orig_cancel(coid)
+
+        orig_place = w.lighter.place
+        orig_pull = w.ondo.fetch_fills
+
+        async def spy_place(req):
+            order_log.append(("hedge_place", req.coid))
+            return await orig_place(req)
+
+        async def spy_pull(market, cursor):
+            order_log.append(("ondo_pull", market))
+            return await orig_pull(market, cursor)
+
+        w.ondo.cancel = blocked_cancel
+        w.lighter.place = spy_place
+        w.ondo.fetch_fills = spy_pull
+
+        # Trigger an in-flight cancel in lifecycle.apply while step() runs:
+        w.ondo.set_depth(M, {**DEPTH, "mid": "1001"}, ts=1.0)
+        w.ondo.now = w.lighter.now = 10.0
+        step_task = asyncio.create_task(w.core.step())
+        await cancel_entered.wait()
+
+        # While lifecycle.apply is blocked waiting on Ondo cancel, a fill push arrives!
+        order_log.clear()
+        w.fill_our_bid(10.0)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert len(order_log) == 1 and order_log[0][0] == "hedge_place"
+        assert w.booked("lighter", H) == -0.1  # hedged BEFORE cancel returned or ondo_pull ran
+
+        cancel_release.set()
+        await step_task
+        await w.core.close_tasks()
+        assert w.booked("lighter", H) == -0.1  # no duplicate hedge
+
+    asyncio.run(go())
+
+    # Synchronous step() fallback + HALT safety:
+    w2 = World(cfg)
+    w2.step(0.0)
+    calls = []
+    orig_place2 = w2.lighter.place
+    orig_pull2 = w2.ondo.fetch_fills
+
+    async def place_spy(req):
+        calls.append("hedge_place")
+        return await orig_place2(req)
+
+    async def pull_spy(market, cursor):
+        calls.append("ondo_pull")
+        return await orig_pull2(market, cursor)
+
+    w2.lighter.place = place_spy
+    w2.ondo.fetch_fills = pull_spy
+    w2.fill_our_bid(1.0)
+    calls.clear()
+    w2.step(2.0)
+    assert calls[0] == "hedge_place" and "ondo_pull" in calls
+    assert w2.booked("lighter", H) == -0.1
+
+    # HALT blocks direct push hedge (both async _on_push and synchronous step()):
+    w2.lighter.liquidating = True
+    w2.step(3.0)
+    assert w2.core.gate.level >= 4
+    w2.lighter.liquidating = False
+    calls.clear()
+
+    async def push_under_halt():
+        w2.ondo._subs[0](Fill("f-halt", "c-halt", M, "buy", 999.0, 0.2, 4.0))
+        await asyncio.sleep(0)
+        await w2.core.close_tasks()
+
+    asyncio.run(push_under_halt())
+    w2.step(4.0)
+    assert "hedge_place" not in calls and w2.booked("lighter", H) == -0.1
+
+
+def test_band_holds_exposure_until_window_close_or_l2():
+    wk = Weekend(
+        open_ts=0.0, close_ts=100.0, check_ts=200.0, sunday_ts=50.0,
+        trading_open_ts=250.0, unwind_deadline_ts=280.0, cash_close_ts=300.0,
+        trading_day=datetime.date(2026, 11, 16),
+    )
+    cfg = {**CFG, "hedge": {**CFG["hedge"], "band_usd": 150.0}}
+    w = World(cfg, weekend=wk)
+    w.step(1.0)
+    w.fill_our_bid(2.0)  # 0.1 * 999 = $99.9 < $150 band
+    w.step(3.0)
+    assert w.booked("ondo", M) == 0.1 and w.booked("lighter", H) == 0.0
+    w.step(100.0)  # window close -> force=True bypasses band
+    assert w.booked("lighter", H) == -0.1
+
+    # L2 also forces hedge across band:
+    w2 = World(cfg)
+    w2.step(1.0)
+    w2.fill_our_bid(2.0)
+    w2.step(3.0)
+    assert w2.booked("lighter", H) == 0.0
+    w2.ondo.margin = 0.7
+    w2.step(31.0)
+    assert ("margin", "L2", True) in w2.risk() and w2.booked("lighter", H) == -0.1
+
+
+def test_fair_source_microprice_weights_top_sizes():
+    cfg = {**CFG, "quote": {**CFG["quote"], "guard_cancel_bps": 1.0, "guard_place_bps": 2.0,
+                            "fair_source": "microprice"}}
+    w = World(cfg)
+    for t in range(1, 65):
+        w.ondo.now = w.lighter.now = float(t)
+        w.ondo.set_depth(M, DEPTH, ts=float(t))
+        w.lighter.set_top(H, bid=999.9, ask=1000.1, notional=1e6, ts=float(t))
+        asyncio.run(w.core.step())
+    hb = w.lighter.book(H)
+    hb.bids = {999.9: 9.0}
+    hb.asks = {1000.1: 1.0}
+    fair = w.core._fair(hb)
+    assert fair == pytest.approx((999.9 * 1.0 + 1000.1 * 9.0) / 10.0)
+
+
+def test_needs_urgent_step_detects_pushes_guard_and_touch_breaches():
+    cfg = {**CFG, "quote": {**CFG["quote"], "guard_cancel_bps": 1.0, "guard_place_bps": 2.0},
+           "hedge": {**CFG["hedge"], "book_ws_fills": True}}
+    w = World(cfg)
+    for t in range(1, 65):
+        w.step(float(t))
+    assert len(w.ondo.open_orders(M)) == 2
+    assert not w.core.needs_urgent_step()
+
+    # Guard breach on Lighter push: Lighter mid jumps to 1000.22 -> ask 1000.30 is 0.8 bps < 1.0
+    w.lighter.set_top(H, bid=1000.12, ask=1000.32, notional=1e6, ts=64.0)
+    assert w.core.needs_urgent_step()
+    w.lighter.set_top(H, bid=999.9, ask=1000.1, notional=1e6, ts=64.0)
+    assert not w.core.needs_urgent_step()
+
+    # Touch breach on Ondo push: spread widens to 8 bps (other bid 999.6) so our 999.7 becomes touch
+    w.ondo.set_depth(M, {**DEPTH, "spread_bps": "8"}, ts=64.0)
+    assert w.core.needs_urgent_step()
+    w.ondo.set_depth(M, DEPTH, ts=64.0)
+    assert not w.core.needs_urgent_step()
+
+    # Unconfirmed Ondo fill push
+    w.fill_our_bid(65.0)
+    assert w.core.needs_urgent_step()
+    w.step(66.0)
+    assert not w.core.needs_urgent_step()
+
+    # Lighter WS pushed fill pending booking
+    w.core.hedger._pushed.append(Fill("lf1", "hc1", H, "sell", 1000.0, 0.1, 66.5))
+    assert w.core.needs_urgent_step()

@@ -101,3 +101,40 @@ def test_capital_too_small_for_the_venue_minimum_is_rejected():
 def test_guard_place_line_below_the_cancel_line_is_refused():
     with pytest.raises(ConfigError, match="guard_place_bps must be >= guard_cancel_bps"):
         load_maker_config(write(GOOD.replace("guard_place_bps: 2", "guard_place_bps: 0.5")))
+
+
+def test_stage2_optional_keys_default_cleanly_validate_and_scale():
+    cfg, h_omitted = load_maker_config(write(GOOD))
+    assert (cfg["quote"]["fair_center"], cfg["quote"]["fair_source"]) == (False, "mid")
+    assert (cfg["hedge"]["direct_push_hedge"], cfg["hedge"]["proxy"], cfg["hedge"]["band_usd"]) == (False, "", 0.0)
+
+    with_defaults = GOOD.replace(
+        "guard_place_bps: 2}",
+        "guard_place_bps: 2, fair_center: false, fair_source: mid}",
+    ).replace(
+        "unwind_slip_bps: 10}",
+        'unwind_slip_bps: 10, direct_push_hedge: false, proxy: "", band_usd: 0.0}',
+    )
+    assert load_maker_config(write(with_defaults))[1] == h_omitted
+
+    scaled, _ = load_maker_config(write(
+        GOOD.replace("side_usd: 3200", "side_usd: 800").replace(
+            "unwind_slip_bps: 10}", "unwind_slip_bps: 10, band_usd: 400.0}"
+        )
+    ))
+    assert scaled["hedge"]["band_usd"] == 100.0
+
+    for bad_yaml, match in (
+        (GOOD.replace("guard_place_bps: 2}", "guard_place_bps: 2, fair_centr: true}"), "unknown config key"),
+        (GOOD.replace("guard_place_bps: 2}", "guard_place_bps: 2, fair_source: vwap}"), "fair_source"),
+        (GOOD.replace("unwind_slip_bps: 10}", 'unwind_slip_bps: 10, proxy: "ftp://bad"}'), "hedge.proxy"),
+        (GOOD.replace("unwind_slip_bps: 10}", "unwind_slip_bps: 10, band_usd: -1.0}"), "hedge.band_usd"),
+        (GOOD.replace("unwind_slip_bps: 10}", "unwind_slip_bps: 10, band_usd: 1000.0}"), "unhedged_alarm_usd"),
+    ):
+        with pytest.raises(ConfigError, match=match):
+            load_maker_config(write(bad_yaml))
+
+    live_cfg = os.path.join(os.path.dirname(__file__), "..", "live", "config-maker.yaml")
+    if os.path.exists(live_cfg):
+        live, _ = load_maker_config(live_cfg)
+        assert live["quote"]["fair_center"] is False and live["hedge"]["band_usd"] == 0.0

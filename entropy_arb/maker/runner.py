@@ -100,7 +100,8 @@ async def run_weekend(core: Core, *, stop: asyncio.Event, wake: asyncio.Event,
                       clock: Callable[[], float] = time.time, tick_sec: float = TICK_SEC,
                       max_steps: Optional[int] = None,
                       on_step_error: Optional[Callable[[int, Exception], Awaitable[None]]] = None,
-                      min_step_sec: float = 0.0
+                      min_step_sec: float = 0.0,
+                      urgent: Optional[asyncio.Event] = None
                       ) -> int:
     """Step on every push and once per tick; return after the weekend's cash close.
 
@@ -123,6 +124,8 @@ async def run_weekend(core: Core, *, stop: asyncio.Event, wake: asyncio.Event,
     while not stop.is_set():
         started = time.monotonic()
         wake.clear()  # a push during this step must make the next wait return at once
+        if urgent is not None:
+            urgent.clear()
         steps += 1
         try:
             await core.step()
@@ -136,9 +139,21 @@ async def run_weekend(core: Core, *, stop: asyncio.Event, wake: asyncio.Event,
             return steps
         if weekend is not None and clock() >= weekend.cash_close_ts + tick_sec:
             return steps  # the weekend is over; the next process covers the next Friday
+        if stop.is_set():
+            return steps
         rest = min_step_sec - (time.monotonic() - started)
         if rest > 0:
-            await asyncio.sleep(rest)
+            if urgent is not None:
+                try:
+                    await asyncio.wait_for(urgent.wait(), timeout=rest)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(rest)
+        if stop.is_set():
+            return steps
+        if urgent is not None and urgent.is_set():
+            continue
         try:
             await asyncio.wait_for(wake.wait(), timeout=tick_sec)
         except asyncio.TimeoutError:
@@ -178,7 +193,9 @@ async def _alert_or_log(send: Alert, text: str) -> None:
 
 async def run_process(cfg: Dict[str, Any], cfg_hash: str, ondo: Venue, lighter: Venue, *,
                       stop: Optional[asyncio.Event] = None,
-                      wake: Optional[asyncio.Event] = None, weekend: Optional[Weekend] = None,
+                      wake: Optional[asyncio.Event] = None,
+                      urgent: Optional[asyncio.Event] = None,
+                      weekend: Optional[Weekend] = None,
                       schedule: Optional[Mapping[str, Any]] = None, ack_risk: bool = False,
                       check_eligibility: bool = True,
                       alert: Alert = None, clock: Callable[[], float] = time.time,
@@ -213,8 +230,21 @@ async def run_process(cfg: Dict[str, Any], cfg_hash: str, ondo: Venue, lighter: 
     core = build_core(cfg, ondo, lighter, ledger, weekend=weekend, clock=clock, alert=alert)
     stop = stop or asyncio.Event()
     wake = wake or asyncio.Event()  # the signal handler sets both, so waits return at once
-    ondo.subscribe_fills(lambda _fill: wake.set())  # a fill must reach the hedge at once
-    tasks = list(ondo.start_tasks(stop, wake.set)) + list(lighter.start_tasks(stop, wake.set))
+    urgent = urgent or asyncio.Event()
+    core.set_urgent_callback(urgent.set)
+
+    def _on_fill(_fill: Any) -> None:
+        wake.set()
+        urgent.set()
+
+    def _on_book_notify() -> None:
+        wake.set()
+        if core.needs_urgent_step():
+            urgent.set()
+
+    ondo.subscribe_fills(_on_fill)  # a fill must reach the hedge at once
+    lighter.subscribe_fills(_on_fill)
+    tasks = list(ondo.start_tasks(stop, _on_book_notify)) + list(lighter.start_tasks(stop, _on_book_notify))
 
     async def on_step_error(count: int, exc: Exception) -> None:
         if count == 1 or count % 10 == 0:
@@ -253,11 +283,12 @@ async def run_process(cfg: Dict[str, Any], cfg_hash: str, ondo: Venue, lighter: 
                  effective_ahead, cfg_ahead, venue_ahead)
         steps = await run_weekend(core, stop=stop, wake=wake, clock=clock, tick_sec=tick_sec,
                                   max_steps=max_steps, on_step_error=on_step_error,
-                                  min_step_sec=MIN_STEP_SEC)
+                                  min_step_sec=MIN_STEP_SEC, urgent=urgent)
         log.info("stopped after %d step(s)", steps)
         return 0
     finally:
         stop.set()
+        await core.close_tasks()
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -306,7 +337,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 log.error("passive venue unusable: %s", exc)
                 return 3
             try:
-                lighter = LighterHedgeVenue.from_env(session, cfg["hedge"]["market"])
+                lighter = LighterHedgeVenue.from_env(
+                    session, cfg["hedge"]["market"],
+                    proxy=cfg["hedge"].get("proxy") or None,
+                )
                 await lighter.load()
                 lighter.init_signer()
             except RuntimeError as exc:
@@ -316,17 +350,18 @@ def main(argv: Optional[List[str]] = None) -> int:
             try:
                 log.info("venues: ondo %s, lighter %s", ondo.rest.creds.base_url, lighter.name)
                 schedule = await fetch_schedule(ondo.rest)
-                stop, wake = asyncio.Event(), asyncio.Event()
+                stop, wake, urgent = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
                 def _stopped() -> None:
                     stop.set()
                     wake.set()  # release a pre-open or tick wait immediately
+                    urgent.set()
 
                 for sig in (signal.SIGINT, signal.SIGTERM):
                     with contextlib.suppress(NotImplementedError, RuntimeError):
                         asyncio.get_running_loop().add_signal_handler(sig, _stopped)
                 return await run_process(cfg, cfg_hash, ondo, lighter, stop=stop, wake=wake,
-                                         schedule=schedule, ack_risk=args.ack_risk,
+                                         urgent=urgent, schedule=schedule, ack_risk=args.ack_risk,
                                          check_eligibility=not args.skip_eligibility,
                                          alert=telegram_from_env(session),
                                          max_steps=args.max_steps)
