@@ -14,7 +14,7 @@ quote:                            # 2026-11-23 用户确认：每侧资金 $500 
   d_cap_bps: 4.5
   d_min_bps: 2                    # 工单 11，2026-11-28 签字
   d_max_bps: 4.5                  # 工单 11 回放建议，2026-11-28 签字
-  ahead_depth_min_usd: 1000       # Ondo impactPriceQuoteSize
+  ahead_depth_min_usd: 1000       # 暂停新挂单；恢复改回 1000（Ondo impactPriceQuoteSize）
   t_stale_book_sec: 5             # 实盘：5 s（回放里才是 90）
   guard_cancel_bps: 1      # Lighter 护栏：公允价离我方挂单不足 1 bps 立即撤单（Lighter 领先，2026-12-05）
   guard_place_bps: 2       # 新挂单要离公允价 ≥ 2 bps；与撤单线之差是防来回抖的滞回
@@ -62,6 +62,7 @@ hedge:
   push_confirm_sec: 10
   idle_sync_sec: 10               # 无在途对冲时 Lighter 成交 REST 拉取间隔；每步都拉会耗光 1 次/秒额度，对冲排队 ~1 s（2026-12-05 复盘）
   book_ws_fills: true             # Lighter WS 成交直接入账（trade_id 与 REST 一致，2026-12-05 实测 50/50）；REST 1 s 后兜底
+  direct_push_hedge: true         # 阶段 2/3 1b：成交推送直触 Lighter IOC 对冲，绕过主循环与 REST 阻塞（2026-12-05）
   unwind_slip_bps: 10
 sim_hedge:
   qty_step: 0.0001
