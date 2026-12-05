@@ -238,3 +238,21 @@ def test_fair_center_returns_no_valid_price_when_feasible_interval_is_empty_and_
     # fair_center without guard_cancel_bps still requires fair
     no_guard_fair = {**CFG, "fair_center": True}
     assert decide(gsnap(None), no_guard_fair).why == {"buy": "no_fair", "sell": "no_fair"}
+
+
+def test_inventory_skew_moves_the_reducing_side_closer_and_the_adding_side_farther():
+    cfg = {**CFG, "skew_bps": 1.0}
+    d = decide(snap(position=-3.0), cfg)  # short $3000 of a $6000 cap: r = -0.5, shift 0.5 bps
+    assert (d.bid.px, d.ask.px) == (999.75, 1000.35)  # buy 2.5 bps, sell 3.5 bps
+    assert decide(snap(position=3.0), cfg).bid.px == 999.65  # long: mirror image
+    assert decide(snap(position=-3.0), CFG).bid.px == 999.7  # skew off: unchanged
+
+
+def test_inventory_skew_shifts_the_keep_band_and_clamps_to_d_min_d_max():
+    cfg = {**CFG, "skew_bps": 1.0}
+    rest = Desired(bid=Quote(999.6, 2.0), ask=Quote(1000.3, 1.999))  # buy 4 bps, sell 3 bps
+    d = decide(snap(position=-3.0, resting=rest), cfg)
+    assert d.bid.px == 999.75   # buy band now [2, 3.5]: 4 bps is out, repriced
+    assert d.ask.px == 1000.3   # sell band now [2.5, 4]: 3 bps stays
+    far = decide(snap(position=-3.0), {**cfg, "skew_bps": 5.0})  # shift 2.5: clamps to d_min / d_max
+    assert (far.bid.px, far.ask.px) == (999.8, 1000.4)

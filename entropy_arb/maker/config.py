@@ -55,6 +55,7 @@ OPTIONAL_DEFAULTS: Dict[str, Dict[str, Any]] = {
     "quote": {
         "fair_center": False,
         "fair_source": "mid",
+        "skew_bps": 0.0,
     },
     "hedge": {
         "direct_push_hedge": False,
@@ -64,7 +65,7 @@ OPTIONAL_DEFAULTS: Dict[str, Dict[str, Any]] = {
 }
 
 OPTIONAL_SCHEMA: Dict[str, Dict[str, Any]] = {
-    "quote": {"fair_center": bool, "fair_source": str},
+    "quote": {"fair_center": bool, "fair_source": str, "skew_bps": float},
     "hedge": {"direct_push_hedge": bool, "proxy": str, "band_usd": float},
     "rate_limit": {"lighter_burst": float},
 }
@@ -165,6 +166,8 @@ def load_maker_config(path: str) -> Tuple[Dict[str, Any], str]:
                           "the hysteresis that stops place/cancel loops)")
     if q["fair_source"] not in ("mid", "microprice"):
         raise ConfigError(f"quote.fair_source must be 'mid' or 'microprice', got {q['fair_source']!r}")
+    if not (math.isfinite(q["skew_bps"]) and q["skew_bps"] >= 0.0):
+        raise ConfigError(f"quote.skew_bps must be finite and >= 0, got {q['skew_bps']!r}")
     h = raw["hedge"]
     if h["proxy"] and not h["proxy"].startswith(("http://", "https://", "socks5://", "socks5h://")):
         raise ConfigError(f"hedge.proxy must be empty or a proxy URL, got {h['proxy']!r}")

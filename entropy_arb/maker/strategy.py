@@ -20,6 +20,11 @@ Weekend quoting rules, spec section 5:
   live order fewer than `guard_cancel_bps` on the safe side of fair is dropped at
   once; a new one needs `guard_place_bps` (the gap is the hysteresis). No fair
   price, no quotes.
+- inventory skew (`skew_bps`, default 0): with r = position value / pos_cap_usd
+  clamped to [-1, 1], the buy side targets d_target + skew * r and the sell side
+  d_target - skew * r (short: buy closer, sell farther), clamped to [d_min, d_max];
+  each side's keep band [d_min, d_max] shifts with it and is clipped to the same
+  range, so a resting order follows the skew only after a fill moves r.
 
 Monday unwind, spec 6.2 (`decide_unwind`): one reduce-only post-only order for
 the whole booked position on the reducing side, joining others' best price
@@ -197,6 +202,19 @@ def _side(buy: bool, same: Dict[float, float], mid: float,
     return Quote(px, qty), ""
 
 
+def skewed(cfg: Mapping[str, Any], buy: bool, position: float, mid: float) -> Mapping[str, Any]:
+    """cfg with this side's d_target and keep band moved by the inventory skew."""
+    skew = float(cfg.get("skew_bps", 0.0))
+    if skew <= 0.0 or cfg["pos_cap_usd"] <= 0.0:
+        return cfg
+    r = max(-1.0, min(1.0, position * mid / cfg["pos_cap_usd"]))
+    shift = skew * r if buy else -skew * r
+    lo_b, hi_b, tgt = cfg["d_min_bps"], cfg["d_max_bps"], cfg["d_target_bps"]
+    return {**cfg, "d_target_bps": max(lo_b, min(hi_b, tgt + shift)),
+            "d_min_bps": max(lo_b, min(hi_b, lo_b + shift)),
+            "d_max_bps": max(lo_b, min(hi_b, hi_b + shift))}
+
+
 def book_stale(book: OrderBook, now: float, cfg: Mapping[str, Any]) -> bool:
     return not book.ready or now - book.alive_ts > cfg["t_stale_book_sec"]
 
@@ -213,8 +231,10 @@ def decide(snap: Snapshot, cfg: Mapping[str, Any]) -> Desired:
     if max(bids) >= min(asks):
         return Desired(why=_both("crossed_book"))
     mid = (max(bids) + min(asks)) / 2
-    bid, why_bid = _side(True, bids, mid, snap.meta, cfg, snap.position, rest.bid, snap.now, snap.fair)
-    ask, why_ask = _side(False, asks, mid, snap.meta, cfg, snap.position, rest.ask, snap.now, snap.fair)
+    bid, why_bid = _side(True, bids, mid, snap.meta, skewed(cfg, True, snap.position, mid),
+                         snap.position, rest.bid, snap.now, snap.fair)
+    ask, why_ask = _side(False, asks, mid, snap.meta, skewed(cfg, False, snap.position, mid),
+                         snap.position, rest.ask, snap.now, snap.fair)
     return Desired(bid=bid, ask=ask, why={"buy": why_bid, "sell": why_ask})
 
 
