@@ -16,12 +16,14 @@ the hedge leg's P&L into basis (against that mid) and slippage (fill vs mid).
 """
 from __future__ import annotations
 
-from typing import Any, Awaitable, Callable, NamedTuple, Optional
+from typing import Any, Awaitable, Callable, List, NamedTuple, Optional
 
 from entropy_arb.book import floor_step
 from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.venue import (LOST, RATE_LIMITED, REJECTED, TERMINAL, UNKNOWN, OrderRequest,
-                                     RateLimited, Venue, VenueError, VenueRejected, coid_part)
+                                     Fill, RateLimited, Venue, VenueError, VenueRejected, coid_part)
+
+PUSH_GRACE_SEC = 1.0  # with pushed fills booked, REST only backs up a push this late
 
 
 class _Sent(NamedTuple):
@@ -29,6 +31,7 @@ class _Sent(NamedTuple):
     qty: float
     book_ts: float     # hedge-venue book the IOC was priced on
     deadline: float    # give up looking for it after this
+    sent_at: float
 
 
 class Hedger:
@@ -38,7 +41,9 @@ class Hedger:
                  pull_fills: Optional[Callable[[], Awaitable[None]]] = None,
                  reconcile_on_lost: bool = False,
                  dynamic_reduce_only: bool = False,
-                 max_slip_bps: Optional[float] = None) -> None:
+                 max_slip_bps: Optional[float] = None,
+                 idle_sync_sec: float = 0.0,
+                 book_pushes: bool = False) -> None:
         self.venue, self.ledger, self.market = venue, ledger, market
         self.instance, self.clock, self.slip_bps = instance, clock, slip_bps
         self.unknown_window_sec = unknown_window_sec
@@ -46,6 +51,16 @@ class Hedger:
         self.reconcile_on_lost = reconcile_on_lost
         self.dynamic_reduce_only = dynamic_reduce_only
         self.max_slip_bps = max_slip_bps
+        # our IOCs are booked before `_pending` clears, so with nothing out the pre-step pull only
+        # catches outside trades; on a tight request budget it delayed every hedge (live 2026-12-05)
+        self.idle_sync_sec = idle_sync_sec
+        self._pulled_at = float("-inf")
+        # only for a venue whose pushed trades are the REST trades (Lighter: same trade_id);
+        # the ledger dedupes by fill_id, so the later REST copy is a no-op
+        self.book_pushes = book_pushes
+        self._pushed: List[Fill] = []
+        if book_pushes:
+            venue.subscribe_fills(self._pushed.append)
         self._pull = pull_fills or self.sync_fills  # the passive venue's fills go through the core
         self._seq = len(ledger.events("intent"))
         self._cursor = ledger.last_cursor(venue.name, market)
@@ -81,6 +96,11 @@ class Hedger:
             self.ledger.save_cursor(self.clock(), self.venue.name, self.market, cursor)
             self._cursor = cursor
 
+    def _book_pushed(self) -> None:
+        pushed, self._pushed[:] = list(self._pushed), []
+        for f in pushed:
+            self.ledger.book_fill(self.venue.name, f)
+
     async def _reconcile_after_lost(self) -> bool:
         """Reconcile venue position after a LOST IOC before allowing replacement hedges."""
         coid = self._lost_reconcile_coid
@@ -107,9 +127,14 @@ class Hedger:
     async def _settle(self) -> bool:
         """Book the pending IOC's outcome; False while the venue cannot say."""
         assert self._pending
-        coid, qty, book_ts, deadline = self._pending
+        coid, qty, book_ts, deadline, sent_at = self._pending
         st = await self.venue.query_order(coid)
-        await self._pull()
+        step = self.venue.meta(self.market).qty_step
+        self._book_pushed()
+        covered = st is not None and st.state in TERMINAL \
+            and self.ledger.filled(self.venue.name, coid) >= st.filled_qty - step / 2
+        if not covered and (not self.book_pushes or self.clock() >= sent_at + PUSH_GRACE_SEC):
+            await self._pull()
         if st is None and self.clock() >= deadline:
             self._log("order_final", coid, state=LOST, filled=0.0)
             self._pending = None
@@ -119,7 +144,6 @@ class Hedger:
             return True
         if st is None or st.state not in TERMINAL:
             return False
-        step = self.venue.meta(self.market).qty_step
         # the venue reports an order terminal before its trades are listed (live Lighter):
         # never clear before the fill is booked, or the diff is resent and a late fill
         # double-counts against reconcile; a fill that never lists stays unhedged -> risk L2/L3
@@ -141,8 +165,12 @@ class Hedger:
         `target=None` books fills and settles an IOC already out, but sends nothing.
         `sync=False` when the caller already pulled fills for this step.
         """
-        if sync:
+        self._book_pushed()
+        if sync and self._pending is None and (  # _settle pulls for a pending IOC itself
+                self._lost_reconcile_coid is not None
+                or self.clock() - self._pulled_at >= self.idle_sync_sec):
             await self._pull()
+            self._pulled_at = self.clock()
         if self._lost_reconcile_coid is not None and not await self._reconcile_after_lost():
             return
         if self._pending and not await self._settle():
@@ -200,6 +228,7 @@ class Hedger:
             self._log("order_final", coid, state=result, filled=0.0)
             self._wait_book_after = book.last_update_ts
             return
-        self._pending = _Sent(coid, qty, book.last_update_ts, self.clock() + self.unknown_window_sec)
+        now = self.clock()
+        self._pending = _Sent(coid, qty, book.last_update_ts, now + self.unknown_window_sec, now)
         if result != UNKNOWN:
             await self._settle()

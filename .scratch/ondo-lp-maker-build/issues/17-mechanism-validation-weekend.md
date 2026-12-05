@@ -99,3 +99,6 @@
 - 处理：`hedge.slip_bps` 2 → 8；用户 09:39 用 `--ack-risk --max-steps 1` 确认 L2 后由 systemd 重启，配置哈希 2f02785e 生效，持仓在上限，只挂卖侧（减仓侧）。
 - **暂停与复盘（2026-12-05 10:00 CST）**：09:45 本机网络中断触发 L2 api_errors；用户要求暂停新挂单，`ahead_depth_min_usd` 临时改为 1e15（未提交），重启被未确认的 L2 拒绝，service 停在 failed。两所持仓 Ondo 空 1.522 / Lighter 多 1.522，已对冲，Ondo 无挂单。复盘见 `assets/live-weekend1-review-2026-12-05.md`（挑单、闪烁挂单、Ondo 错误码不符 bug、告警断网）。
 - **第 3、4 条修复（2026-12-05，未提交）**：Lighter 护栏（公允价 = Lighter mid × 价差中位数，`guard_cancel_bps` 1 / `guard_place_bps` 2，样本不足 1 分钟不挂单）；挂单只在「成了最优价」或护栏触发时立即撤，超出 d_cap / 前方深度不足先驻留满 t_min_rest；fill_push 记录成交时 Ondo mid、Lighter mid、公允价；Ondo 错误码修正。规格第 5 节与参数表已同步。实盘配置仍处暂停值（`ahead_depth_min_usd` 1e15），L2 api_errors 未确认。
+
+### 2026-12-05 对冲提速 + 亚秒录制
+对冲成本度量与实施见 `assets/hedge-cost-phase1-2026-12-05.md`（含 Lighter WS 成交入账 `hedge.book_ws_fills`）。`hedge.idle_sync_sec: 10` 去掉每步的 Lighter REST 拉取（它吃光 1 次/秒令牌，对冲排队 ~1 s）；`entropy-tickrec.service` 录 Lighter SNDK 毫秒级最优价。下次开窗核对：推送 → Lighter 成交 p50 应从 ~2.6 s 降到 <1 s。

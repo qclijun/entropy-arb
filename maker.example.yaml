@@ -60,6 +60,8 @@ hedge:                     # Lighter Core leg (spec 6.1)
   slip_bps: 2              # IOC limit = opposite Lighter touch +/- this ...
   max_slip_bps: 25         # ... capped at Lighter mid +/- this (stale/broken book guard)
   push_confirm_sec: 10     # a pushed fill REST has not confirmed by then is dropped
+  idle_sync_sec: 10        # with no hedge IOC out, pull Lighter fills at most this often (0 = every step)
+  book_ws_fills: true      # book Lighter WS trades at once (same trade_id as REST); REST backs up after 1 s
   unwind_slip_bps: 10      # L3: Ondo reduce-only IOC limit = Ondo mid +/- this
 sim_hedge:                 # simulated Lighter market metadata
   qty_step: 0.0001

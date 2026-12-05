@@ -104,6 +104,7 @@ class AccountOrdersFeed:
         self.liquidating = False
         self._pending: dict[int, asyncio.Future] = {}
         self._terminal: OrderedDict[int, dict] = OrderedDict()
+        self.on_trades: Optional[Callable[[list], None]] = None  # raw Trade dicts of this market
 
     def _mark_down(self) -> None:
         if self.down_since is None:
@@ -153,6 +154,14 @@ class AccountOrdersFeed:
                                     "filled_quote": fq,
                                     "avg_px": (fq / fb) if fb > 0 else None})
 
+    def _handle_trades(self, msg: dict) -> None:
+        trades = msg.get("trades")
+        mine = trades.get(str(self.market_id)) if isinstance(trades, dict) else None
+        if mine and self.on_trades is not None:
+            self.on_trades(list(mine))
+            if self.notify is not None:
+                self.notify()
+
     def _handle_notifications(self, msg: dict, *, snapshot: bool) -> None:
         for notif in msg.get("notifs") or []:
             if not isinstance(notif, dict):
@@ -187,6 +196,8 @@ class AccountOrdersFeed:
                                 self.down_since = None
                             self.ready.set()
                             self._handle_orders(msg)
+                        elif t == "update/account_all_trades":  # the snapshot is history: REST owns it
+                            self._handle_trades(msg)
                         elif t in ("subscribed/notification", "update/notification"):
                             self._handle_notifications(
                                 msg, snapshot=(t == "subscribed/notification"))
@@ -194,6 +205,7 @@ class AccountOrdersFeed:
                             for channel in (
                                 f"account_orders/{self.market_id}/{self.account_index}",
                                 f"notification/{self.account_index}",
+                                f"account_all_trades/{self.account_index}",
                             ):
                                 await ws.send(json.dumps({
                                     "type": "subscribe", "channel": channel, "auth": auth}))

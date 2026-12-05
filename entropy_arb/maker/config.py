@@ -36,7 +36,7 @@ SCHEMA: Dict[str, Any] = {
     "rate_limit": {"ondo_per_sec": float, "lighter_per_sec": float, "pause_sec": float},
     "sim": {"qty_step": float, "min_notional_usd": float, "price_tick": float},
     "hedge": {"market": str, "slip_bps": float, "max_slip_bps": float, "push_confirm_sec": float,
-              "unwind_slip_bps": float},
+              "idle_sync_sec": float, "book_ws_fills": bool, "unwind_slip_bps": float},
     "sim_hedge": {"qty_step": float, "min_qty": float, "min_notional_usd": float,
                   "price_tick": float, "top_notional_usd": float},
     "window": {"start_offset_sec": float, "t_end_buffer_sec": float, "min_weekly_budget_usd": float,

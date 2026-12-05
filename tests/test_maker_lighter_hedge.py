@@ -630,6 +630,7 @@ def test_account_orders_feed_subscribes_to_notifications_and_detects_live_liquid
     assert sent_all[0] == [
         {"type": "subscribe", "channel": f"account_orders/139/{ACCOUNT}", "auth": "auth-token"},
         {"type": "subscribe", "channel": f"notification/{ACCOUNT}", "auth": "auth-token"},
+        {"type": "subscribe", "channel": f"account_all_trades/{ACCOUNT}", "auth": "auth-token"},
     ]
     assert feed.liquidating is True
     assert adapter.in_liquidation() is True
@@ -1017,3 +1018,38 @@ def test_real_send_taker_refusal_is_venue_rejected_but_a_transport_exception_is_
     with pytest.raises(VenueError) as e:
         asyncio.run(adapter.place(req("h-transport")))
     assert not isinstance(e.value, VenueRejected)
+
+
+def test_ws_trades_reach_fill_subscribers_with_the_rest_fill_id(monkeypatch):
+    from entropy_arb import venue_lighter as vl
+
+    payload = json.loads((FIXTURES / "lighter-trades-sample-2026-11-20.json").read_text())
+    ours = dict(payload["trades"][1], ask_account_id=ACCOUNT, bid_account_id=888888)
+    other = dict(payload["trades"][0], ask_account_id=1, bid_account_id=2)
+    liq = dict(ours, trade_id=7, trade_id_str="7", type="liquidation")
+    stop, wakes = asyncio.Event(), []
+
+    def connect(*_a, **_kw):
+        def finish():
+            stop.set()
+            raise StopAsyncIteration
+        return FakeWS([
+            {"type": "connected"},
+            {"type": "subscribed/account_all_trades", "trades": {"139": [ours]}},  # history: skipped
+            {"type": "update/account_all_trades", "trades": {"139": [other, ours], "5": [ours]}},
+            {"type": "update/account_all_trades", "trades": {"139": [liq]}},
+            finish])
+
+    monkeypatch.setattr(vl, "ws_connect", connect)
+    v, base = venue()
+    feed = vl.AccountOrdersFeed("LIGHTER", "wss://example/stream", 139, ACCOUNT, Signer(),
+                                notify=lambda: wakes.append(1))
+    base.start_tasks = lambda stop, notify, live: (setattr(base, "orders_feed", feed), [])[1]
+    pushed = []
+    v.subscribe_fills(pushed.append)
+    v.start_tasks(stop)
+    asyncio.run(feed.run(stop))
+    base.responses["/api/v1/trades"] = {"code": 200, "trades": [ours]}
+    rest, _ = asyncio.run(v.fetch_fills(MARKET, "ts:0"))
+    assert [f.fill_id for f in pushed] == [rest[0].fill_id, "7"] and pushed[0] == rest[0]
+    assert v.in_liquidation() and len(wakes) == 2

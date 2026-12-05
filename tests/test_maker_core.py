@@ -553,3 +553,6 @@ def test_lighter_guard_quotes_only_after_a_minute_of_basis_and_logs_fill_context
 
 def test_strategy_sees_the_lifecycle_min_rest_for_the_anti_flicker_hold():
     assert World().core._strategy_cfg()["t_min_rest_sec"] == CFG["lifecycle"]["t_min_rest_sec"]
+    cfg = {**CFG, "hedge": {**CFG["hedge"], "idle_sync_sec": 7.0}}
+    assert World(cfg).core.hedger.idle_sync_sec == 7.0
+    assert World().core.hedger.idle_sync_sec == 0.0  # absent (SPY schema): pull every step

@@ -151,7 +151,10 @@ class LighterHedgeVenue:
     def start_tasks(self, stop: asyncio.Event,
                     notify: Optional[Callable[[], None]] = None) -> List[asyncio.Task]:
         """Book and account streams; `notify` is only a wake-up hint for the live loop."""
-        return self.base.start_tasks(stop, notify or (lambda: None), live=True)
+        tasks = self.base.start_tasks(stop, notify or (lambda: None), live=True)
+        if self.base.orders_feed is not None:
+            self.base.orders_feed.on_trades = self._on_ws_trades
+        return tasks
 
     async def close(self) -> None:
         await self.base.close()
@@ -171,7 +174,20 @@ class LighterHedgeVenue:
         return self.base.px_round(px, round_up)
 
     def subscribe_fills(self, cb: Callable[[Fill], None]) -> None:
-        self._subs.append(cb)  # fills are pulled by REST; pushes only wake the live loop
+        self._subs.append(cb)  # WS trades: same trade_id and fields as REST (probed 2026-12-05)
+
+    def _on_ws_trades(self, raws: List[Dict[str, Any]]) -> None:
+        for t in raws:
+            if not self._ours(t):
+                continue
+            kind = str(t.get("type") or "").lower()
+            if kind == "liquidation":
+                self._liquidating = True
+            elif kind == SETTLEMENT:
+                self._settled = True
+            f = self._fill(t)
+            for cb in self._subs:
+                cb(f)
 
     async def place(self, req: OrderRequest) -> str:
         if req.qty <= 0:  # live 2026-11-20: a zero-size reduce-only IOC filled the whole position

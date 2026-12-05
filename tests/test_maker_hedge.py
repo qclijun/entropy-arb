@@ -217,3 +217,71 @@ def test_a_transport_error_still_waits_as_unknown():
     sim.set_top("SNDK", bid=999.9, ask=1000.1, notional=1e6, ts=1.0)
     run(h.step(0.5))
     assert len(sends(led)) == 1 and h.has_unknown    # may have reached the venue: no resend yet
+
+
+def test_idle_pull_is_throttled_and_a_hedge_never_waits_for_one():
+    # live 2026-12-05: a REST pull before every step drained the 1 req/s Lighter budget,
+    # so each hedge IOC queued ~1 s behind it
+    sim, led, _ = setup()
+    h = Hedger(sim, led, "SNDK", "t1", clock=lambda: sim.now, slip_bps=5.0,
+               unknown_window_sec=10.0, idle_sync_sec=10.0)
+    calls = []
+    real = sim.fetch_fills
+
+    async def counting(market, cursor):
+        calls.append((sim.now, len(sends(led))))
+        return await real(market, cursor)
+
+    sim.fetch_fills = counting
+    run(h.step(0.0))
+    run(h.step(0.0))
+    assert calls == [(0.0, 0)]                        # idle: one pull per window
+    sim.now = 1.0
+    run(h.step(0.5))
+    assert calls == [(0.0, 0), (1.0, 1)]             # sent first, pulled only to settle it
+    assert held(led) == 0.5
+    sim.now = 10.0
+    run(h.step(0.5))
+    assert len(calls) == 3                            # window elapsed: outside trades still seen
+
+
+def test_pushed_fills_settle_an_ioc_without_waiting_for_rest():
+    # live Lighter lists a taker trade on REST ~1.3 s late; its WS push carries the same trade
+    sim, led, _ = setup()
+    sim.taker_rest_delay = 5.0
+    h = Hedger(sim, led, "SNDK", "t1", clock=lambda: sim.now, slip_bps=5.0,
+               unknown_window_sec=10.0, idle_sync_sec=10.0, book_pushes=True)
+    pulls = []
+    real = sim.fetch_fills
+
+    async def counting(market, cursor):
+        pulls.append(sim.now)
+        return await real(market, cursor)
+
+    sim.fetch_fills = counting
+    run(h.step(0.0))                                   # idle pull at t=0
+    sim.now = 1.0
+    run(h.step(0.5))
+    run(h.step(0.8))                                   # settled: the next diff goes out at once
+    assert held(led) == 0.8 and len(sends(led)) == 2 and pulls == [0.0]
+    sim.now = 6.0
+    run(h.step(0.8))                                   # the REST copies arrive: no double count
+    sim.now = 12.0
+    run(h.step(0.8))
+    assert held(led) == 0.8 and len(pulls) == 2
+
+
+def test_a_missing_push_falls_back_to_rest_after_the_grace():
+    sim, led, _ = setup()
+    sim.taker_rest_delay = 0.5
+    h = Hedger(sim, led, "SNDK", "t1", clock=lambda: sim.now, slip_bps=5.0,
+               unknown_window_sec=10.0, idle_sync_sec=10.0, book_pushes=True)
+    sim._subs.clear()                                  # the push never comes
+    sim.now = 1.0
+    run(h.step(0.5))
+    sim.now = 1.6
+    run(h.step(0.5))
+    assert held(led) == 0.0                            # inside the grace: wait for the push
+    sim.now = 2.0
+    run(h.step(0.5))
+    assert held(led) == 0.5 and len(sends(led)) == 1   # REST booked it; never resent

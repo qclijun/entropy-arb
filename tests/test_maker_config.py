@@ -27,7 +27,7 @@ risk: {t_cool_sec: 60, ondo_push_gap_sec: 10, hedge_push_gap_sec: 5, n_err: 3,
 loss: {ondo_exit_bps: 15, hedge_exit_bps: 5}
 rate_limit: {ondo_per_sec: 30, lighter_per_sec: 10, pause_sec: 5}
 sim: {qty_step: 0.001, min_notional_usd: 10, price_tick: 0.01}
-hedge: {market: SNDK, slip_bps: 5, max_slip_bps: 25, push_confirm_sec: 10, unwind_slip_bps: 10}
+hedge: {market: SNDK, slip_bps: 5, max_slip_bps: 25, push_confirm_sec: 10, idle_sync_sec: 10, book_ws_fills: true, unwind_slip_bps: 10}
 sim_hedge: {qty_step: 0.0001, min_qty: 0.0035, min_notional_usd: 10, price_tick: 0.01,
             top_notional_usd: 500000}
 window: {start_offset_sec: 300, t_end_buffer_sec: 1800, min_weekly_budget_usd: 2500,

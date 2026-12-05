@@ -130,6 +130,8 @@ class Core:
             reconcile_on_lost=self._reduce_only_mode,
             dynamic_reduce_only=self._reduce_only_mode,
             max_slip_bps=cfg["hedge"].get("max_slip_bps"),  # SPY schema has none: mid +/- slip
+            idle_sync_sec=float(cfg["hedge"].get("idle_sync_sec", 0.0)),
+            book_pushes=bool(cfg["hedge"].get("book_ws_fills", False)),
         )
         self.unwinder = Hedger(venue, ledger, self.market, instance, clock,
                                cfg["hedge"]["unwind_slip_bps"], cfg["lifecycle"]["unknown_window_sec"],
