@@ -7,20 +7,24 @@ Subcommands:
   resume  Confirm stopped, check/ack latched risk before altering the config,
           restore quote.ahead_depth_min_usd, start the service, and confirm an
           accepted passive Ondo quote.
+  restart stop, then resume (skips resume's redundant position read).
 
   .venv/bin/python tools/maker_ctl.py stop [--disable-timer] [--timeout 180]
   .venv/bin/python tools/maker_ctl.py resume [--depth 1000] [--ack-risk] [--enable-timer]
+  .venv/bin/python tools/maker_ctl.py restart [--depth 1000] [--ack-risk] [--timeout 180]
 
 Exit codes:
   stop:   0 flat and stopped; 2 stopped with dust (< Lighter min notional);
           1 aborted, unhedged, or unexpected passive quote after restart.
   resume: 0 quoting (accepted passive Ondo order); 1 aborted;
           3 started cleanly, no accepted passive quote within --quote-timeout.
+  restart: stop's exit code if it is 1, else resume's.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import atexit
 from dataclasses import dataclass
 from enum import Enum
 import json
@@ -104,22 +108,6 @@ def restore_config_text(text: str, depth: float) -> Tuple[str, float]:
     old = depth_of(text)
     value = str(int(depth)) if float(depth).is_integer() else repr(depth)
     return DEPTH_LINE.sub(lambda m: f"{m.group(1)}{value}{m.group(3)}", text), old
-
-
-def committed_depth(config_path: str) -> Optional[float]:
-    """Read quote.ahead_depth_min_usd from git HEAD for config_path, or None."""
-    rel = os.path.relpath(os.path.abspath(config_path), os.path.abspath(ROOT))
-    try:
-        r = subprocess.run(["git", "-C", ROOT, "show", f"HEAD:{rel}"], capture_output=True, text=True)
-    except OSError:
-        return None
-    if r.returncode:
-        return None
-    try:
-        d = depth_of(r.stdout)
-    except ValueError:
-        return None
-    return d if 0 < d < NO_QUOTE_DEPTH else None
 
 
 def write_validated_config(config_path: str, new_text: str) -> None:
@@ -315,69 +303,96 @@ def count_rate_limited(log_text: str, venue: str = "ondo") -> Tuple[int, int]:
     return venue_cnt, total
 
 
-async def read_positions(target: Target, *,
-                         cancel: bool = False) -> Tuple[float, float, Optional[float]]:
-    import aiohttp
-    from dotenv import load_dotenv
-    from entropy_arb.maker.venue_lighter import LighterHedgeVenue
-    from entropy_arb.maker.venue_ondo import OndoVenue
+# Venue load() costs ~3.5s, so one loop + session + loaded venues serve every poll of the process.
+_loop: Optional[asyncio.AbstractEventLoop] = None
+_venues: Optional[Tuple[Any, Any, Any]] = None  # (aiohttp session, ondo, hedge)
 
-    load_dotenv(os.path.join(ROOT, ".env"))
-    async with aiohttp.ClientSession() as s:
+
+async def _open_venues(target: Target) -> Tuple[Any, Any, Any]:
+    global _venues
+    if _venues is None:
+        import aiohttp
+        from dotenv import load_dotenv
+        from entropy_arb.maker.venue_lighter import LighterHedgeVenue
+        from entropy_arb.maker.venue_ondo import OndoVenue
+
+        load_dotenv(os.path.join(ROOT, ".env"))
+        s = aiohttp.ClientSession()
         ondo = OndoVenue.from_env(target.maker_market, s, sandbox=False)
         hedge = LighterHedgeVenue.from_env(s, target.hedge_market)
+        _venues = (s, ondo, hedge)
+        await asyncio.gather(ondo.load(), hedge.load())
+    return _venues
+
+
+async def _close_venues() -> None:
+    global _venues
+    if _venues is not None:
+        s, _, hedge = _venues
+        _venues = None
         try:
-            await ondo.load()
-            await hedge.load()
-            if cancel:
-                await ondo.cancel_all(target.maker_market)
-            ondo_pos, hedge_pos = await asyncio.gather(
-                ondo.position(target.maker_market),
-                hedge.position(target.hedge_market),
-            )
-            ref_px: Optional[float] = None
-            if abs(ondo_pos + hedge_pos) >= 1e-9:
-                try:
-                    data = await hedge.base._get(
-                        "/api/v1/orderBookDetails",
-                        params={"market_id": hedge.base.market_id},
-                    )
-                    details = data.get("order_book_details") or []
-                    detail = next(
-                        (
-                            d
-                            for d in details
-                            if int(d.get("market_id", -1)) == hedge.base.market_id
-                            or d.get("symbol") == target.hedge_market
-                        ),
-                        None,
-                    )
-                    if detail and detail.get("last_trade_price"):
-                        px = float(detail["last_trade_price"])
-                        if px > 0:
-                            ref_px = px
-                except Exception:
-                    ref_px = None
-            if ref_px is None:
-                ref_px = target.ledger.last_fill_px((target.maker_market, target.hedge_market))
-            return ondo_pos, hedge_pos, ref_px
-        finally:
             await hedge.close()
+        finally:
+            await s.close()
+
+
+async def read_positions(target: Target, *,
+                         cancel: bool = False) -> Tuple[float, float, Optional[float]]:
+    _, ondo, hedge = await _open_venues(target)
+    if cancel:
+        await ondo.cancel_all(target.maker_market)
+    ondo_pos, hedge_pos = await asyncio.gather(
+        ondo.position(target.maker_market),
+        hedge.position(target.hedge_market),
+    )
+    ref_px: Optional[float] = None
+    if abs(ondo_pos + hedge_pos) >= 1e-9:
+        try:
+            data = await hedge.base._get(
+                "/api/v1/orderBookDetails",
+                params={"market_id": hedge.base.market_id},
+            )
+            details = data.get("order_book_details") or []
+            detail = next(
+                (
+                    d
+                    for d in details
+                    if int(d.get("market_id", -1)) == hedge.base.market_id
+                    or d.get("symbol") == target.hedge_market
+                ),
+                None,
+            )
+            if detail and detail.get("last_trade_price"):
+                px = float(detail["last_trade_price"])
+                if px > 0:
+                    ref_px = px
+        except Exception:
+            ref_px = None
+    if ref_px is None:
+        ref_px = target.ledger.last_fill_px((target.maker_market, target.hedge_market))
+    return ondo_pos, hedge_pos, ref_px
 
 
 def poll_positions(target: Target, *,
                    cancel: bool = False) -> Tuple[float, float, Optional[float]]:
+    global _loop
+    if _loop is None:
+        _loop = asyncio.new_event_loop()
+        atexit.register(_loop.close)  # atexit runs LIFO: venues close first
+        atexit.register(lambda: _loop.run_until_complete(_close_venues()))
     for attempt in range(3):
         try:
-            return asyncio.run(asyncio.wait_for(read_positions(target, cancel=cancel), 60))
-        except Exception as exc:  # network blips: retry, then give up loudly
+            return _loop.run_until_complete(
+                asyncio.wait_for(read_positions(target, cancel=cancel), 60))
+        except Exception as exc:  # network blips: retry on fresh venues, then give up loudly
             say(f"position read failed ({attempt + 1}/3): {exc!r}")
+            _loop.run_until_complete(_close_venues())
             time.sleep(3)
     raise SystemExit("ABORT: cannot read venue positions; service left as is")
 
 
 def wait_startup(led: ReadOnlyLedger, since: int, service: str, timeout: float,
-                 *, poll_sec: float = 2.0) -> int:
+                 *, poll_sec: float = 0.5) -> int:
     end = time.time() + timeout
     while time.time() < end:
         evs = led.events_after(since)
@@ -422,6 +437,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
     # 2. Decide whether to abort on HALT+open, leave active L2/L3 hedging, restart, or stop.
     run_seq: Optional[int] = None
     need_wait = False
+    fast = False
     if active and _has_halt(lat) and exp == Exposure.OPEN:
         raise SystemExit(
             f"ABORT: service active under HALT ({_format_latched(lat)}) with open exposure "
@@ -440,6 +456,10 @@ def cmd_stop(args: argparse.Namespace) -> int:
         say(f"latched risk active ({_format_latched(lat)}): keeping current process running to "
             "finish hedging (not restarting)")
         need_wait = True
+    elif active and exp == Exposure.FLAT:
+        # Fast path: SIGTERM cancels on shutdown; a fill racing the stop falls back below.
+        say("flat: stopping directly (no quiesced restart)")
+        fast = True
     elif active or exp == Exposure.OPEN:
         since = target.ledger.max_seq()
         sh("systemctl", "--user", "reset-failed", target.service)
@@ -504,6 +524,9 @@ def cmd_stop(args: argparse.Namespace) -> int:
     o, h, px = poll_positions(target, cancel=True)
     exp = classify_exposure(o, h, px, target.dust_usd)
     say(f"stopped; Ondo orders cancelled; ondo {o} lighter {h} net {o + h:+.6f} -> {exp.value}")
+    if fast and exp == Exposure.OPEN:
+        say("a fill raced the direct stop; hedging it with a quiesced start")
+        return cmd_stop(args)
     timer = sh("systemctl", "--user", "is-active", f"{target.service}.timer").stdout.strip()
     say(f"{target.service}.timer: {timer} (config stays quiesced; a timer start will not quote)")
 
@@ -537,19 +560,18 @@ def cmd_resume(args: argparse.Namespace) -> int:
 
     # 2. Load target read-only and prepare restored config in memory (do not write disk yet).
     target = load_target(args.config, args.service, args.dust_usd)
-    depth = args.depth if args.depth is not None else committed_depth(target.config_path)
-    if depth is None:
-        raise SystemExit("ABORT: no committed quoting depth found; pass --depth")
+    depth = args.depth
     with open(target.config_path) as f:
         original = f.read()
     restored_text, old = restore_config_text(original, depth)
     rollback_text = original
 
-    # 3. Read current positions before risk ack / start.
-    o, h, px = poll_positions(target)
-    exp = classify_exposure(o, h, px, target.dust_usd)
-    say(f"ondo {o} lighter {h} net {o + h:+.6f} -> {exp.value}"
-        + ("  (the service will hedge the gap on start)" if exp == Exposure.OPEN else ""))
+    # 3. Read current positions before risk ack / start (restart: stop just read them).
+    if args.cmd != "restart":
+        o, h, px = poll_positions(target)
+        exp = classify_exposure(o, h, px, target.dust_usd)
+        say(f"ondo {o} lighter {h} net {o + h:+.6f} -> {exp.value}"
+            + ("  (the service will hedge the gap on start)" if exp == Exposure.OPEN else ""))
 
     # 4. Check/ack latched risk while config on disk is quiesced.
     lat = target.ledger.latched_risk()
@@ -618,7 +640,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
             break
         if time.time() >= end:
             break
-        time.sleep(5)
+        time.sleep(1)
 
     # 9. Report Ondo and total rate_limited counts.
     rl = sh("journalctl", "--user", "-u", target.service, "--since", started, "--no-pager", "-o", "cat")
@@ -644,6 +666,11 @@ def cmd_resume(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_restart(args: argparse.Namespace) -> int:
+    rc = cmd_stop(args)
+    return rc if rc == 1 else cmd_resume(args)
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--config", default=os.path.join(ROOT, "live", "config-maker.yaml"))
@@ -655,25 +682,32 @@ def build_parser() -> argparse.ArgumentParser:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("stop", parents=[common],
+    stop_opts = argparse.ArgumentParser(add_help=False)
+    stop_opts.add_argument("--timeout", type=float, default=180.0,
+                           help="seconds to wait for a flat book")
+    resume_opts = argparse.ArgumentParser(add_help=False)
+    resume_opts.add_argument("--depth", type=float, default=1000.0,
+                             help="ahead_depth_min_usd to restore")
+    resume_opts.add_argument("--ack-risk", action="store_true",
+                             help="acknowledge a latched L2/L3/HALT first")
+    resume_opts.add_argument("--quote-timeout", type=float, default=240.0,
+                             help="seconds to wait for the first accepted passive quote")
+
+    s = sub.add_parser("stop", parents=[common, stop_opts],
                        help="quiesce quoting, let open fills hedge flat, then stop service")
-    s.add_argument("--timeout", type=float, default=180.0,
-                   help="seconds to wait for a flat book")
     s.add_argument("--disable-timer", action="store_true",
                    help="also disable <service>.timer")
     s.set_defaults(func=cmd_stop)
 
-    r = sub.add_parser("resume", parents=[common],
+    r = sub.add_parser("resume", parents=[common, resume_opts],
                        help="restore quoting depth, start service, confirm accepted Ondo quote")
-    r.add_argument("--depth", type=float,
-                   help="ahead_depth_min_usd to restore (default: git HEAD)")
-    r.add_argument("--ack-risk", action="store_true",
-                   help="acknowledge a latched L2/L3/HALT first")
-    r.add_argument("--quote-timeout", type=float, default=240.0,
-                   help="seconds to wait for the first accepted passive quote")
     r.add_argument("--enable-timer", action="store_true",
                    help="also enable <service>.timer after startup")
     r.set_defaults(func=cmd_resume)
+
+    rs = sub.add_parser("restart", parents=[common, stop_opts, resume_opts],
+                        help="stop, then resume")
+    rs.set_defaults(func=cmd_restart, disable_timer=False, enable_timer=False)
     return p
 
 

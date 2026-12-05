@@ -211,7 +211,7 @@ def test_stop_fails_nonzero_when_unexpected_quotes_occur_after_restart(tmp_path,
 
     def fake_pos(_t, cancel=False):
         cancel_calls.append(cancel)
-        return (0.0, 0.0, 100.0)
+        return (0.5, 0.0, 100.0) if len(cancel_calls) == 1 else (0.0, 0.0, 100.0)
 
     monkeypatch.setattr(ctl, "sh", fake_sh)
     monkeypatch.setattr(ctl, "service_state",
@@ -288,8 +288,13 @@ def test_cli_subcommands_parse_stop_and_resume():
     s = p.parse_args(["stop", "--disable-timer", "--timeout", "60"])
     assert s.cmd == "stop" and s.disable_timer is True and s.timeout == 60.0
 
-    r = p.parse_args(["resume", "--depth", "1000", "--ack-risk", "--enable-timer"])
-    assert r.cmd == "resume" and r.depth == 1000.0 and r.ack_risk is True and r.enable_timer is True
+    r = p.parse_args(["resume", "--depth", "1500", "--ack-risk", "--enable-timer"])
+    assert r.cmd == "resume" and r.depth == 1500.0 and r.ack_risk is True and r.enable_timer is True
+    assert p.parse_args(["resume"]).depth == 1000.0
+
+    rs = p.parse_args(["restart", "--timeout", "60", "--ack-risk"])
+    assert rs.cmd == "restart" and rs.depth == 1000.0 and rs.timeout == 60.0 and rs.ack_risk is True
+    assert rs.disable_timer is False and rs.enable_timer is False
 
     with pytest.raises(SystemExit):
         p.parse_args([])
@@ -487,7 +492,9 @@ def test_stop_detects_unexpected_quotes_logged_during_shutdown(tmp_path, monkeyp
     monkeypatch.setattr(ctl, "sh", fake_sh)
     monkeypatch.setattr(ctl, "service_state",
                         lambda _svc: {"ActiveState": "active", "SubState": "running", "NRestarts": "0"})
-    monkeypatch.setattr(ctl, "poll_positions", lambda _t, cancel=False: (0.0, 0.0, 100.0))
+    pos = iter([(0.5, 0.0, 100.0)])  # open first so stop takes the quiesced-restart path
+    monkeypatch.setattr(ctl, "poll_positions",
+                        lambda _t, cancel=False: next(pos, (0.0, 0.0, 100.0)))
     monkeypatch.setattr(ctl.time, "sleep", lambda _s: None)
 
     args = ctl.build_parser().parse_args(["stop", "--config", str(cfg)])
@@ -547,3 +554,79 @@ def test_write_validated_config_restores_original_on_invalid_config(tmp_path):
     with pytest.raises(SystemExit, match="config invalid"):
         ctl.write_validated_config(str(cfg), "quote:\n  size_usd: 10\n")
     assert cfg.read_text() == orig_bytes
+
+
+def _stop_fast_path_env(tmp_path, monkeypatch, positions):
+    db_path = tmp_path / "fp.db"
+    Ledger(str(db_path)).close()
+    cfg = _make_valid_cfg(tmp_path, db_path, depth=1000)
+    calls = []
+    state = {"active": True}
+
+    def fake_sh(*cmd):
+        calls.append(cmd[2] if cmd[0] == "systemctl" else cmd[0])
+        if cmd[:3] == ("systemctl", "--user", "stop"):
+            state["active"] = False
+        elif cmd[:3] == ("systemctl", "--user", "restart"):
+            state["active"] = True
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    pos = iter(positions)
+    monkeypatch.setattr(ctl, "sh", fake_sh)
+    monkeypatch.setattr(ctl, "service_state", lambda _svc: (
+        {"ActiveState": "active", "SubState": "running", "NRestarts": "0"} if state["active"]
+        else {"ActiveState": "inactive", "SubState": "dead", "NRestarts": "0"}))
+    monkeypatch.setattr(ctl, "poll_positions", lambda _t, cancel=False: next(pos))
+    monkeypatch.setattr(ctl, "wait_startup", lambda *a, **k: 1)
+    monkeypatch.setattr(ctl.time, "sleep", lambda _s: None)
+    return cfg, calls
+
+
+def test_stop_flat_active_stops_directly_without_quiesced_restart(tmp_path, monkeypatch):
+    cfg, calls = _stop_fast_path_env(tmp_path, monkeypatch, [(0.0, 0.0, 100.0)] * 2)
+    args = ctl.build_parser().parse_args(["stop", "--config", str(cfg)])
+    assert ctl.cmd_stop(args) == 0
+    assert "restart" not in calls and calls.count("stop") == 1
+    assert ctl.depth_of(cfg.read_text()) == ctl.NO_QUOTE_DEPTH
+
+
+def test_stop_fast_path_falls_back_to_quiesced_hedge_when_fill_races_stop(tmp_path, monkeypatch):
+    # flat -> (direct stop) open -> recursive stop: open read, quiesced restart, 2 flat, final flat
+    positions = [(0.0, 0.0, 100.0), (0.5, 0.0, 100.0), (0.5, 0.0, 100.0)] + [(0.0, 0.0, 100.0)] * 3
+    cfg, calls = _stop_fast_path_env(tmp_path, monkeypatch, positions)
+    args = ctl.build_parser().parse_args(["stop", "--config", str(cfg)])
+    assert ctl.cmd_stop(args) == 0
+    assert calls.count("restart") == 1 and calls.count("stop") == 2
+
+
+def test_restart_skips_resume_when_stop_fails_and_resume_skips_position_read(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ctl, "cmd_stop", lambda a: 1)
+    monkeypatch.setattr(ctl, "cmd_resume", lambda a: seen.append("resume") or 0)
+    assert ctl.main(["restart"]) == 1 and seen == []
+    monkeypatch.setattr(ctl, "cmd_stop", lambda a: 2)  # dust is fine to resume over
+    assert ctl.main(["restart"]) == 0 and seen == ["resume"]
+
+
+def test_restart_resume_does_not_reread_positions(tmp_path, monkeypatch):
+    db_path = tmp_path / "rr.db"
+    Ledger(str(db_path)).close()
+    cfg = _make_valid_cfg(tmp_path, db_path, depth=ctl.NO_QUOTE_DEPTH)
+    started = []
+    monkeypatch.setattr(ctl, "sh", lambda *cmd: started.append(cmd[:3]) or
+                        subprocess.CompletedProcess(cmd, 0, "", ""))
+    monkeypatch.setattr(ctl, "service_state", lambda _svc: (
+        {"ActiveState": "active", "SubState": "running", "NRestarts": "0"}
+        if ("systemctl", "--user", "start") in started
+        else {"ActiveState": "inactive", "SubState": "dead", "NRestarts": "0"}))
+    monkeypatch.setattr(ctl, "wait_startup", lambda *a, **k: 1)
+    monkeypatch.setattr(ctl.ReadOnlyLedger, "accepted_passive_quotes_after",
+                        lambda self, seq, market, hedge_venue="lighter": [10])
+
+    def no_poll(*_a, **_k):
+        raise AssertionError("restart's resume must not re-read positions")
+
+    monkeypatch.setattr(ctl, "poll_positions", no_poll)
+    args = ctl.build_parser().parse_args(["restart", "--config", str(cfg)])
+    assert ctl.cmd_resume(args) == 0
+    assert ctl.depth_of(cfg.read_text()) == 1000.0
