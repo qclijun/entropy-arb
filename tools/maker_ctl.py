@@ -7,11 +7,12 @@ Subcommands:
   resume  Confirm stopped, check/ack latched risk before altering the config,
           restore quote.ahead_depth_min_usd, start the service, and confirm an
           accepted passive Ondo quote.
-  restart stop, then resume (skips resume's redundant position read).
+  restart stop, then resume at the depth stop quiesced (else 1000); skips resume's
+          redundant position read.
 
   .venv/bin/python tools/maker_ctl.py stop [--disable-timer] [--timeout 180]
   .venv/bin/python tools/maker_ctl.py resume [--depth 1000] [--ack-risk] [--enable-timer]
-  .venv/bin/python tools/maker_ctl.py restart [--depth 1000] [--ack-risk] [--timeout 180]
+  .venv/bin/python tools/maker_ctl.py restart [--depth D] [--ack-risk] [--timeout 180]
 
 Exit codes:
   stop:   0 flat and stopped; 2 stopped with dust (< Lighter min notional);
@@ -305,7 +306,7 @@ def count_rate_limited(log_text: str, venue: str = "ondo") -> Tuple[int, int]:
 
 # Venue load() costs ~3.5s, so one loop + session + loaded venues serve every poll of the process.
 _loop: Optional[asyncio.AbstractEventLoop] = None
-_venues: Optional[Tuple[Any, Any, Any]] = None  # (aiohttp session, ondo, hedge)
+_venues: Optional[Tuple[Any, Any, Any]] = None  # (aiohttp session, ondo, hedge); one target per process
 
 
 async def _open_venues(target: Target) -> Tuple[Any, Any, Any]:
@@ -373,20 +374,28 @@ async def read_positions(target: Target, *,
     return ondo_pos, hedge_pos, ref_px
 
 
+def _close_venues_quietly(timeout: float) -> None:
+    assert _loop is not None
+    try:
+        _loop.run_until_complete(asyncio.wait_for(_close_venues(), timeout))
+    except Exception as exc:  # a failed close must not mask the retry or hang exit
+        say(f"venue close failed: {exc!r}")
+
+
 def poll_positions(target: Target, *,
                    cancel: bool = False) -> Tuple[float, float, Optional[float]]:
     global _loop
     if _loop is None:
         _loop = asyncio.new_event_loop()
         atexit.register(_loop.close)  # atexit runs LIFO: venues close first
-        atexit.register(lambda: _loop.run_until_complete(_close_venues()))
+        atexit.register(_close_venues_quietly, 10)
     for attempt in range(3):
         try:
             return _loop.run_until_complete(
                 asyncio.wait_for(read_positions(target, cancel=cancel), 60))
         except Exception as exc:  # network blips: retry on fresh venues, then give up loudly
             say(f"position read failed ({attempt + 1}/3): {exc!r}")
-            _loop.run_until_complete(_close_venues())
+            _close_venues_quietly(5)
             time.sleep(3)
     raise SystemExit("ABORT: cannot read venue positions; service left as is")
 
@@ -411,6 +420,11 @@ def wait_startup(led: ReadOnlyLedger, since: int, service: str, timeout: float,
 
 
 def cmd_stop(args: argparse.Namespace) -> int:
+    return _stop(args)[0]
+
+
+def _stop(args: argparse.Namespace) -> Tuple[int, Optional[float]]:
+    """Return (exit code, ahead_depth_min_usd this call quiesced or None if already quiesced)."""
     target = load_target(args.config, args.service, args.dust_usd)
     st = service_state(target.service)
     active = is_service_healthy(st)
@@ -437,7 +451,6 @@ def cmd_stop(args: argparse.Namespace) -> int:
     # 2. Decide whether to abort on HALT+open, leave active L2/L3 hedging, restart, or stop.
     run_seq: Optional[int] = None
     need_wait = False
-    fast = False
     if active and _has_halt(lat) and exp == Exposure.OPEN:
         raise SystemExit(
             f"ABORT: service active under HALT ({_format_latched(lat)}) with open exposure "
@@ -456,10 +469,6 @@ def cmd_stop(args: argparse.Namespace) -> int:
         say(f"latched risk active ({_format_latched(lat)}): keeping current process running to "
             "finish hedging (not restarting)")
         need_wait = True
-    elif active and exp == Exposure.FLAT:
-        # Fast path: SIGTERM cancels on shutdown; a fill racing the stop falls back below.
-        say("flat: stopping directly (no quiesced restart)")
-        fast = True
     elif active or exp == Exposure.OPEN:
         since = target.ledger.max_seq()
         sh("systemctl", "--user", "reset-failed", target.service)
@@ -524,22 +533,19 @@ def cmd_stop(args: argparse.Namespace) -> int:
     o, h, px = poll_positions(target, cancel=True)
     exp = classify_exposure(o, h, px, target.dust_usd)
     say(f"stopped; Ondo orders cancelled; ondo {o} lighter {h} net {o + h:+.6f} -> {exp.value}")
-    if fast and exp == Exposure.OPEN:
-        say("a fill raced the direct stop; hedging it with a quiesced start")
-        return cmd_stop(args)
     timer = sh("systemctl", "--user", "is-active", f"{target.service}.timer").stdout.strip()
     say(f"{target.service}.timer: {timer} (config stays quiesced; a timer start will not quote)")
 
     if exp == Exposure.OPEN:
         print("UNHEDGED: hedge by hand or start the service quiesced again", file=sys.stderr)
-        return 1
+        return 1, old
     if unexpected_quotes:
         print(
             f"ERROR: unexpected passive Ondo place intents seq {unexpected_quotes[:5]}",
             file=sys.stderr,
         )
-        return 1
-    return 2 if exp == Exposure.DUST else 0
+        return 1, old
+    return (2 if exp == Exposure.DUST else 0), old
 
 
 def _rollback_resume(target: Target, rollback_text: str, restored_text: str) -> None:
@@ -550,6 +556,10 @@ def _rollback_resume(target: Target, rollback_text: str, restored_text: str) -> 
 
 
 def cmd_resume(args: argparse.Namespace) -> int:
+    return _resume(args, args.depth)
+
+
+def _resume(args: argparse.Namespace, depth: float, *, read_positions: bool = True) -> int:
     # 1. Service must be stopped (allowlist rejects active, transitional, auto-restart, unknown).
     st = service_state(args.service)
     if not is_service_stopped(st):
@@ -560,14 +570,13 @@ def cmd_resume(args: argparse.Namespace) -> int:
 
     # 2. Load target read-only and prepare restored config in memory (do not write disk yet).
     target = load_target(args.config, args.service, args.dust_usd)
-    depth = args.depth
     with open(target.config_path) as f:
         original = f.read()
     restored_text, old = restore_config_text(original, depth)
     rollback_text = original
 
     # 3. Read current positions before risk ack / start (restart: stop just read them).
-    if args.cmd != "restart":
+    if read_positions:
         o, h, px = poll_positions(target)
         exp = classify_exposure(o, h, px, target.dust_usd)
         say(f"ondo {o} lighter {h} net {o + h:+.6f} -> {exp.value}"
@@ -667,8 +676,11 @@ def cmd_resume(args: argparse.Namespace) -> int:
 
 
 def cmd_restart(args: argparse.Namespace) -> int:
-    rc = cmd_stop(args)
-    return rc if rc == 1 else cmd_resume(args)
+    rc, quiesced = _stop(args)
+    if rc == 1:
+        return rc
+    depth = args.depth if args.depth is not None else (quiesced or 1000.0)
+    return _resume(args, depth, read_positions=False)  # stop's final read just ran
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -686,8 +698,6 @@ def build_parser() -> argparse.ArgumentParser:
     stop_opts.add_argument("--timeout", type=float, default=180.0,
                            help="seconds to wait for a flat book")
     resume_opts = argparse.ArgumentParser(add_help=False)
-    resume_opts.add_argument("--depth", type=float, default=1000.0,
-                             help="ahead_depth_min_usd to restore")
     resume_opts.add_argument("--ack-risk", action="store_true",
                              help="acknowledge a latched L2/L3/HALT first")
     resume_opts.add_argument("--quote-timeout", type=float, default=240.0,
@@ -701,12 +711,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     r = sub.add_parser("resume", parents=[common, resume_opts],
                        help="restore quoting depth, start service, confirm accepted Ondo quote")
+    r.add_argument("--depth", type=float, default=1000.0,
+                   help="ahead_depth_min_usd to restore")
     r.add_argument("--enable-timer", action="store_true",
                    help="also enable <service>.timer after startup")
     r.set_defaults(func=cmd_resume)
 
     rs = sub.add_parser("restart", parents=[common, stop_opts, resume_opts],
                         help="stop, then resume")
+    rs.add_argument("--depth", type=float,
+                    help="ahead_depth_min_usd to restore (default: the depth stop quiesced, else 1000)")
     rs.set_defaults(func=cmd_restart, disable_timer=False, enable_timer=False)
     return p
 
