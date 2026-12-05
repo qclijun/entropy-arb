@@ -237,6 +237,30 @@ def test_a_failing_step_is_reported_and_the_loop_continues():
     assert seen == [(1, "venue blip"), (2, "venue blip"), (3, "venue blip")]
 
 
+def test_step_alert_waits_for_a_second_failure_and_third_still_cancels(cfg):
+    now = at(20, 5)
+    ondo, hedge = sims(cfg, now)
+    weekend = weekend_for(now, cfg["window"])
+    alerts = []
+
+    async def fail_step(self):
+        raise RuntimeError("venue blip")
+
+    original = runner.Core.step
+    ledger = Ledger(":memory:")
+    runner.Core.step = fail_step
+    try:
+        code = run(runner.run_process(cfg, "hash", ondo, hedge, weekend=weekend,
+                                      schedule=schedule(weekend.open_ts), alert=capture(alerts),
+                                      clock=lambda: now, tick_sec=0.01, max_steps=3, ledger=ledger))
+    finally:
+        runner.Core.step = original
+    assert code == 0
+    assert len(alerts) == 1 and "2 consecutive step" in alerts[0]
+    assert any(e.get("reason") == "step_errors" for e in ledger.events("cancel_all"))
+    assert ondo.open_orders(MARKET) == []
+
+
 def test_zero_ahead_depth_and_zero_venue_impact_refuses_startup(cfg):
     now = at(20, 5)
     ondo, hedge = sims(cfg, now)

@@ -41,6 +41,7 @@ SANDBOX_BASE = "https://api.ondoperps-sandbox.xyz"
 SANDBOX_WS = "wss://api.ondoperps-sandbox.xyz/ws"
 PROD_BASE = "https://api.ondoperps.xyz"
 PROD_WS = "wss://api.ondoperps.xyz/ws"
+QUERY_TIMEOUT_SEC = 10.0   # read-only pulls tolerate a blip; order mutations stay at 5s
 log = logging.getLogger(__name__)
 
 
@@ -170,7 +171,8 @@ class AiohttpTransport:
                        body: bytes) -> Tuple[int, Dict[str, Any]]:
         async with self.session.request(method, self.base_url + path, headers=headers,
                                         data=body or None,
-                                        timeout=aiohttp.ClientTimeout(total=self.timeout)) as r:
+                                        timeout=aiohttp.ClientTimeout(
+                                            total=QUERY_TIMEOUT_SEC if method == "GET" else self.timeout)) as r:
             try:
                 data = await r.json(content_type=None)
             except Exception:

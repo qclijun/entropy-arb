@@ -76,6 +76,7 @@ PASSIVE_PULL_SEC = 1.0      # Ondo REST fill pull when no push is waiting (live 
 PRE_OPEN_WAIT_SEC = 30.0    # idle until just before the window; no per-second polling
 LIMIT_RETRIES = 5           # a persistent 429 becomes a step error the loop can recover from
 STEP_ERRORS_BEFORE_CANCEL = 3
+STEP_ERRORS_BEFORE_ALERT = 2  # a single venue blip should not page the operator
 Alert = Optional[Callable[[str], Awaitable[None]]]
 
 
@@ -248,7 +249,7 @@ async def run_process(cfg: Dict[str, Any], cfg_hash: str, ondo: Venue, lighter: 
     tasks = list(ondo.start_tasks(stop, _on_book_notify)) + list(lighter.start_tasks(stop, _on_book_notify))
 
     async def on_step_error(count: int, exc: Exception) -> None:
-        if count == 1 or count % 10 == 0:
+        if count == STEP_ERRORS_BEFORE_ALERT or count % 10 == 0:
             await _alert_or_log(alert, f"[step] {instance} {market}: {count} consecutive step "
                                        f"failure(s): {exc}")
         if count == STEP_ERRORS_BEFORE_CANCEL:

@@ -156,6 +156,27 @@ def test_transport_timeout_is_unknown():
     assert asyncio.run(v.place(order_req())) == UNKNOWN
 
 
+def test_rest_queries_get_a_longer_timeout_than_orders():
+    class Session:
+        def __init__(self):
+            self.timeouts = []
+
+        def request(self, method, url, **kwargs):
+            self.timeouts.append(kwargs["timeout"].total)
+            raise asyncio.TimeoutError
+
+    async def check():
+        session = Session()
+        rest = OndoRest(OndoCredentials("key", "secret"), session=session)
+        for call in (lambda: rest.get_fills(MARKET), lambda: rest.get_order("c1"),
+                     lambda: rest.create_order({"market": MARKET})):
+            with pytest.raises(Exception):
+                await call()
+        assert session.timeouts == [10.0, 10.0, 5.0]
+
+    asyncio.run(check())
+
+
 def test_rate_limit_returns_the_contract_code():
     v, _ = venue((429, {"success": False, "error": "slow down"}))
     assert asyncio.run(v.place(order_req())) == RATE_LIMITED
