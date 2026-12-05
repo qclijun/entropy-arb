@@ -55,7 +55,7 @@ sim:
   price_tick: 0.01
 hedge:
   market: SNDK
-  slip_bps: 2                     # 对冲 IOC 限价 = Lighter 对手价 ± 2 bps（2026-11-28 改，原 mid ± 5）
+  slip_bps: 8                     # 对冲 IOC 限价 = Lighter 对手价 ± 8 bps（2026-12-05 首个实盘周末 2 bps 在快行情连续 0 成交触发 L2 后改；11-28 前为 mid ± 5）
   max_slip_bps: 25                # 封顶 mid ± 25 bps，防过期 / 异常盘口
   push_confirm_sec: 10
   unwind_slip_bps: 10

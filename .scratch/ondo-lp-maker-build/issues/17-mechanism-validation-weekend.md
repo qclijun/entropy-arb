@@ -94,3 +94,6 @@
 - 本周（第 6 周）核对：Ondo SNDK 最小价格变动已回到 0.01（约 1 bps）；Lighter 主网 key 可用（market 11649）；`ondo-maker.timer` 仍是 disabled。
 - 第 6 周合格市场核对（官方规则文档 https://docs.ondoperps.xyz/usdc-rewards-program.md，2026-12-04 08:16 UTC 更新）：SNDK-USD.P 在列，共 20 个合格市场，与配置 `eligible_count: 20` 一致，单市场预算 6,250 USDC。
 - 资格核对改为人工（2026-12-05，用户决定）：`runner.py` 新增 `--skip-eligibility`，跳过奖励时间表与合格名单核对（启动清场、对账、保证金检查不变）；`ondo-maker.service` 的 ExecStart 已加上该参数。每周开窗前由用户在官方规则文档核对 SNDK 是否在合格名单。
+- 首个实盘周末启动（2026-12-05 00:52 CST）：两所各约 $200 入金后打开 `ondo-maker.timer`，因补跑错过的触发立即拉起 service；启动清场、对账、保证金检查通过，开窗 01:05 UTC（周五 20:05 ET）→ 周一 16:00 ET 收盘退出。
+- **首个窗口 L2（2026-12-05 09:06 CST）**：开窗 35 s 内 SNDK 跌约 25 bps，买侧连续成交 3 笔（4.583 SNDK ≈ $450，到持仓上限）。对冲 IOC 限价为 Lighter 对手价 −2 bps，下单往返 1.3–2 s，hedge-2/3/4 连续 0 成交；未对冲 $299 超过 $75 并持续 10 s → L2 撤单，3 s 后 hedge-5 补齐。锁定亏损约 $0.58（对冲滑点 + Ondo 手续费）。
+- 处理：`hedge.slip_bps` 2 → 8；用户 09:39 用 `--ack-risk --max-steps 1` 确认 L2 后由 systemd 重启，配置哈希 2f02785e 生效，持仓在上限，只挂卖侧（减仓侧）。
