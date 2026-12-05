@@ -160,7 +160,7 @@ L3 平仓目标量：两所都能交易时为 0；Lighter 不可用时取 −(Li
 | 死人开关 | 心跳间隔 / 超时 | Ondo 撤全部挂单 | 5 s / 15 s |
 | 对冲失败 | 未对冲 > `unhedged_alarm_usd` 持续 `T_hedge_timeout` | L2 | $1k / 10 s |
 | 对冲失败持续 | 进入 L2 后 `T_force` 仍 > $1k | L3（匹配 Lighter） | 5 min |
-| 剧烈波动 | Ondo 或 Lighter 1 分钟 mid 变动 > `vol_1m_bps` | L1 该市场 | 50 bps；`T_cool` 5 min |
+| 剧烈波动 | Ondo 或 Lighter 1 分钟 mid 变动 > `vol_1m_bps` | L1 该市场 | 50 bps；`T_cool` 120 s（2026-12-05 用户改，原 5 min） |
 | 基差异常 | Ondo−Lighter 基差偏离 60 分钟滚动中位 > `basis_dev_bps` | L1 该市场 | 40 bps；`T_cool` 5 min |
 | 周亏损 | 本周净交易损失 > `weekly_loss_usd` | L2，本周不再挂，下周人工确认后恢复 | $100 |
 | 累计亏损 | 实盘起累计净交易损失 > `total_loss_usd` | L2 并停用策略，复盘 | $300 |
@@ -251,7 +251,7 @@ L3 平仓目标量：两所都能交易时为 0；Lighter 不可用时取 −(Li
 | `T_stale_book` / `T_cool` | 5 s / 60 s | 08 |
 | `N_err` | 3 | 08 |
 | 死人开关心跳 / 超时 | 5 s / 15 s | 08 |
-| `vol_1m_bps` / `T_cool` | 50 bps / 5 min | 08 |
+| `vol_1m_bps` / `T_cool` | 50 bps / 120 s（2026-12-05 用户改） | 08 |
 | `basis_dev_bps` / `T_cool` | 40 bps / 5 min | 08 |
 | `weekly_loss_usd` | $100（机制验证阶段 $40） | 08、10 |
 | `total_loss_usd` | $300 | 08、10 |

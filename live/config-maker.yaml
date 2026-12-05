@@ -36,7 +36,7 @@ risk:                             # 规格 6.3 / 7.2，按每侧 $500 资金等�
   unhedged_alarm_usd: 15         # 介于 Lighter 最小单 $10（对冲死区）与单笔 $20 之间；随 pos_cap_usd 缩容
   t_hedge_timeout_sec: 10
   vol_1m_bps: 50
-  vol_cool_sec: 300
+  vol_cool_sec: 120               # 2026-12-05 用户定：5 min → 120 s
   basis_dev_bps: 40
   basis_window_sec: 3600
   basis_cool_sec: 300

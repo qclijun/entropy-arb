@@ -173,12 +173,14 @@ def test_l1_stale_book_pauses_quotes_keeps_hedging_and_cools_down():
     (ev,) = w.ledger.events("risk_level")
     assert ev["value"] == 10.0 and ev["threshold"] == 5.0
     assert w.ondo.open_orders(M) == [] and w.booked("lighter", H) == -0.1   # still hedged
-    assert w.alerts == []                         # L1 is not pushed
+    assert len(w.alerts) == 1 and "[L1]" in w.alerts[0] and "stale_book" in w.alerts[0]
     w.step(11.0)
     w.step(70.0)
     assert w.ondo.open_orders(M) == []            # 59 s clean < T_cool
     w.step(72.0)
     assert w.risk()[-1] == ("stale_book", "L1", False) and len(w.ondo.open_orders(M)) == 2
+    w.step(90.0, depth=False)                     # flaps again 82 s after the push
+    assert w.risk()[-1] == ("stale_book", "L1", True) and len(w.alerts) == 1   # throttled
 
 
 def test_l2_cancels_the_account_alerts_keeps_hedging_and_latches():

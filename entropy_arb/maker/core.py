@@ -24,7 +24,8 @@ keep hedging. L3 adds a close target for the passive venue, worked by a
 reduce-only IOC executor before the hedge, which then follows it: 0 when the
 hedge venue is tradable, else -(hedge venue booked position) so the hedged part
 never turns into a naked reverse position. HALT cancels once and then sends
-nothing, hedges included. Level changes go to the ledger with their trigger value; L2 and above are alerted.
+nothing, hedges included. Level changes go to the ledger with their trigger value; L2 and above are alerted,
+L1 activations too (at most once per trigger per 10 min).
 
 Weekend window (spec 4), when given: quote only between its open and close.
 At the close cancel everything, then confirm all orders terminal, a clean
@@ -57,6 +58,8 @@ from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.lifecycle import CANCEL_PENDING, LIVE, PARTIAL, Lifecycle
 from entropy_arb.maker.loss import Leg, Loss, LossTracker
 from entropy_arb.maker.risk import HALT, L1, L2, L3, NAMES, Change, Observation, RiskGate
+
+L1_ALERT_GAP_SEC = 600.0
 from entropy_arb.maker.strategy import Desired, Snapshot, _others, book_stale, decide, decide_unwind
 from entropy_arb.maker.venue import Fill, Venue, VenueError
 from entropy_arb.maker.corporate import SETTLEMENT, CorporateWatch
@@ -186,6 +189,7 @@ class Core:
         ), start_offset, period=eff_period, campaign_id=eff_campaign)
         self._disabled_logged = bool(ledger.events("strategy_disabled"))
         self._alert = alert
+        self._l1_sent_at: Dict[str, float] = {}   # trigger -> last L1 push ts
         self._reconciled_at: Optional[float] = None
         self._margin: Dict[str, float] = {}
         self._cancelled_at_level = 0  # highest level whose account-wide cancel was sent
@@ -877,7 +881,11 @@ class Core:
             self.ledger.append("risk_level", ts=c.ts, market=self.market, trigger=c.trigger,
                                level=NAMES[c.level], active=c.active, value=c.value,
                                threshold=c.threshold, gate_level=NAMES[self.gate.level])
-            if c.active and (c.level >= L2 or (self._reduce_only_mode and c.trigger == "weekly_loss")):
+            # L1 (vol/basis) can flap: push its activation at most once per trigger per L1_ALERT_GAP_SEC
+            l1 = c.active and c.level == L1 and c.ts - self._l1_sent_at.get(c.trigger, -1e18) >= L1_ALERT_GAP_SEC
+            if l1:
+                self._l1_sent_at[c.trigger] = c.ts
+            if l1 or c.active and (c.level >= L2 or (self._reduce_only_mode and c.trigger == "weekly_loss")):
                 await self._send(f"[{NAMES[c.level]}] {self.cfg['maker']['instance']} {self.market}: "
                                  f"{c.trigger} = {c.value:g} (limit {c.threshold:g})", c.ts)
 
