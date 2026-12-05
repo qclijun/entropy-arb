@@ -138,3 +138,13 @@ def test_stage2_optional_keys_default_cleanly_validate_and_scale():
     if os.path.exists(live_cfg):
         live, _ = load_maker_config(live_cfg)
         assert live["quote"]["fair_center"] is False and live["hedge"]["band_usd"] == 0.0
+
+
+def test_lighter_burst_defaults_to_one_seconds_worth_and_must_be_at_least_one():
+    cfg, _ = load_maker_config(write(GOOD))
+    assert cfg["rate_limit"]["lighter_burst"] == 10
+    rl = "rate_limit: {ondo_per_sec: 30, lighter_per_sec: 10, pause_sec: 5}"
+    cfg, _ = load_maker_config(write(GOOD.replace(rl, rl[:-1] + ", lighter_burst: 8}")))
+    assert cfg["rate_limit"]["lighter_burst"] == 8
+    with pytest.raises(ConfigError, match="lighter_burst"):
+        load_maker_config(write(GOOD.replace(rl, rl[:-1] + ", lighter_burst: 0.5}")))

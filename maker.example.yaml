@@ -50,6 +50,7 @@ loss:                      # spec 6.3: exit-marked P&L; rewards are never netted
 rate_limit:                # live adapters only; the replay calls the simulator directly
   ondo_per_sec: 30         # spec: 30/s, tune on real 429s
   lighter_per_sec: 10      # Lighter Standard 60/min (1/s), Plus 24k weighted/min (trades=200w, accountOrders=100w); tune down for live
+  # lighter_burst: 10      # optional, default one second's worth; any 60 s admits burst + 60 * per_sec calls
   pause_sec: 5             # pause the whole venue after a 429
 sim:                       # simulated venue market metadata
   qty_step: 0.001

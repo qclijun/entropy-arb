@@ -91,7 +91,8 @@ def build_core(cfg: Dict[str, Any], ondo: Venue, lighter: Venue, ledger: Ledger,
     passive = RateLimitedVenue(ondo, limit["ondo_per_sec"], limit["pause_sec"], _log_rate_limit,
                                max_retries=LIMIT_RETRIES)
     hedge = RateLimitedVenue(lighter, limit["lighter_per_sec"], limit["pause_sec"],
-                             _log_rate_limit, max_retries=LIMIT_RETRIES)
+                             _log_rate_limit, max_retries=LIMIT_RETRIES,
+                             burst=limit.get("lighter_burst"))
     return Core(passive, hedge, ledger, cfg, clock=clock, alert=alert, weekend=weekend,
                 passive_pull_sec=PASSIVE_PULL_SEC)
 

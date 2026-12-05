@@ -8,8 +8,8 @@ capital:
   side_usd: 200            # 每侧资金（两所各约 $200）；与 base_usd 相同即不缩放，下面金额按字面生效
   base_usd: 200
 quote:                            # 2026-11-23 用户确认：每侧资金 $500 的缩容机制验证
-  size_usd: 20             # 2026-12-05 最小单验证：程序要求 ≥ 2× 最小名义额 $10（Ondo 程序下限、Lighter 对冲下限）
-  pos_cap_usd: 60          # 3 笔
+  size_usd: 60             # 2026-12-05 温和扩仓验证（原最小单 $20）
+  pos_cap_usd: 180         # 3 笔
   d_target_bps: 3
   d_cap_bps: 4.5
   d_min_bps: 2                    # 工单 11，2026-11-28 签字
@@ -49,7 +49,8 @@ loss:
   hedge_exit_bps: 5
 rate_limit:
   ondo_per_sec: 30
-  lighter_per_sec: 1              # 保守按 Standard 60/min；Plus/Premium（24k 权重/min）可改 2
+  lighter_per_sec: 0.8            # Standard = 60 次/滚动分钟（2026-12-05 accountLimits 实测 standard）
+  lighter_burst: 8                # 任意 60 s 至多 8 + 0.8×60 = 56 < 60；留 4 次给限频器外的 SDK 请求
   pause_sec: 5
 sim:
   qty_step: 0.001

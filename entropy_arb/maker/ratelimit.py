@@ -1,6 +1,8 @@
 """Per-venue request budget in front of an adapter (spec 3.1, section 2).
 
-A token bucket of `per_sec` (burst = one second's worth) per venue. When calls
+A token bucket of `per_sec` per venue; `burst` defaults to one second's worth.
+Any window of T seconds admits at most `burst + per_sec * T` calls, so a venue
+quota of N per rolling minute holds while `burst + 60 * per_sec <= N`. When calls
 must wait, they leave in priority order: cancel > hedge IOC > fill / status
 queries > new post-only quotes. A `RateLimited` answer (HTTP 429) pauses the
 whole venue for `pause_sec` and is logged. Cancels and queries are retried in
@@ -23,13 +25,16 @@ MANUAL_CANCEL, CANCEL, HEDGE, TAKER_REDUCE, QUERY, REDUCE_QUOTE, QUOTE = range(7
 
 class RateLimitedVenue:
     def __init__(self, inner: Venue, per_sec: float, pause_sec: float,
-                 log: Callable[..., None], *, max_retries: Optional[int] = None) -> None:
+                 log: Callable[..., None], *, max_retries: Optional[int] = None,
+                 burst: Optional[float] = None) -> None:
         if per_sec <= 0:
             raise ValueError(f"{inner.name}: per_sec must be positive, got {per_sec}")
+        if burst is not None and not burst >= 1:
+            raise ValueError(f"{inner.name}: burst must be >= 1, got {burst}")
         self.inner, self.name = inner, inner.name
         self.per_sec, self.pause_sec, self._log = per_sec, pause_sec, log
         self.max_retries = max_retries  # None: retry forever; the live loop bounds it
-        self._burst = max(1.0, per_sec)
+        self._burst = max(1.0, per_sec) if burst is None else float(burst)
         self._tokens, self._last = self._burst, time.monotonic()
         self._paused_until = 0.0
         self._queue: List[Tuple[int, int, asyncio.Future]] = []

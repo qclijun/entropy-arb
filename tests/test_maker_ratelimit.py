@@ -128,6 +128,27 @@ def test_budget_below_one_per_second_still_dispatches():
     assert asyncio.run(main()) == 0.0
 
 
+def test_burst_lets_a_queue_out_at_once_then_holds_the_average_rate():
+    sim = make_sim()
+
+    async def main():
+        v = RateLimitedVenue(sim, per_sec=5.0, pause_sec=0.1, log=NOLOG, burst=3)
+        t0 = time.monotonic()
+        await asyncio.gather(*(v.query_order("x") for _ in range(3)))
+        burst = time.monotonic() - t0
+        t0 = time.monotonic()
+        await v.query_order("y")
+        return burst, time.monotonic() - t0
+
+    burst, next_one = asyncio.run(main())
+    assert burst < 0.02 and next_one >= 0.15   # bucket empty: the 4th waits ~1/5 s
+
+
+def test_burst_below_one_is_refused():
+    with pytest.raises(ValueError):
+        RateLimitedVenue(make_sim(), per_sec=1.0, pause_sec=0.1, log=NOLOG, burst=0.5)
+
+
 def test_each_venue_has_its_own_budget():
     ondo, lighter = make_sim("ondo"), make_sim("lighter")
 

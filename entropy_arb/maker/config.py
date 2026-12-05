@@ -66,6 +66,7 @@ OPTIONAL_DEFAULTS: Dict[str, Dict[str, Any]] = {
 OPTIONAL_SCHEMA: Dict[str, Dict[str, Any]] = {
     "quote": {"fair_center": bool, "fair_source": str},
     "hedge": {"direct_push_hedge": bool, "proxy": str, "band_usd": float},
+    "rate_limit": {"lighter_burst": float},
 }
 
 FULL_SCHEMA: Dict[str, Any] = {
@@ -169,6 +170,10 @@ def load_maker_config(path: str) -> Tuple[Dict[str, Any], str]:
         raise ConfigError(f"hedge.proxy must be empty or a proxy URL, got {h['proxy']!r}")
     if not (math.isfinite(h["band_usd"]) and h["band_usd"] >= 0.0):
         raise ConfigError(f"hedge.band_usd must be finite and >= 0, got {h['band_usd']!r}")
+    rl = raw["rate_limit"]
+    rl.setdefault("lighter_burst", max(1.0, rl["lighter_per_sec"]))  # old behaviour: one second's worth
+    if not (math.isfinite(rl["lighter_burst"]) and rl["lighter_burst"] >= 1.0):
+        raise ConfigError(f"rate_limit.lighter_burst must be finite and >= 1, got {rl['lighter_burst']!r}")
     w = raw["window"]
     for key in ("eligible_markets", "holidays"):  # dates must be quoted strings, not YAML dates
         if not isinstance(w[key], list) or not all(isinstance(v, str) for v in w[key]):
