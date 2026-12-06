@@ -225,6 +225,51 @@ def test_orders_rest_from_intent_to_final_and_shrink_with_fills():
     assert live_quotes([o], Snapshot(WEEK0 + 30, MID, depth_row()))[0][1] == pytest.approx(3.0)
 
 
+def _place(led: Ledger, ts: float, coid: str) -> None:
+    """Append a resting Ondo SNDK buy-quote place intent for tests."""
+    led.append("intent", ts=ts, market="SNDK-USD.P", venue="ondo", coid=coid,
+               action="place", side="buy", px=999.7, qty=5.0, reduce_only=False)
+
+
+def test_load_orders_truncates_orphans_at_matching_cancel_all_only():
+    led = Ledger(":memory:")
+    _place(led, WEEK0, "b1")
+    # Other markets and other hedge venues must not close our resting Ondo SNDK order.
+    led.append("cancel_all", ts=WEEK0 + 10, market="OTHER", venue="ondo")
+    led.append("cancel_all", ts=WEEK0 + 12, market="SNDK-USD.P", venue="lighter")
+    led.append("cancel_all", ts=WEEK0 + 20, market="SNDK-USD.P", venue="ondo")
+    # Same timestamp as the cancel_all, but higher seq: must remain open.
+    _place(led, WEEK0 + 20, "b2")
+    o1, o2 = load_orders(led, "SNDK-USD.P")
+    assert (o1.coid, o1.end) == ("b1", WEEK0 + 20)
+    assert (o2.coid, o2.end) == ("b2", math.inf)
+
+
+def test_load_orders_truncates_orphans_at_run_restart_and_keeps_latest_open():
+    led = Ledger(":memory:")
+    _place(led, WEEK0, "b1")
+    led.append("run", ts=WEEK0 + 25, instance="sndk-live", config_hash="h", commit="c")
+    _place(led, WEEK0 + 30, "b2")
+    o1, o2 = load_orders(led, "SNDK-USD.P")
+    assert (o1.coid, o1.end) == ("b1", WEEK0 + 25)
+    assert (o2.coid, o2.end) == ("b2", math.inf)
+
+
+def test_load_orders_keeps_finalized_order_end_and_clamps_orphan_clock_skew():
+    led = Ledger(":memory:")
+    _place(led, WEEK0 + 100, "b1")
+    led.append("order_final", ts=WEEK0 + 105, market="SNDK-USD.P", venue="ondo", coid="b1",
+               state="canceled", filled=0.0)
+    # Later cancel_all with an earlier timestamp must not shorten an already-finalized order.
+    led.append("cancel_all", ts=WEEK0 + 103, market="SNDK-USD.P", venue="ondo")
+    _place(led, WEEK0 + 200, "b2")
+    # Earlier step timestamp on a later seq cancel_all must clamp to start.
+    led.append("cancel_all", ts=WEEK0 + 199.5, market="SNDK-USD.P", venue="ondo")
+    o1, o2 = load_orders(led, "SNDK-USD.P")
+    assert (o1.coid, o1.end) == ("b1", WEEK0 + 105)
+    assert (o2.coid, o2.end) == ("b2", WEEK0 + 200)
+
+
 def test_depth_loader_filters_market_and_week(tmp_path):
     path = tmp_path / "depth.csv"
     cols = ["time_utc", "market", "mid", "spread_bps"] + [

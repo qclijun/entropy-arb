@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import bisect
 import csv
 import datetime as dt
 import json
@@ -150,9 +151,10 @@ def load_orders(ledger: Ledger, market: str, venue: str = "ondo") -> List[Restin
     """Our non-IOC quotes from the ledger: place intent -> order_final, minus fills.
 
     Reduce-only unwind quotes are included: they rest in the book and are scored
-    like any other quote. An order whose final event is missing (a crash) stays
-    live through the end of the tape, which over-counts rather than silently
-    dropping it.
+    like any other quote. An order missing `order_final` (for example after a
+    crash or shutdown race) is bounded by the next matching `(venue, market)`
+    `cancel_all` or process `run` barrier by ledger `seq`; only orders placed
+    after the last barrier stay open (`math.inf`).
     """
     places = {e["coid"]: e for e in ledger.events("intent")
               if e.get("action") == "place" and e.get("venue") == venue
@@ -163,9 +165,28 @@ def load_orders(ledger: Ledger, market: str, venue: str = "ondo") -> List[Restin
     for f in ledger.events("fill"):
         if f.get("venue") == venue and f.get("coid") in places:
             fills.setdefault(f["coid"], []).append((f["ts"], float(f["qty"])))
-    return sorted((Resting(e["coid"], e["side"], float(e["px"]), float(e["qty"]), float(e["ts"]),
-                           finals.get(coid, math.inf), tuple(sorted(fills.get(coid, []))))
-                   for coid, e in places.items()), key=lambda o: (o.start, o.coid))
+
+    barriers: List[Tuple[int, float]] = [
+        (int(e["seq"]), float(e["ts"]))
+        for e in ledger.events("cancel_all")
+        if e.get("venue") == venue and e.get("market") == market
+    ]
+    barriers.extend((int(e["seq"]), float(e["ts"])) for e in ledger.events("run"))
+    barriers.sort(key=lambda item: item[0])
+    barrier_seqs = [seq for seq, _ in barriers]
+
+    out: List[Resting] = []
+    for coid, e in places.items():
+        start = float(e["ts"])
+        if coid in finals:
+            end = float(finals[coid])
+        else:
+            idx = bisect.bisect_right(barrier_seqs, int(e["seq"]))
+            # Clamp to start so step-timestamp cancel_all slightly earlier than intent never yields end < start.
+            end = max(start, barriers[idx][1]) if idx < len(barriers) else math.inf
+        out.append(Resting(e["coid"], e["side"], float(e["px"]), float(e["qty"]),
+                           start, end, tuple(sorted(fills.get(coid, [])))))
+    return sorted(out, key=lambda o: (o.start, o.coid))
 
 
 def load_orders_from_db(path: str, market: str, venue: str = "ondo") -> List[Resting]:
