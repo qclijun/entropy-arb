@@ -17,6 +17,7 @@ import csv
 import heapq
 import json
 import math
+import random
 import time as tmod
 import zlib
 from collections import defaultdict, deque
@@ -61,8 +62,20 @@ _EV_ONDO_FILL_PUSH = 7
 _EV_DIRECT_HEDGE = 8
 _EV_LIGHTER_FILL_PUSH = 9
 _EV_CORE_STEP = 10
+_EV_LIGHTER_ALIVE = 11
 
 _REWARD_KS = (0.0, 0.5, 1.0, 2.0)
+
+
+def _sample_quantile(quantiles: Sequence[float], rng: random.Random) -> float:
+    n = len(quantiles)
+    if n == 1:
+        return float(quantiles[0])
+    pos = rng.random() * (n - 1)
+    lo = int(math.floor(pos))
+    hi = min(n - 1, lo + 1)
+    frac = pos - lo
+    return float(quantiles[lo]) * (1.0 - frac) + float(quantiles[hi]) * frac
 
 
 @dataclass(frozen=True)
@@ -81,6 +94,13 @@ class LatencyModel:
     min_step_sec: float = 0.20
     ondo_query_ms: float = 0.0      # RTT charged to query_order (a REST GET live); 0 = legacy free
     ledger_append_ms: float = 0.0   # live Ledger.append commits to disk (~6.3 ms) and blocks the loop
+    step_clock: bool = False        # advance clock() by step_rest_ms inside core.step() / fast_cancel()
+    ondo_rtt_quantiles_ms: Tuple[float, ...] = ()
+    reconcile_rest: bool = False    # charge REST RTTs for position() and margin_ratio() inside step()
+    lighter_rest_ms: float = 0.0    # REST RTT charged to Lighter fetch_fills / query_order / reconcile
+    lighter_place_quantiles_ms: Tuple[float, ...] = ()
+    step_lag_quantiles_ms: Tuple[float, ...] = ()
+    rng_seed: int = 0
     urgent_wake: bool = True
     fast_cancel: bool = True        # Core.fast_cancel on book pushes (live since 0d3cd78); False for older runs
     ondo_maker_fee_bps: float = 1.40
@@ -216,6 +236,32 @@ def load_lighter_ticks(
     )
 
 
+def load_lighter_alive_ts(
+    path: str | Path,
+    *,
+    t_min: float = float("-inf"),
+    t_max: float = float("inf"),
+    min_gap_sec: float = 1.0,
+) -> List[float]:
+    """Stream `lighter.raw.tsv.gz` into downsampled local receive timestamps (seconds)
+    to keep `seen_book.alive_ts` alive across quiet periods when BBO does not change."""
+    out: List[float] = []
+    last = float("-inf")
+    for line in _iter_lines(Path(path)):
+        p0 = line.split("\t", 1)[0]
+        try:
+            ts = int(p0) / 1000.0
+        except ValueError:
+            continue
+        if ts < t_min or ts > t_max:
+            continue
+        if ts - last >= min_gap_sec:
+            out.append(ts)
+            last = ts
+    out.sort()
+    return out
+
+
 @dataclass
 class _SimOndoOrder:
     req: OrderRequest
@@ -241,6 +287,7 @@ class LatencyOndoVenue:
         *,
         on_urgent: Optional[Callable[[], None]] = None,
         future_book_fn: Optional[Callable[[float], Optional[OrderBook]]] = None,
+        rng: Optional[random.Random] = None,
     ) -> None:
         self.market = market
         self._meta = meta
@@ -249,6 +296,8 @@ class LatencyOndoVenue:
         self._schedule = schedule
         self._on_urgent = on_urgent
         self._future_book = future_book_fn
+        self._rng = rng or random.Random(lat.rng_seed)
+        self.in_step: bool = True
         self.exch_book = OrderBook()
         self.seen_book = OrderBook()
         self._orders: Dict[str, _SimOndoOrder] = {}
@@ -373,11 +422,24 @@ class LatencyOndoVenue:
             return False
         return req.px >= best - 1e-9 if req.side == "buy" else req.px <= best + 1e-9
 
+    def _draw_ondo_rtt(self) -> float:
+        if self.lat.ondo_rtt_quantiles_ms:
+            return _sample_quantile(self.lat.ondo_rtt_quantiles_ms, self._rng)
+        return self.lat.ondo_rtt_ms
+
     def _arrive(self) -> float:
         """Exchange arrival of an order call; the step's REST calls are serial, so it leaves
         only after the earlier ones in this step returned."""
-        t = self.clock() + (self.step_rest_ms + self.lat.ondo_req_ms) / 1000.0
-        self.step_rest_ms += self.lat.ondo_rtt_ms
+        rtt_ms = self._draw_ondo_rtt()
+        if self.lat.ondo_rtt_quantiles_ms:
+            req_ms = rtt_ms * (self.lat.ondo_req_ms / self.lat.ondo_rtt_ms) if self.lat.ondo_rtt_ms > 0 else 0.5 * rtt_ms
+        else:
+            req_ms = self.lat.ondo_req_ms
+        if self.lat.step_clock:
+            t = self.clock() + req_ms / 1000.0
+        else:
+            t = self.clock() + (self.step_rest_ms + req_ms) / 1000.0
+        self.step_rest_ms += rtt_ms
         return t
 
     async def place(self, req: OrderRequest) -> str:
@@ -434,12 +496,18 @@ class LatencyOndoVenue:
                 self._schedule(t_arrive, _EV_ONDO_CANCEL_ARRIVE, _coid)
 
     async def query_order(self, coid: str) -> Optional[OrderStatus]:
-        self.step_rest_ms += self.lat.ondo_query_ms
+        if self.lat.ondo_query_ms > 0.0:
+            q_ms = (
+                _sample_quantile(self.lat.ondo_rtt_quantiles_ms, self._rng)
+                if self.lat.ondo_rtt_quantiles_ms
+                else self.lat.ondo_query_ms
+            )
+            self.step_rest_ms += q_ms
         o = self._orders.get(coid)
         return OrderStatus(coid, o.local_state, o.filled) if o else None
 
     async def fetch_fills(self, market: str, cursor: Optional[str]) -> Tuple[List[Fill], Optional[str]]:
-        self.step_rest_ms += self.lat.ondo_rtt_ms
+        self.step_rest_ms += self._draw_ondo_rtt()
         now = self.clock()
         start = end = int(cursor or 0)
         while end < len(self._rest_fills) and self._rest_fills[end][0] <= now:
@@ -447,9 +515,13 @@ class LatencyOndoVenue:
         return [f for _, f in self._rest_fills[start:end] if f.market == market], str(end)
 
     async def position(self, market: str) -> float:
+        if self.lat.reconcile_rest and self.in_step:
+            self.step_rest_ms += self._draw_ondo_rtt()
         return self.exch_pos
 
     async def margin_ratio(self) -> float:
+        if self.lat.reconcile_rest and self.in_step:
+            self.step_rest_ms += self._draw_ondo_rtt()
         return self.margin
 
     def disconnected_at(self) -> Optional[float]:
@@ -480,6 +552,7 @@ class LatencyLighterVenue:
         schedule: Callable[[float, int, Any], None],
         *,
         ondo_venue: Optional[LatencyOndoVenue] = None,
+        rng: Optional[random.Random] = None,
     ) -> None:
         self.market = market
         self._meta = meta
@@ -488,6 +561,8 @@ class LatencyLighterVenue:
         self._ts, self._bid, self._bsz, self._ask, self._asz = ticks
         self._schedule = schedule
         self._ondo = ondo_venue
+        self._rng = rng or random.Random(lat.rng_seed)
+        self.hedge_busy_until: float = float("-inf")
         self.seen_book = OrderBook()
         self._subs: List[Callable[[Fill], None]] = []
         self._orders: Dict[str, _SimHedgeOrder] = {}
@@ -529,9 +604,27 @@ class LatencyLighterVenue:
     def start_tasks(self, stop: Any, notify: Optional[Callable[[], None]] = None) -> List[Any]:
         return []
 
+    def _charge_rest(self, rtt_ms: float) -> float:
+        t_cur = self.clock()
+        if not self.lat.step_clock and self._ondo is not None:
+            t_cur += self._ondo.step_rest_ms / 1000.0
+        if self._ondo is not None:
+            if self._ondo.in_step and self.hedge_busy_until > t_cur:
+                self._ondo.step_rest_ms += (self.hedge_busy_until - t_cur) * 1000.0
+                t_cur = self.hedge_busy_until
+            if rtt_ms > 0.0 and self._ondo.in_step:
+                self._ondo.step_rest_ms += rtt_ms
+        if rtt_ms > 0.0:
+            self.hedge_busy_until = max(self.hedge_busy_until, t_cur + rtt_ms / 1000.0)
+        return t_cur
+
     async def place(self, req: OrderRequest) -> str:
-        offset_sec = (self._ondo.step_rest_ms / 1000.0) if self._ondo is not None else 0.0
-        t_send = self.clock() + offset_sec
+        rtt_ms = (
+            _sample_quantile(self.lat.lighter_place_quantiles_ms, self._rng)
+            if self.lat.lighter_place_quantiles_ms
+            else self.lat.lighter_rest_ms
+        )
+        t_send = self._charge_rest(rtt_ms)
         t_ack = t_send + self.lat.lighter_send_ack_ms / 1000.0
         t_fill = t_ack + self.lat.lighter_taker_ms / 1000.0
         self.send_stamps[req.coid] = {"t_send": t_send, "t_tx_ack": t_ack}
@@ -570,6 +663,10 @@ class LatencyLighterVenue:
         pass
 
     async def query_order(self, coid: str) -> Optional[OrderStatus]:
+        if self._ondo is not None and self._ondo.in_step and (
+            self.lat.lighter_rest_ms > 0.0 or self.lat.lighter_place_quantiles_ms
+        ):
+            self._charge_rest(self.lat.lighter_rest_ms)
         o = self._orders.get(coid)
         if o is None:
             return None
@@ -578,6 +675,10 @@ class LatencyLighterVenue:
         return o.status
 
     async def fetch_fills(self, market: str, cursor: Optional[str]) -> Tuple[List[Fill], Optional[str]]:
+        if cursor is not None and self._ondo is not None and self._ondo.in_step and (
+            self.lat.lighter_rest_ms > 0.0 or self.lat.lighter_place_quantiles_ms
+        ):
+            self._charge_rest(self.lat.lighter_rest_ms)
         now = self.clock()
         start = end = int(cursor or 0)
         while end < len(self._rest_fills) and self._rest_fills[end][0] <= now:
@@ -585,9 +686,13 @@ class LatencyLighterVenue:
         return [f for _, f in self._rest_fills[start:end] if f.market == market], str(end)
 
     async def position(self, market: str) -> float:
+        if self.lat.reconcile_rest and self._ondo is not None and self._ondo.in_step:
+            self._charge_rest(self.lat.lighter_rest_ms)
         return self.exch_pos
 
     async def margin_ratio(self) -> float:
+        if self.lat.reconcile_rest and self._ondo is not None and self._ondo.in_step:
+            self._charge_rest(self.lat.lighter_rest_ms)
         return 0.0
 
     def disconnected_at(self) -> Optional[float]:
@@ -676,6 +781,9 @@ async def run_tick_replay(
     weekend: Optional[Weekend] = None,
     ledger: Optional[Ledger] = None,
     extra_bad_check: Optional[Callable[[OrderRequest, OrderBook], None]] = None,
+    init_ondo_pos: float = 0.0,
+    init_lighter_pos: float = 0.0,
+    lighter_alive_ts: Optional[Sequence[float]] = None,
 ) -> TickReplayReport:
     """Replay recorded Stage 0 frames through the live `Core` under `lat`."""
     if not ondo_books:
@@ -712,24 +820,31 @@ async def run_tick_replay(
         return b
 
     now = t0
+    rng = random.Random(lat.rng_seed)
+    ondo: LatencyOndoVenue
+    sim_clock: Callable[[], float] = (
+        (lambda: now + ondo.step_rest_ms / 1000.0) if lat.step_clock else (lambda: now)
+    )
     ondo = LatencyOndoVenue(
         market,
         MarketMeta(s["qty_step"], s["min_notional_usd"], s["price_tick"]),
-        clock=lambda: now,
+        clock=sim_clock,
         lat=lat,
         schedule=schedule,
         future_book_fn=future_ondo_book,
+        rng=rng,
     )
     if extra_bad_check is not None:
         ondo.on_place_check = extra_bad_check
     lighter = LatencyLighterVenue(
         hmarket,
         MarketMeta(h["qty_step"], h["min_notional_usd"], h["price_tick"], h["min_qty"]),
-        clock=lambda: now,
+        clock=sim_clock,
         lat=lat,
         ticks=lighter_ticks,
         schedule=schedule,
         ondo_venue=ondo,
+        rng=rng,
     )
 
     # Seed initial books immediately prior to t0 so Core starts on live market state.
@@ -741,6 +856,34 @@ async def run_tick_replay(
     if top0 is not None:
         lighter.apply_seen_book(top0[0], top0[1], top0[2], top0[3], t0)
 
+    start_omid = ondo.exch_book.mid()
+    start_lmid = (top0[0] + top0[2]) / 2.0 if top0 is not None else None
+    if start_omid is None:
+        start_omid = start_lmid
+    if start_lmid is None:
+        start_lmid = start_omid
+    seed_cash = 0.0
+    if abs(init_ondo_pos) > 1e-12:
+        ondo.exch_pos = init_ondo_pos
+        if start_omid is not None:
+            ondo.exch_cash = -init_ondo_pos * start_omid
+            seed_cash += ondo.exch_cash
+        ledger.append(
+            "reconcile_adjust", ts=t0 - 1e-6, market=market, venue=ondo.name,
+            source="replay_seed", side="buy" if init_ondo_pos > 0 else "sell",
+            qty=abs(init_ondo_pos), deviation=init_ondo_pos, booked=0.0, venue_position=init_ondo_pos,
+        )
+    if abs(init_lighter_pos) > 1e-12:
+        lighter.exch_pos = init_lighter_pos
+        if start_lmid is not None:
+            lighter.exch_cash = -init_lighter_pos * start_lmid
+            seed_cash += lighter.exch_cash
+        ledger.append(
+            "reconcile_adjust", ts=t0 - 1e-6, market=hmarket, venue=lighter.name,
+            source="replay_seed", side="buy" if init_lighter_pos > 0 else "sell",
+            qty=abs(init_lighter_pos), deviation=init_lighter_pos, booked=0.0, venue_position=init_lighter_pos,
+        )
+
     for ob in ondo_books:
         if t0 < ob[0] < t1:
             schedule(ob[0], _EV_ONDO_BOOK, ob)
@@ -751,6 +894,10 @@ async def run_tick_replay(
     for idx, ts in enumerate(lt_ts):
         if t0 < ts < t1:
             schedule(ts, _EV_LIGHTER_BOOK, (ts, lt_bid[idx], lt_bsz[idx], lt_ask[idx], lt_asz[idx]))
+    if lighter_alive_ts:
+        for ts in lighter_alive_ts:
+            if t0 < ts < t1:
+                schedule(ts, _EV_LIGHTER_ALIVE, None)
 
     if lat.ledger_append_ms:
         # a synchronous disk commit delays whatever the caller sends next
@@ -758,9 +905,23 @@ async def run_tick_replay(
             ondo.step_rest_ms += lat.ledger_append_ms
             return _orig(*a, **k)
         ledger.append = _timed_append  # type: ignore[method-assign]
-    core = Core(ondo, lighter, ledger, dict(cfg), clock=lambda: now, weekend=weekend, passive_pull_sec=1.0)
+    core = Core(ondo, lighter, ledger, dict(cfg), clock=sim_clock, weekend=weekend, passive_pull_sec=1.0)
+    if lat.step_clock and (lat.lighter_place_quantiles_ms or lat.lighter_rest_ms > 0.0):
+        _orig_hedge = core._hedge_step_locked
+
+        async def _timed_hedge(*a: Any, **k: Any) -> None:
+            if ondo.in_step:
+                t_cur = now + ondo.step_rest_ms / 1000.0
+                if lighter.hedge_busy_until > t_cur:
+                    ondo.step_rest_ms += (lighter.hedge_busy_until - t_cur) * 1000.0
+            await _orig_hedge(*a, **k)
+
+        core._hedge_step_locked = _timed_hedge  # type: ignore[method-assign]
     record_run(ledger, now, dict(cfg), cfg_hash)
+    ondo.in_step = False
     await core.start()
+    ondo.step_rest_ms = 0.0
+    lighter.hedge_busy_until = float("-inf")
 
     n_blk = max(1, int(math.floor((t1 - t0) / 300.0)) + 1)
     blk_tot = [0.0] * n_blk
@@ -805,6 +966,7 @@ async def run_tick_replay(
         urgent = lat.urgent_wake and core.needs_urgent_step()
         if lat.fast_cancel:
             await asyncio.sleep(0)  # let the cancel task send at `now`
+            ondo.step_rest_ms = 0.0
         request_step(urgent)
     schedule(t0, _EV_CORE_STEP, None)
     scheduled_step_at = t0
@@ -882,6 +1044,9 @@ async def run_tick_replay(
             bid, bsz, ask, asz = payload
             lighter.apply_seen_book(bid, bsz, ask, asz, now)
             await on_book_seen()
+        elif ev_kind == _EV_LIGHTER_ALIVE:
+            if lighter.seen_book.ready:
+                lighter.seen_book.alive_ts = max(lighter.seen_book.alive_ts, now)
         elif ev_kind == _EV_ONDO_ORDER_ACTIVATE:
             ondo.activate_order(payload)
         elif ev_kind == _EV_ONDO_CANCEL_ARRIVE:
@@ -899,6 +1064,7 @@ async def run_tick_replay(
             # Yield one loop turn so Core._on_push's background _run_push_hedge task executes at `now`.
             ondo.step_rest_ms = 0.0
             await asyncio.sleep(0)
+            ondo.step_rest_ms = 0.0
         elif ev_kind == _EV_LIGHTER_FILL_PUSH:
             lighter.deliver_push(payload)
             request_step(True)
@@ -922,16 +1088,26 @@ async def run_tick_replay(
             urgent_pending = False
             scheduled_step_at = None
             ondo.step_rest_ms = 0.0
+            ondo.in_step = True
+            if lat.step_lag_quantiles_ms:
+                max_lag_ms = max(0.0, float(cfg["quote"]["t_stale_book_sec"]) * 1000.0 - 500.0)
+                ondo.step_rest_ms += min(max_lag_ms, _sample_quantile(lat.step_lag_quantiles_ms, rng))
             last_step_at = now
-            await core.step()
+            try:
+                await core.step()
+            finally:
+                ondo.in_step = False
             core_busy_until = now + ondo.step_rest_ms / 1000.0
             bad_quotes += _check_bad_seen_quotes(core, ondo, cfg["quote"], now)
+            ondo.step_rest_ms = 0.0
             if ondo.on_place_check is not None:
                 # Clear post-check after each step (unused outside tests)
                 pass
 
     # Settle remaining in-flight fills / hedges at window end without opening new orders.
     now = max(now, t1) + 2.0
+    ondo.step_rest_ms = 0.0
+    ondo.in_step = False
     await core.close_tasks()
     # Flush REST fills from both venues and settle any pending hedge IOC.
     await core._pull_fills()
@@ -947,7 +1123,7 @@ async def run_tick_replay(
 
     booked_ondo = ledger.inventory(market, ondo.name)
     booked_lighter = ledger.inventory(hmarket, lighter.name)
-    ledger_cash = 0.0
+    ledger_cash = seed_cash
     ledger_fees = 0.0
     for ev in ledger.events("fill"):
         amt = float(ev["px"]) * float(ev["qty"])

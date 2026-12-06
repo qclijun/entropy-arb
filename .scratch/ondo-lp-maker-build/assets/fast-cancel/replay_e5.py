@@ -20,24 +20,83 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT))
+from diag_lag import (  # noqa: E402
+    extract_live_e5_quantiles,
+    fit_e5_ondo_clock_offset,
+    load_e5_basis_timeline,
+    measure_guard_lag,
+    quantile_grid,
+)
 from entropy_arb.maker.config import load_maker_config  # noqa: E402
 from entropy_arb.maker.ledger import Ledger  # noqa: E402
-from entropy_arb.maker.tick_replay import LatencyModel, load_lighter_ticks, load_ondo_raw, run_tick_replay  # noqa: E402
+from entropy_arb.maker.tick_replay import (  # noqa: E402
+    LatencyModel,
+    load_lighter_alive_ts,
+    load_lighter_ticks,
+    load_ondo_raw,
+    run_tick_replay,
+)
 
 HERE = Path(__file__).resolve().parent
 DAY = ROOT / "logs/ticks/2026-12-05"
 T0, T1 = 1796475804.5, 1796515195.0
 LIVE_DB = ROOT / "live/logs/maker-live.db"
 RTT = 133.0  # LatencyModel.ondo_rtt_ms, matches live cancel ack p50 ~140 ms
-# name -> (recorded receive times, LatencyModel overrides); fast cancel is a separate switch
+# name -> (recorded receive times, LatencyModel overrides, cfg quote overrides, fast cancel, mech, clock_align)
 VARIANTS = {
-    "v0-legacy": (False, {}, False),
-    "v1-recv": (True, {}, False),                                            # books seen at recv
-    "v2-query": (True, {"ondo_query_ms": RTT}, False),                       # + query_order RTT
-    "v3-ledger": (True, {"ondo_query_ms": RTT, "ledger_append_ms": 6.3}, False),  # + disk commits
-    "v3-ledger-fast": (True, {"ondo_query_ms": RTT, "ledger_append_ms": 6.3}, True),
+    "v0-legacy": (False, {}, {}, False, False, False),
+    "v1-recv": (True, {}, {}, False, False, False),                                            # books seen at recv
+    "v2-query": (True, {"ondo_query_ms": RTT}, {}, False, False, False),                       # + query_order RTT
+    "v3-ledger": (True, {"ondo_query_ms": RTT, "ledger_append_ms": 6.3}, {}, False, False, False),  # + disk commits
+    "v3-ledger-fast": (True, {"ondo_query_ms": RTT, "ledger_append_ms": 6.3}, {}, True, False, False),
+    "v4-mech": (True, {
+        "step_clock": True, "ondo_query_ms": RTT, "reconcile_rest": True,
+        "lighter_rest_ms": 200.0, "ledger_append_ms": 6.3, "rng_seed": 42,
+    }, {}, False, True, False),
+    "v4-mech-s90": (True, {
+        "step_clock": True, "ondo_query_ms": RTT, "reconcile_rest": True,
+        "lighter_rest_ms": 200.0, "ledger_append_ms": 6.3, "rng_seed": 42,
+    }, {"t_stale_book_sec": 90}, False, True, False),
+    "v5-clock-s90-off": (False, {
+        "ondo_ws_ms": 105.0, "step_clock": True, "ondo_query_ms": RTT, "reconcile_rest": True,
+        "lighter_rest_ms": 200.0, "ledger_append_ms": 6.3, "rng_seed": 42,
+    }, {"t_stale_book_sec": 90}, False, True, True),
+    "v5-clock-s90-on": (False, {
+        "ondo_ws_ms": 105.0, "step_clock": True, "ondo_query_ms": RTT, "reconcile_rest": True,
+        "lighter_rest_ms": 200.0, "ledger_append_ms": 6.3, "rng_seed": 42,
+    }, {"t_stale_book_sec": 90}, True, True, True),
+    "v6-lag-off": (False, {
+        "ondo_ws_ms": 105.0, "step_clock": True, "ondo_query_ms": RTT, "reconcile_rest": True,
+        "lighter_rest_ms": 200.0, "ledger_append_ms": 6.3, "rng_seed": 42,
+        "step_lag_quantiles_ms": "residual_from_v5",
+    }, {"t_stale_book_sec": 90}, False, True, True),
+    "v6-lag-on": (False, {
+        "ondo_ws_ms": 105.0, "step_clock": True, "ondo_query_ms": RTT, "reconcile_rest": True,
+        "lighter_rest_ms": 200.0, "ledger_append_ms": 6.3, "rng_seed": 42,
+        "step_lag_quantiles_ms": "residual_from_v5",
+    }, {"t_stale_book_sec": 90}, True, True, True),
 }
 STRIP = "-strip"  # suffix: remove the live run's own resting orders from the recorded book
+
+
+def residual_lag_quantiles(v5_db: Path) -> tuple[float, ...]:
+    """Non-negative quantile difference max(0, Q_live_all_guard - Q_v5_all_guard) on a 101-point grid."""
+    lt_ts, lt_m, med_b, t_g0 = load_e5_basis_timeline(DAY, T0, T1)
+    m_live = measure_guard_lag(LIVE_DB, lt_ts, lt_m, med_b, t_g0, T0, T1)
+    m_v5 = measure_guard_lag(v5_db, lt_ts, lt_m, med_b, t_g0, 0.0, 1e18)
+    ql = quantile_grid(m_live["all_lags"], 101)  # type: ignore[arg-type]
+    qv = quantile_grid(m_v5["all_lags"], 101)  # type: ignore[arg-type]
+    return tuple(min(3500.0, max(0.0, a - b)) for a, b in zip(ql, qv))
+
+
+def shift_ondo_clock(books, trades, t0: float, delta0_ms: float, slope_ms_per_hr: float):
+    """Shift Ondo UTC exchange timestamps into host local time: t_local = t_utc - Δ(t)."""
+    def _d(ts: float) -> float:
+        return (delta0_ms + slope_ms_per_hr * ((ts - t0) / 3600.0)) / 1000.0
+
+    b_out = [((fr[0] - _d(fr[0])), fr[1], fr[2]) + tuple(fr[3:]) for fr in books]
+    t_out = [(tr[0] - _d(tr[0]), tr[1], tr[2], tr[3]) for tr in trades]
+    return b_out, t_out
 
 
 def live_orders():
@@ -86,22 +145,45 @@ def strip_own(books, orders):
     return out
 
 
+def _fmt_cfg(spec):
+    recv, over, qover, fast, mech, clock_align = spec
+    clean = {k: (f"<len={len(v)}>" if isinstance(v, tuple) else v) for k, v in over.items()}
+    return f"recv={recv}, fast={fast}, mech={mech}, clock_align={clock_align}, quote={qover}, lat={clean}"
+
+
 def run(name: str):
     strip = name.endswith(STRIP)
-    recv, over, fast = VARIANTS[name.removesuffix(STRIP)]
+    recv, over, qover, fast, mech, clock_align = VARIANTS[name.removesuffix(STRIP)]
     cfg, h = load_maker_config(str(ROOT / "live/config-maker.yaml"))
     cfg = copy.deepcopy(cfg)
     cfg["quote"]["size_usd"], cfg["quote"]["pos_cap_usd"] = 60.0, 240.0  # the E5 sizing
+    cfg["quote"].update(qover)
+    over = dict(over)
+    init_ondo, init_lighter, alive_ts = 0.0, 0.0, None
+    if mech:
+        ondo_rtt_q, lighter_place_q, init_ondo, init_lighter = extract_live_e5_quantiles(LIVE_DB, T0, T1)
+        over["ondo_rtt_quantiles_ms"] = ondo_rtt_q
+        over["lighter_place_quantiles_ms"] = lighter_place_q
+        alive_ts = load_lighter_alive_ts(DAY / "lighter.raw.tsv.gz", t_min=T0 - 60.0, t_max=T1 + 60.0)
+    if over.get("step_lag_quantiles_ms") == "residual_from_v5":
+        over["step_lag_quantiles_ms"] = residual_lag_quantiles(HERE / "replay-e5-v5-clock-s90-off-strip.db")
     lat = dataclasses.replace(LatencyModel.for_cfg(cfg, urgent_wake=True, fast_cancel=fast), **over)
     books, trades = load_ondo_raw(DAY / "ondo.raw.tsv.gz", recv=recv)
+    if clock_align:
+        d0_ms, slope_ms = fit_e5_ondo_clock_offset(LIVE_DB, T0, T1)
+        books, trades = shift_ondo_clock(books, trades, T0, d0_ms, slope_ms)
     if strip:
         books = strip_own(books, live_orders())
-    ticks = load_lighter_ticks(DAY / "lighter.SNDK.csv", recv_lag_ms=lat.lighter_ws_ms if recv else None)
+    lt_recv = lat.lighter_ws_ms if (recv or clock_align) else None
+    ticks = load_lighter_ticks(DAY / "lighter.SNDK.csv", recv_lag_ms=lt_recv)
     path = HERE / f"replay-e5-{name}.db"
     path.unlink(missing_ok=True)
     ledger = Ledger(str(path))
-    rep = asyncio.run(run_tick_replay(name, cfg, h, books, trades, ticks, lat,
-                                      t_min=T0, t_max=T1, ledger=ledger))
+    rep = asyncio.run(run_tick_replay(
+        name, cfg, h, books, trades, ticks, lat,
+        t_min=T0, t_max=T1, ledger=ledger,
+        init_ondo_pos=init_ondo, init_lighter_pos=init_lighter, lighter_alive_ts=alive_ts,
+    ))
     ledger.close()
     rew = {k: sum(v) / 3600 for k, v in rep.block_rew.items()}  # notional*exp(-k d)*sec, per hour of quoting
     return name, path, (f"fills {rep.fills}  notional ${rep.ondo_notional:,.0f}  net ${rep.net_pnl:.3f}  "
@@ -121,5 +203,5 @@ if __name__ == "__main__":
     with ProcessPoolExecutor(min(len(names), 2)) as ex:  # ~2.4 GB each; the session memcg caps at 12 GB
         results = list(ex.map(run, names))
     for name, path, line in results:
-        print(f"== replay {name} {VARIANTS[name.removesuffix(STRIP)]}\n{line}\n{table(path, 0, 1e18)}")
+        print(f"== replay {name} ({_fmt_cfg(VARIANTS[name.removesuffix(STRIP)])})\n{line}\n{table(path, 0, 1e18)}")
     print(f"== live E5 ledger\n{table(LIVE_DB, T0, T1)}")

@@ -206,3 +206,119 @@ def test_end_to_end_replay_reconciles_accounting_and_catches_bad_quotes():
     from entropy_arb.maker.lifecycle import LIVE, _Order
     core.lifecycle.live["buy"] = _Order("bad1", "buy", 999.9, 0.02, LIVE, placed_at=9.0)
     assert _check_bad_seen_quotes(core, ondo, cfg["quote"], now) == 1
+
+
+def test_initial_position_seeding_reconciles_and_enforces_cap():
+    ondo_books = []
+    lt, lb, la = [], [], []
+    for t in range(80):
+        o_shift = 1.0 if t >= 70 else 0.0
+        l_shift = 2.0 if t >= 70 else 0.0
+        ondo_books.append((
+            float(t),
+            {round(999.9 + o_shift, 2): 10.0, round(999.8 + o_shift, 2): 10.0},
+            {round(1000.1 + o_shift, 2): 10.0, round(1000.2 + o_shift, 2): 10.0},
+        ))
+        lt.append(float(t))
+        lb.append(round(999.9 + l_shift, 2))
+        la.append(round(1000.1 + l_shift, 2))
+    ticks = (lt, lb, [10.0] * 80, la, [10.0] * 80)
+    cfg, h = _cfg(quote={"size_usd": 20.0, "pos_cap_usd": 60.0})
+    ledger = Ledger(":memory:")
+    rep = asyncio.run(run_tick_replay(
+        "seed", cfg, h, ondo_books, [], ticks,
+        LatencyModel.for_cfg(cfg),
+        ledger=ledger,
+        init_ondo_pos=-0.06,
+        init_lighter_pos=0.06,
+    ))
+    assert rep.reconcile_err <= 1e-6
+    assert rep.booked_ondo == pytest.approx(-0.06)
+    assert rep.venue_ondo == pytest.approx(-0.06)
+    assert rep.booked_lighter == pytest.approx(0.06)
+    assert rep.venue_lighter == pytest.approx(0.06)
+    assert rep.net_pnl == pytest.approx(0.06, abs=1e-6)
+    sell_places = [
+        e for e in ledger.events("intent")
+        if e.get("venue") == "ondo" and e.get("action") == "place" and e.get("side") == "sell"
+    ]
+    assert sell_places == []
+
+
+def test_step_clock_and_injected_lag_delay_step_but_not_fast_cancel():
+    ondo_books = [(float(t), {999.9: 10.0, 999.8: 10.0}, {1000.1: 10.0, 1000.2: 10.0}) for t in range(150)]
+    lt = [float(t) for t in range(150)]
+    lb = [999.9 if t < 136 else 999.5 for t in range(150)]
+    la = [1000.1 if t < 136 else 999.7 for t in range(150)]
+    ticks = (lt, lb, [10.0] * 150, la, [10.0] * 150)
+    trades = [(136.58, 999.7, 50.0, "sell")]
+    cfg, h = _cfg(quote={"guard_cancel_bps": 1.0, "guard_place_bps": 2.0},
+                  hedge={"direct_push_hedge": True, "proxy": ""})
+    ledgers = {}
+    reps = {}
+    for fast in (False, True):
+        led = Ledger(":memory:")
+        lat = LatencyModel(
+            **{
+                **LatencyModel.for_cfg(cfg, urgent_wake=True, fast_cancel=fast).__dict__,
+                "step_clock": True,
+                "ondo_rtt_quantiles_ms": (140.0,),
+                "step_lag_quantiles_ms": (200.0,),
+            }
+        )
+        reps[fast] = asyncio.run(run_tick_replay(
+            f"lag-fast={fast}", cfg, h, ondo_books, trades, ticks, lat, ledger=led,
+        ))
+        ledgers[fast] = led
+
+    assert reps[False].fills == 1
+    assert reps[True].fills == 0
+    assert reps[True].reconcile_err <= 1e-6
+
+    for fast, reason in ((False, "guard"), (True, "guard_fast")):
+        evs = ledgers[fast].events()
+        cancels = [e for e in evs if e["kind"] == "intent" and e.get("action") == "cancel" and e.get("reason") == reason]
+        assert len(cancels) >= 1
+        c = cancels[0]
+        acks = [e for e in evs if e["kind"] == "cancel_ack" and e.get("coid") == c["coid"]]
+        assert len(acks) == 1
+        assert acks[0]["ts"] - c["ts"] == pytest.approx(0.140, abs=1e-6)
+        if fast:
+            assert c["ts"] - 136.059 < 0.010
+        else:
+            assert c["ts"] - 136.059 >= 0.195
+
+
+def test_lighter_alive_ts_prevents_fake_stale_book():
+    ondo_books = [(float(t), {999.9: 10.0, 999.8: 10.0}, {1000.1: 10.0, 1000.2: 10.0}) for t in range(85)]
+    lt = [float(t) for t in range(66)] + [float(t) for t in range(80, 85)]
+    lb = [999.9] * len(lt)
+    la = [1000.1] * len(lt)
+    ticks = (lt, lb, [10.0] * len(lt), la, [10.0] * len(lt))
+    cfg, h = _cfg(quote={"guard_cancel_bps": 1.0, "guard_place_bps": 2.0, "t_stale_book_sec": 5.0})
+
+    led_no = Ledger(":memory:")
+    asyncio.run(run_tick_replay(
+        "no-alive", cfg, h, ondo_books, [], ticks, LatencyModel.for_cfg(cfg), ledger=led_no,
+    ))
+    no_fair_no = [
+        e for e in led_no.events("intent")
+        if e.get("action") == "cancel" and e.get("reason") == "no_fair"
+    ]
+    assert len(no_fair_no) >= 1
+
+    led_yes = Ledger(":memory:")
+    asyncio.run(run_tick_replay(
+        "with-alive", cfg, h, ondo_books, [], ticks, LatencyModel.for_cfg(cfg),
+        ledger=led_yes, lighter_alive_ts=[float(t) for t in range(66, 81, 2)],
+    ))
+    no_fair_yes = [
+        e for e in led_yes.events("intent")
+        if e.get("action") == "cancel" and e.get("reason") == "no_fair"
+    ]
+    stale_yes = [
+        e for e in led_yes.events("risk_level")
+        if e.get("active") and e.get("trigger") == "stale_book"
+    ]
+    assert no_fair_yes == []
+    assert stale_yes == []

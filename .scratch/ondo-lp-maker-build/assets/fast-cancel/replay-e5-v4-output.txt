@@ -1,0 +1,36 @@
+== replay v4-mech-strip (recv=True, fast=False, mech=True, quote={}, lat={'step_clock': True, 'ondo_query_ms': 133.0, 'reconcile_rest': True, 'lighter_rest_ms': 200.0, 'ledger_append_ms': 6.3, 'rng_seed': 42})
+fills 70  notional $3,033  net $-1.686  cost/$10k $5.558  places 6456  cancels 6416  quoted 10.45h  R(k) score/h k0.0:470 k0.5:91 k1.0:22 k2.0:5  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 70, notional $3,033; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      2853        nan     nan      145     255     0
+guard           1849        nan     nan      145     281    14
+touch           1538        nan     nan      145     300     0
+risk_L1          107        nan     nan      144     269     1
+reprice           34        nan     nan      146     192     0
+no_fair           21        nan     nan      149     266     0
+stale_book         8        nan     nan      154     541     0
+oversize           6        nan     nan      170     609     0
+
+== replay v4-mech-s90-strip (recv=True, fast=False, mech=True, quote={'t_stale_book_sec': 90}, lat={'step_clock': True, 'ondo_query_ms': 133.0, 'reconcile_rest': True, 'lighter_rest_ms': 200.0, 'ledger_append_ms': 6.3, 'rng_seed': 42})
+fills 88  notional $3,946  net $-2.096  cost/$10k $5.311  places 9089  cancels 9026  quoted 14.82h  R(k) score/h k0.0:657 k0.5:128 k1.0:33 k2.0:8  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 88, notional $3,946; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      4148        nan     nan      145     295     0
+guard           2493        nan     nan      145     282    16
+touch           2306        nan     nan      145     282     0
+reprice           54        nan     nan      148     275     1
+oversize          14        nan     nan      150     663     0
+risk_L1           11        nan     nan      148     198     0
+
+== live E5 ledger
+since 1796475804.500; ondo fills 182, notional $9,361; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      3521        nan     nan      139     278     1
+touch           2182        nan     nan      140     319    20
+guard           2131        nan     nan      142     327    50
+reprice           39        nan     nan      139     238     0
+risk_L1           19        nan     nan      151     286     0
+oversize           3        nan     nan      170     857     0
+size               2        nan     nan      166     166     0
+no_fair            2        nan     nan      153     153     0
+

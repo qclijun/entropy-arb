@@ -16,15 +16,27 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from diag_lag import fit_e5_ondo_clock_offset  # noqa: E402
+
 T0, T1 = 1796475804.5, 1796515195.0
 TICK = 0.01
 
 
 def orders(c, t0=float("-inf"), t1=float("inf")):
     o, fills = {}, []
+    init_pos = 0.0
+    if t0 > float("-inf"):
+        for kind, data in c.execute(
+                "select kind, data from events where venue='ondo' and ts < ? and kind in ('fill','reconcile_adjust') order by seq",
+                (t0,)):
+            d = json.loads(data or "{}")
+            q = float(d["qty"])
+            init_pos += q if d["side"] == "buy" else -q
     for kind, ts, coid, data in c.execute(
             "select kind, ts, coid, data from events where venue='ondo' and ts between ? and ? and kind in "
-            "('intent','order_final','fill') order by seq", (max(t0, -1e18), min(t1, 1e18))):
+            "('intent','order_final','fill','reconcile_adjust') order by seq", (max(t0, -1e18), min(t1, 1e18))):
         d = json.loads(data or "{}")
         if kind == "intent" and d.get("action") == "place":
             o[coid] = {"start": ts, "end": float("inf"), "side": d["side"], "px": d["px"], "why": None}
@@ -33,13 +45,15 @@ def orders(c, t0=float("-inf"), t1=float("inf")):
         elif kind == "order_final" and coid in o:
             o[coid]["end"], o[coid]["state"] = ts, d.get("state")
         elif kind == "fill":
-            fills.append((ts, d["side"], d["px"], d["qty"]))
-    return o, fills
+            fills.append((ts, d["side"], d["px"], d["qty"], False))
+        elif kind == "reconcile_adjust":
+            fills.append((ts, d["side"], 0.0, d["qty"], True))
+    return o, fills, init_pos
 
 
-def pos_path(fills):
-    ts, pos, p = [], [], 0.0
-    for t, side, _, q in sorted(fills):
+def pos_path(fills, init_pos=0.0, t_start=float("-inf")):
+    ts, pos, p = [t_start], [init_pos], init_pos
+    for t, side, _, q, _ in sorted(fills):
         p += q if side == "buy" else -q
         ts.append(t)
         pos.append(p)
@@ -52,17 +66,27 @@ def pos_at(path, t):
 
 
 def main():
-    db = sys.argv[1] if len(sys.argv) > 1 else str(HERE / "replay-e5-v3-ledger-strip.db")
+    args = [a for a in sys.argv[1:] if a != "--shift-live-clock"]
+    db = args[0] if args else str(HERE / "replay-e5-v3-ledger-strip.db")
+    shift_live = ("--shift-live-clock" in sys.argv[1:]) or ("v5-clock" in db) or ("v6-lag" in db)
     live = sqlite3.connect(f"file:{ROOT}/live/logs/maker-live.db?mode=ro", uri=True)
     sim = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-    _, lfills = orders(live, T0, T1)
-    sorders, sfills = orders(sim)
+    _, lfills_all, l_init = orders(live, T0, T1)
+    if shift_live:
+        d0, slope = fit_e5_ondo_clock_offset()
+        lfills_all = [
+            (t - (d0 + slope * ((t - T0) / 3600.0)) / 1000.0 if not is_adj else t, side, px, q, is_adj)
+            for t, side, px, q, is_adj in lfills_all
+        ]
+    sorders, sfills_all, s_init = orders(sim)
+    lfills = [f for f in lfills_all if not f[4]]
+    sfills = [f for f in sfills_all if not f[4]]
     by_side = {"buy": [], "sell": []}
     for v in sorders.values():
         by_side[v["side"]].append(v)
-    lpath, spath = pos_path(lfills), pos_path(sfills)
+    lpath, spath = pos_path(lfills_all, l_init, T0 - 1.0), pos_path(sfills_all, s_init, T0 - 1.0)
     cats, why, far, caps = Counter(), Counter(), Counter(), Counter()
-    for t, side, px, _ in lfills:
+    for t, side, px, _, _ in lfills:
         act = [v for v in by_side[side] if v["start"] <= t < v["end"]]
         if act:
             gap = round(min((px - v["px"]) if side == "buy" else (v["px"] - px) for v in act) / TICK)

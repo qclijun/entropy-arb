@@ -1,0 +1,35 @@
+== replay v5-clock-s90-off-strip (recv=False, fast=False, mech=True, clock_align=True, quote={'t_stale_book_sec': 90}, lat={'ondo_ws_ms': 105.0, 'step_clock': True, 'ondo_query_ms': 133.0, 'reconcile_rest': True, 'lighter_rest_ms': 200.0, 'ledger_append_ms': 6.3, 'rng_seed': 42})
+fills 87  notional $3,989  net $-2.065  cost/$10k $5.176  places 8534  cancels 8499  quoted 13.76h  R(k) score/h k0.0:653 k0.5:123 k1.0:28 k2.0:5  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 87, notional $3,989; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      3756        nan     nan      145     295     0
+touch           2567        nan     nan      145     292     6
+guard           2113        nan     nan      145     287     8
+reprice           51        nan     nan      146     420     0
+risk_L1           10        nan     nan      150     614     0
+size               1        nan     nan      137     137     0
+oversize           1        nan     nan      138     138     0
+
+== replay v5-clock-s90-on-strip (recv=False, fast=True, mech=True, clock_align=True, quote={'t_stale_book_sec': 90}, lat={'ondo_ws_ms': 105.0, 'step_clock': True, 'ondo_query_ms': 133.0, 'reconcile_rest': True, 'lighter_rest_ms': 200.0, 'ledger_append_ms': 6.3, 'rng_seed': 42})
+fills 98  notional $4,185  net $-2.209  cost/$10k $5.278  places 9313  cancels 9286  quoted 14.25h  R(k) score/h k0.0:668 k0.5:120 k1.0:25 k2.0:2  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 98, notional $4,185; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      3977        nan     nan      145     281     0
+touch_fast      2956          0       0      145     278     9
+guard_fast      2285          0       0      145     287    17
+reprice           52        nan     nan      142     440     0
+oversize           9        nan     nan      146     740     0
+risk_L1            7        nan     nan      152     272     0
+
+== live E5 ledger
+since 1796475804.500; ondo fills 182, notional $9,361; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      3521        nan     nan      139     278     1
+touch           2182        nan     nan      140     319    20
+guard           2131        nan     nan      142     327    50
+reprice           39        nan     nan      139     238     0
+risk_L1           19        nan     nan      151     286     0
+oversize           3        nan     nan      170     857     0
+size               2        nan     nan      166     166     0
+no_fair            2        nan     nan      153     153     0
+

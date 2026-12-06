@@ -1,0 +1,35 @@
+== replay v6-lag-off-strip (recv=False, fast=False, mech=True, clock_align=True, quote={'t_stale_book_sec': 90}, lat={'ondo_ws_ms': 105.0, 'step_clock': True, 'ondo_query_ms': 133.0, 'reconcile_rest': True, 'lighter_rest_ms': 200.0, 'ledger_append_ms': 6.3, 'rng_seed': 42, 'step_lag_quantiles_ms': 'residual_from_v5'})
+fills 100  notional $4,333  net $-2.383  cost/$10k $5.500  places 8398  cancels 8354  quoted 13.42h  R(k) score/h k0.0:634 k0.5:119 k1.0:27 k2.0:5  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 100, notional $4,333; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost   pre
+rested_out      3673        nan     nan      145     289     1     2
+touch           2450        nan     nan      145     277    11     3
+guard           2168        nan     nan      145     288    18    18
+reprice           45        nan     nan      143     151     0     0
+risk_L1           10        nan     nan      146     610     0     1
+oversize           7        nan     nan      146     510     0     0
+size               1        nan     nan      141     141     0     1
+
+== replay v6-lag-on-strip (recv=False, fast=True, mech=True, clock_align=True, quote={'t_stale_book_sec': 90}, lat={'ondo_ws_ms': 105.0, 'step_clock': True, 'ondo_query_ms': 133.0, 'reconcile_rest': True, 'lighter_rest_ms': 200.0, 'ledger_append_ms': 6.3, 'rng_seed': 42, 'step_lag_quantiles_ms': 'residual_from_v5'})
+fills 77  notional $3,472  net $-1.649  cost/$10k $4.748  places 8913  cancels 8888  quoted 13.54h  R(k) score/h k0.0:618 k0.5:111 k1.0:23 k2.0:2  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 77, notional $3,472; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost   pre
+rested_out      3789        nan     nan      145     282     1     0
+touch_fast      2765          0       0      145     302    16     7
+guard_fast      2279          0       0      145     282    27     5
+reprice           43        nan     nan      146     182     0     0
+risk_L1            8        nan     nan      147     153     0     0
+oversize           4        nan     nan      149     157     0     0
+
+== live E5 ledger
+since 1796475804.500; ondo fills 182, notional $9,361; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost   pre
+rested_out      3521        nan     nan      139     278     1     0
+touch           2182        nan     nan      140     319    21     9
+guard           2131        nan     nan      142     327    53    43
+reprice           39        nan     nan      139     238     0     0
+risk_L1           19        nan     nan      151     286     0     2
+oversize           3        nan     nan      170     857     0     0
+size               2        nan     nan      166     166     0     0
+no_fair            2        nan     nan      153     153     0     0
+
