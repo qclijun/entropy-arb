@@ -22,7 +22,7 @@ import zlib
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Deque, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Deque, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 from entropy_arb.book import OrderBook, floor_step
 from entropy_arb.maker.core import Core, record_run
@@ -43,7 +43,9 @@ from entropy_arb.maker.venue import (
 )
 from entropy_arb.maker.window import Weekend
 
-OndoBookFrame = Tuple[float, Dict[float, float], Dict[float, float]]
+# (server ts, bids, asks[, local recv ts]); with recv the replay perceives the book when it was received
+OndoBookFrame = Union[Tuple[float, Dict[float, float], Dict[float, float]],
+                      Tuple[float, Dict[float, float], Dict[float, float], float]]
 OndoTradeFrame = Tuple[float, float, float, str]
 LighterTickArrays = Tuple[List[float], List[float], List[float], List[float], List[float]]
 
@@ -77,6 +79,8 @@ class LatencyModel:
     lighter_rest_fill_lag_ms: float = 1300.0
     direct_hedge_dispatch_ms: float = 7.0
     min_step_sec: float = 0.20
+    ondo_query_ms: float = 0.0      # RTT charged to query_order (a REST GET live); 0 = legacy free
+    ledger_append_ms: float = 0.0   # live Ledger.append commits to disk (~6.3 ms) and blocks the loop
     urgent_wake: bool = True
     fast_cancel: bool = True        # Core.fast_cancel on book pushes (live since 0d3cd78); False for older runs
     ondo_maker_fee_bps: float = 1.40
@@ -130,8 +134,10 @@ def load_ondo_raw(
     market: str = "SNDK-USD.P",
     t_min: float = float("-inf"),
     t_max: float = float("inf"),
+    recv: bool = False,
 ) -> Tuple[List[OndoBookFrame], List[OndoTradeFrame]]:
-    """Stream Stage 0 `ondo.raw.tsv.gz` into exchange-timestamped books and trades."""
+    """Stream Stage 0 `ondo.raw.tsv.gz` into exchange-timestamped books and trades;
+    `recv` adds each book's local receive time (column 1) so the replay sees it then."""
     books: List[OndoBookFrame] = []
     trades: List[OndoTradeFrame] = []
     p = Path(path)
@@ -156,7 +162,7 @@ def load_ondo_raw(
                 bids = {float(px): float(q) for px, q in bk.get("bids") or [] if float(q) > 0}
                 asks = {float(px): float(q) for px, q in bk.get("asks") or [] if float(q) > 0}
                 if bids or asks:
-                    books.append((ts, bids, asks))
+                    books.append((ts, bids, asks, int(parts[0]) / 1000.0) if recv else (ts, bids, asks))
         elif ch == "tradesPerps":
             for tr in msg.get("data") or []:
                 if tr.get("market") != market:
@@ -180,14 +186,18 @@ def load_lighter_ticks(
     *,
     t_min: float = float("-inf"),
     t_max: float = float("inf"),
+    recv_lag_ms: Optional[float] = None,
 ) -> LighterTickArrays:
-    """Load `logs/ticks/<DAY>/lighter.SNDK.csv` keyed by `srv_ms` (seconds)."""
+    """Load `logs/ticks/<DAY>/lighter.SNDK.csv` keyed by `srv_ms` (seconds). Lighter's srv_ms runs
+    ~75 ms ahead of local receive time; with `recv_lag_ms` (pass lighter_ws_ms) ticks are keyed
+    by recv_ms - recv_lag_ms instead, so the replay sees each tick exactly when it was received."""
     rows: List[Tuple[float, float, float, float, float]] = []
     with Path(path).open("r", encoding="utf-8") as f:
         for r in csv.DictReader(f):
             if not (r.get("srv_ms") and r.get("bid") and r.get("ask")):
                 continue
-            ts = int(r["srv_ms"]) / 1000.0
+            ts = int(r["srv_ms"]) / 1000.0 if recv_lag_ms is None \
+                else (int(r["recv_ms"]) - recv_lag_ms) / 1000.0
             if not (t_min - 60.0 <= ts < t_max + 30.0):
                 continue
             bid, ask = float(r["bid"]), float(r["ask"])
@@ -424,6 +434,7 @@ class LatencyOndoVenue:
                 self._schedule(t_arrive, _EV_ONDO_CANCEL_ARRIVE, _coid)
 
     async def query_order(self, coid: str) -> Optional[OrderStatus]:
+        self.step_rest_ms += self.lat.ondo_query_ms
         o = self._orders.get(coid)
         return OrderStatus(coid, o.local_state, o.filled) if o else None
 
@@ -741,6 +752,12 @@ async def run_tick_replay(
         if t0 < ts < t1:
             schedule(ts, _EV_LIGHTER_BOOK, (ts, lt_bid[idx], lt_bsz[idx], lt_ask[idx], lt_asz[idx]))
 
+    if lat.ledger_append_ms:
+        # a synchronous disk commit delays whatever the caller sends next
+        def _timed_append(*a: Any, _orig: Callable[..., Any] = ledger.append, **k: Any) -> Any:
+            ondo.step_rest_ms += lat.ledger_append_ms
+            return _orig(*a, **k)
+        ledger.append = _timed_append  # type: ignore[method-assign]
     core = Core(ondo, lighter, ledger, dict(cfg), clock=lambda: now, weekend=weekend, passive_pull_sec=1.0)
     record_run(ledger, now, dict(cfg), cfg_hash)
     await core.start()
@@ -759,6 +776,7 @@ async def run_tick_replay(
     prev_t = t0
 
     core_busy_until = t0
+    last_seen_ondo_ts = float("-inf")
     last_step_at = float("-inf")
     wake_pending = False
     urgent_pending = False
@@ -848,13 +866,15 @@ async def run_tick_replay(
         now = ev_ts
 
         if ev_kind == _EV_ONDO_BOOK:
-            ts_e, bids, asks = payload
+            ts_e, bids, asks = payload[0], payload[1], payload[2]
             ondo.apply_exch_book(bids, asks, ts_e)
-            schedule(ts_e + lat.ondo_ws_ms / 1000.0, _EV_ONDO_BOOK_SEEN, payload)
+            seen_at = max(ts_e, payload[3]) if len(payload) > 3 else ts_e + lat.ondo_ws_ms / 1000.0
+            schedule(seen_at, _EV_ONDO_BOOK_SEEN, payload)
         elif ev_kind == _EV_ONDO_BOOK_SEEN:
-            _ts_e, bids, asks = payload
-            ondo.apply_seen_book(bids, asks, now)
-            await on_book_seen()
+            if payload[0] >= last_seen_ondo_ts:  # recorded receive times can reorder frames
+                last_seen_ondo_ts = payload[0]
+                ondo.apply_seen_book(payload[1], payload[2], now)
+                await on_book_seen()
         elif ev_kind == _EV_LIGHTER_BOOK:
             ts_e, bid, bsz, ask, asz = payload
             schedule(ts_e + lat.lighter_ws_ms / 1000.0, _EV_LIGHTER_BOOK_SEEN, (bid, bsz, ask, asz))

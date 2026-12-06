@@ -1,0 +1,49 @@
+== replay v3-ledger-strip (True, {'ondo_query_ms': 133.0, 'ledger_append_ms': 6.3}, False)
+fills 65  notional $2,886  net $-1.050  cost/$10k $3.637  places 9270  cancels 9232  quoted 13.99h  R(k) score/h k0.0:593 k0.5:112 k1.0:26 k2.0:4  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 65, notional $2,886; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      4136        nan     nan        0       0     1
+guard           2570        nan     nan        0       0    15
+touch           2347        nan     nan        0       0     0
+no_fair           59        nan     nan        0       0     0
+reprice           58        nan     nan        0       0     0
+risk_L1           54        nan     nan        0       0     0
+oversize           8        nan     nan        0       0     0
+
+== replay v3-ledger-fast-strip (True, {'ondo_query_ms': 133.0, 'ledger_append_ms': 6.3}, True)
+fills 41  notional $1,989  net $-0.786  cost/$10k $3.951  places 8638  cancels 8619  quoted 12.74h  R(k) score/h k0.0:523 k0.5:98 k1.0:23 k2.0:4  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 41, notional $1,989; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      3767        nan     nan        0       0     1
+touch_fast      2407          0       0        0       0     0
+guard_fast      2272          0       0        0       0    10
+reprice           56        nan     nan        0       0     0
+no_fair           56        nan     nan        0       0     0
+risk_L1           52        nan     nan        0       0     0
+oversize           8        nan     nan        0       0     0
+guard              1        nan     nan        0       0     0
+
+== replay v0-legacy-strip (False, {}, False)
+fills 74  notional $3,272  net $-1.585  cost/$10k $4.845  places 8919  cancels 8888  quoted 13.07h  R(k) score/h k0.0:639 k0.5:114 k1.0:23 k2.0:2  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 74, notional $3,272; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      3801        nan     nan        0       0     2
+touch           2946        nan     nan        0       0    10
+guard           1990        nan     nan        0       0    10
+reprice           53        nan     nan        0       0     0
+no_fair           53        nan     nan        0       0     0
+risk_L1           36        nan     nan        0       0     0
+oversize           9        nan     nan        0       0     0
+
+== live E5 ledger
+since 1796475804.500; ondo fills 182, notional $9,361; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      3521        nan     nan      139     278     1
+touch           2182        nan     nan      140     319    20
+guard           2131        nan     nan      142     327    50
+reprice           39        nan     nan      139     238     0
+risk_L1           19        nan     nan      151     286     0
+oversize           3        nan     nan      170     857     0
+size               2        nan     nan      166     166     0
+no_fair            2        nan     nan      153     153     0
+

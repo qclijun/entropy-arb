@@ -1,0 +1,61 @@
+== replay v1-recv (True, {}, False)
+fills 54  notional $2,426  net $-0.889  cost/$10k $3.665  places 8085  cancels 8051  quoted 12.36h  R(k) score/h k0.0:521 k0.5:97 k1.0:22 k2.0:3  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 54, notional $2,426; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      3624        nan     nan        0       0     1
+guard           2259        nan     nan        0       0    14
+touch           2006        nan     nan        0       0     1
+no_fair           59        nan     nan        0       0     0
+reprice           49        nan     nan        0       0     0
+risk_L1           46        nan     nan        0       0     0
+oversize           8        nan     nan        0       0     0
+
+== replay v2-query (True, {'ondo_query_ms': 133.0}, False)
+fills 61  notional $2,759  net $-0.979  cost/$10k $3.548  places 9114  cancels 9083  quoted 13.87h  R(k) score/h k0.0:627 k0.5:118 k1.0:27 k2.0:4  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 61, notional $2,759; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      4104        nan     nan        0       0     1
+guard           2515        nan     nan        0       0    13
+touch           2285        nan     nan        0       0     2
+no_fair           60        nan     nan        0       0     0
+risk_L1           58        nan     nan        0       0     0
+reprice           54        nan     nan        0       0     0
+oversize           7        nan     nan        0       0     0
+
+== replay v3-ledger (True, {'ondo_query_ms': 133.0, 'ledger_append_ms': 6.3}, False)
+fills 64  notional $2,846  net $-1.114  cost/$10k $3.916  places 8734  cancels 8695  quoted 13.05h  R(k) score/h k0.0:568 k0.5:108 k1.0:25 k2.0:4  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 64, notional $2,846; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      3888        nan     nan        0       0     1
+guard           2473        nan     nan        0       0    15
+touch           2158        nan     nan        0       0     1
+no_fair           59        nan     nan        0       0     0
+reprice           55        nan     nan        0       0     0
+risk_L1           55        nan     nan        0       0     0
+oversize           7        nan     nan        0       0     0
+
+== replay v3-ledger-fast (True, {'ondo_query_ms': 133.0, 'ledger_append_ms': 6.3}, True)
+fills 47  notional $2,133  net $-0.831  cost/$10k $3.897  places 8603  cancels 8583  quoted 12.81h  R(k) score/h k0.0:538 k0.5:101 k1.0:23 k2.0:3  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 47, notional $2,133; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      3750        nan     nan        0       0     2
+guard_fast      2355          0       0        0       0    12
+touch_fast      2303          0       0        0       0     1
+no_fair           58        nan     nan        0       0     0
+reprice           54        nan     nan        0       0     0
+risk_L1           53        nan     nan        0       0     0
+oversize           9        nan     nan        0       0     0
+guard              1        nan     nan        0       0     0
+
+== live E5 ledger
+since 1796475804.500; ondo fills 182, notional $9,361; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      3521        nan     nan      139     278     1
+touch           2182        nan     nan      140     319    20
+guard           2131        nan     nan      142     327    50
+reprice           39        nan     nan      139     238     0
+risk_L1           19        nan     nan      151     286     0
+oversize           3        nan     nan      170     857     0
+size               2        nan     nan      166     166     0
+no_fair            2        nan     nan      153     153     0
+
