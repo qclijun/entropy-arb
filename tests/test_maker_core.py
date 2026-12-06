@@ -720,6 +720,34 @@ def test_fair_source_microprice_weights_top_sizes():
     assert fair == pytest.approx((999.9 * 1.0 + 1000.1 * 9.0) / 10.0)
 
 
+def test_fast_cancel_sends_guard_cancel_once_and_step_finalises_it():
+    cfg = {**CFG, "quote": {**CFG["quote"], "guard_cancel_bps": 1.0, "guard_place_bps": 2.0}}
+    w = World(cfg)
+    for t in range(1, 65):
+        w.step(float(t))
+    ask = w.core.lifecycle.live["sell"]
+    w.core.fast_cancel()
+    assert not w.core._fast_tasks  # no breach, nothing sent
+
+    w.lighter.set_top(H, bid=1000.12, ask=1000.32, notional=1e6, ts=64.0)  # ask now 0.8 bps from fair
+
+    async def push():
+        w.core.fast_cancel()
+        w.core.fast_cancel()  # same push burst: the order is already claimed
+        await asyncio.gather(*w.core._fast_tasks)
+    asyncio.run(push())
+    fast = [e for e in w.ledger.events("intent") if e.get("reason") == "guard_fast"]
+    assert [e["coid"] for e in fast] == [ask.coid]
+    assert fast[0]["gap_bps"] < 1.0 and fast[0]["book_ts"] > 0
+    assert ask.state == "cancel_pending" and not ask.cancelling
+    assert "buy" in w.core.lifecycle.live and w.core.lifecycle.live["buy"].state == "live"
+
+    w.step(64.5)
+    cancels = [e for e in w.ledger.events("intent") if e.get("action") == "cancel" and e["coid"] == ask.coid]
+    assert len(cancels) == 1  # the step finalised it without a second cancel
+    assert w.core.lifecycle.live.get("sell") is None or w.core.lifecycle.live["sell"].coid != ask.coid
+
+
 def test_needs_urgent_step_detects_pushes_guard_and_touch_breaches():
     cfg = {**CFG, "quote": {**CFG["quote"], "guard_cancel_bps": 1.0, "guard_place_bps": 2.0},
            "hedge": {**CFG["hedge"], "book_ws_fills": True}}

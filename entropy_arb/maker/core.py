@@ -49,7 +49,7 @@ import asyncio
 import logging
 import os
 import subprocess
-from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Set, Tuple
 
 from entropy_arb.book import OrderBook
 from entropy_arb.maker.batch_view import BatchView, BatchViewTracker, OrderState
@@ -190,6 +190,7 @@ class Core:
         self._disabled_logged = bool(ledger.events("strategy_disabled"))
         self._alert = alert
         self._l1_sent_at: Dict[str, float] = {}   # trigger -> last L1 push ts
+        self._fast_tasks: Set[asyncio.Task] = set()  # fast_cancel sends in flight
         self._reconciled_at: Optional[float] = None
         self._margin: Dict[str, float] = {}
         self._cancelled_at_level = 0  # highest level whose account-wide cancel was sent
@@ -286,6 +287,14 @@ class Core:
         except Exception:
             log.exception("direct push hedge failed; main step will retry")
 
+    async def _run_fast_cancel(self, send: Awaitable[None]) -> None:
+        try:
+            await send
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("fast cancel failed; main step will retry")
+
     async def close_tasks(self) -> None:
         task = self._push_hedge_task
         if task is not None and not task.done():
@@ -295,6 +304,9 @@ class Core:
             except asyncio.CancelledError:
                 pass
         self._push_hedge_task = None
+        for task in list(self._fast_tasks):
+            task.cancel()
+        await asyncio.gather(*self._fast_tasks, return_exceptions=True)
 
     def needs_urgent_step(self) -> bool:
         """True when a fill or book move demands action before min_step_sec elapses."""
@@ -314,12 +326,24 @@ class Core:
         asks = _others(book.asks, rest.ask)
         if bids and asks and max(bids) >= min(asks):
             return True
+        no_fair, drops = self._drops_now(book)
+        return no_fair or bool(drops)
+
+    def _drops_now(self, book: OrderBook) -> Tuple[bool, List[Tuple[str, str, Dict[str, Any]]]]:
+        """(fair needed but missing, [(side, 'touch' | 'guard', telemetry)]): live quotes the
+        strategy drops at once, judged on the current books without waiting for a step."""
+        qcfg = self.cfg["quote"]
+        rest = self.lifecycle.resting()
+        bids = _others(book.bids, rest.bid)
+        asks = _others(book.asks, rest.ask)
         guard = qcfg.get("guard_cancel_bps") is not None
         fair_center = bool(qcfg.get("fair_center", False))
-        fair = self._fair(self.hedge_venue.book(self.hedger.market)) if (guard or fair_center) else None
+        hedge_book = self.hedge_venue.book(self.hedger.market)
+        fair = self._fair(hedge_book) if (guard or fair_center) else None
         guard_cancel = float(qcfg.get("guard_cancel_bps") or 0.0)
+        no_fair, drops = False, []
         for side, order in self.lifecycle.live.items():
-            if order.state not in (LIVE, PARTIAL) or order.state == CANCEL_PENDING:
+            if order.state not in (LIVE, PARTIAL):
                 continue
             buy = side == "buy"
             same = bids if buy else asks
@@ -327,14 +351,32 @@ class Core:
                 continue
             touch = max(same) if buy else min(same)
             if not (order.px < touch if buy else order.px > touch):
-                return True
+                drops.append((side, "touch", {"touch": touch, "book_ts": book.last_update_ts}))
+                continue
             if guard or fair_center:
                 if not fair:
-                    return True
-                sign = -1 if buy else 1
-                if guard and sign * (order.px - fair) / fair * 1e4 < guard_cancel - 1e-9:
-                    return True
-        return False
+                    no_fair = True
+                    continue
+                gap = (-1 if buy else 1) * (order.px - fair) / fair * 1e4
+                if guard and gap < guard_cancel - 1e-9:
+                    drops.append((side, "guard", {"fair": fair, "gap_bps": gap,
+                                                  "book_ts": hedge_book.last_update_ts}))
+        return no_fair, drops
+
+    def fast_cancel(self) -> None:
+        """Send the cancels the strategy would issue at once (guard, touch) straight from a book
+        push, so they never queue behind the serial step's REST calls; the step finalises them."""
+        if not (self._started and self.lifecycle.live and self.gate.level < HALT):
+            return
+        book = self.venue.book(self.market)
+        if book_stale(book, self.clock(), self.cfg["quote"]):
+            return
+        for side, why, note in self._drops_now(book)[1]:
+            send = self.lifecycle.fast_cancel(side, f"{why}_fast", **note)
+            if send is not None:
+                task = asyncio.get_running_loop().create_task(self._run_fast_cancel(send))
+                self._fast_tasks.add(task)
+                task.add_done_callback(self._fast_tasks.discard)
 
     def _on_push(self, f: Fill) -> None:
         # shortcut: replay steps after every event; a live loop must also wake on this push

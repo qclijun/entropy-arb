@@ -241,6 +241,7 @@ async def run_process(cfg: Dict[str, Any], cfg_hash: str, ondo: Venue, lighter: 
 
     def _on_book_notify() -> None:
         wake.set()
+        core.fast_cancel()
         if core.needs_urgent_step():
             urgent.set()
 

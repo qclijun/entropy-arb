@@ -19,7 +19,7 @@ the side places nothing and its full remaining counts toward worst-case risk.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, FrozenSet, Mapping, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from entropy_arb.book import floor_step
 from entropy_arb.maker.ledger import Ledger
@@ -74,6 +74,7 @@ class _Order:
     placed_at: float
     filled: float = 0.0
     deadline: float = float("inf")  # UNKNOWN only: give up looking after this
+    cancelling: bool = False        # a cancel for this order is in flight
 
     @property
     def remaining(self) -> float:
@@ -229,7 +230,7 @@ class Lifecycle:
             if o and o.state == UNKNOWN:
                 await self._probe(o)
                 o = self.live.get(side)
-            if o and o.state in (LIVE, PARTIAL) and self._must_cancel(o, want):
+            if o and o.state in (LIVE, PARTIAL) and not o.cancelling and self._must_cancel(o, want):
                 reason = (desired.why.get(side) or "dropped") if want is None else (
                     "oversize" if o.remaining > want.qty + self.cfg["qty_tol"]
                     + self.venue.meta(self.market).qty_step / 2 else "reprice")
@@ -314,15 +315,35 @@ class Lifecycle:
                 self._backoff_until[side] = self.clock() + self.cfg["t_backoff_sec"]
                 self._log("side_backoff", coid, side=side, until=self._backoff_until[side])
 
-    async def _cancel(self, o: _Order, reason: str = "") -> bool:
+    def fast_cancel(self, side: str, reason: str, **note: Any) -> Optional[Awaitable[None]]:
+        """Claim this side's live order for a cancel sent outside apply(); returns the send
+        for the caller to schedule, or None if nothing is cancellable or a cancel is in flight.
+        The next apply() sees CANCEL_PENDING and finalises the order as usual."""
+        o = self.live.get(side)
+        if o is None or o.state not in (LIVE, PARTIAL) or o.cancelling:
+            return None
+        o.cancelling = True  # claimed now: the send runs only on the next loop turn
+        return self._fast_cancel(o, reason, note)
+
+    async def _fast_cancel(self, o: _Order, reason: str, note: Dict[str, Any]) -> None:
+        try:
+            if await self._cancel(o, reason, **note) and o.state in (LIVE, PARTIAL):
+                o.state = CANCEL_PENDING
+        finally:
+            o.cancelling = False
+
+    async def _cancel(self, o: _Order, reason: str = "", **note: Any) -> bool:
         """Send a cancel; False if it failed in transport (the order stays as it was)."""
-        self._log("intent", o.coid, action="cancel", reason=reason)
+        self._log("intent", o.coid, action="cancel", reason=reason, **note)
+        o.cancelling = True
         try:
             ack = await self.venue.cancel(o.coid)
         except VenueError as e:
             self.errors += 1
             self._log("venue_error", o.coid, call="cancel", error=str(e))
             return False
+        finally:
+            o.cancelling = False
         self.errors = 0
         self._log("cancel_ack", o.coid, ack=ack)
         return True
