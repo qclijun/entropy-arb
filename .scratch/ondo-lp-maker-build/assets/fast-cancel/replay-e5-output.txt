@@ -1,0 +1,37 @@
+== replay fast_cancel=False
+fills 78  notional $3,375  net $-1.634  cost/$10k $4.841  places 8755  cancels 8724  quoted 12.80h  R(k) score/h k0.0:626 k0.5:111 k1.0:22 k2.0:1  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 78, notional $3,375; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      3770        nan     nan        0       0     2
+touch           2822        nan     nan        0       0    11
+guard           1983        nan     nan        0       0    10
+reprice           52        nan     nan        0       0     0
+no_fair           52        nan     nan        0       0     0
+risk_L1           37        nan     nan        0       0     0
+oversize           8        nan     nan        0       0     0
+
+== replay fast_cancel=True
+fills 75  notional $3,259  net $-1.533  cost/$10k $4.704  places 8901  cancels 8895  quoted 13.06h  R(k) score/h k0.0:623 k0.5:111 k1.0:22 k2.0:1  recon_err $0.0000  L2+ 0  bad 0
+since 0.000; ondo fills 75, notional $3,259; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      3841        nan     nan        0       0     2
+touch_fast      2929          0       0        0       0    13
+guard_fast      1969          0       0        0       0     9
+reprice           58        nan     nan        0       0     0
+no_fair           52        nan     nan        0       0     0
+risk_L1           36        nan     nan        0       0     0
+oversize           9        nan     nan        0       0     0
+guard              1        nan     nan        0       0     0
+
+== live E5 ledger
+since 1796475804.500; ondo fills 182, notional $9,361; cancels by reason
+reason             n  react p50     p90  ack p50     p90  lost
+rested_out      3521        nan     nan      139     278     1
+touch           2182        nan     nan      140     319    20
+guard           2131        nan     nan      142     327    50
+reprice           39        nan     nan      139     238     0
+risk_L1           19        nan     nan      151     286     0
+oversize           3        nan     nan      170     857     0
+size               2        nan     nan      166     166     0
+no_fair            2        nan     nan      153     153     0
+

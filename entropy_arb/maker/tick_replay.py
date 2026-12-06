@@ -78,15 +78,18 @@ class LatencyModel:
     direct_hedge_dispatch_ms: float = 7.0
     min_step_sec: float = 0.20
     urgent_wake: bool = True
+    fast_cancel: bool = True        # Core.fast_cancel on book pushes (live since 0d3cd78); False for older runs
     ondo_maker_fee_bps: float = 1.40
 
     @classmethod
-    def for_cfg(cls, cfg: Mapping[str, Any], *, urgent_wake: bool = True) -> "LatencyModel":
+    def for_cfg(cls, cfg: Mapping[str, Any], *, urgent_wake: bool = True,
+                fast_cancel: bool = True) -> "LatencyModel":
         has_proxy = bool(cfg["hedge"].get("proxy"))
         return cls(
             lighter_ws_ms=30.0 if has_proxy else 59.0,
             lighter_send_ack_ms=83.0 if has_proxy else 140.0,
             urgent_wake=urgent_wake,
+            fast_cancel=fast_cancel,
         )
 
 
@@ -360,11 +363,17 @@ class LatencyOndoVenue:
             return False
         return req.px >= best - 1e-9 if req.side == "buy" else req.px <= best + 1e-9
 
-    async def place(self, req: OrderRequest) -> str:
+    def _arrive(self) -> float:
+        """Exchange arrival of an order call; the step's REST calls are serial, so it leaves
+        only after the earlier ones in this step returned."""
+        t = self.clock() + (self.step_rest_ms + self.lat.ondo_req_ms) / 1000.0
         self.step_rest_ms += self.lat.ondo_rtt_ms
+        return t
+
+    async def place(self, req: OrderRequest) -> str:
+        t_arrive = self._arrive()
         if self.on_place_check is not None:
             self.on_place_check(req, self.seen_book)
-        t_arrive = self.clock() + self.lat.ondo_req_ms / 1000.0
         arrive_book = self._future_book(t_arrive) if self._future_book is not None else self.exch_book
         if req.post_only and (self._crosses(req, self.seen_book) or self._crosses(req, arrive_book)):
             o = _SimOndoOrder(req, self.clock(), local_state=REJECTED)
@@ -399,17 +408,16 @@ class LatencyOndoVenue:
         return ACCEPTED
 
     async def cancel(self, coid: str) -> bool:
-        self.step_rest_ms += self.lat.ondo_rtt_ms
+        t_arrive = self._arrive()
         o = self._orders.get(coid)
         if o is None:
             return False
         o.canceled_requested = True
-        self._schedule(self.clock() + self.lat.ondo_req_ms / 1000.0, _EV_ONDO_CANCEL_ARRIVE, coid)
+        self._schedule(t_arrive, _EV_ONDO_CANCEL_ARRIVE, coid)
         return True
 
     async def cancel_all(self, market: str) -> None:
-        self.step_rest_ms += self.lat.ondo_rtt_ms
-        t_arrive = self.clock() + self.lat.ondo_req_ms / 1000.0
+        t_arrive = self._arrive()
         for _coid, o in list(self._open_orders.items()):
             if o.local_state == OPEN and o.req.market == market:
                 o.canceled_requested = True
@@ -770,6 +778,16 @@ async def run_tick_replay(
             schedule(target, _EV_CORE_STEP, None)
 
     core.set_urgent_callback(lambda: request_step(True))
+
+    async def on_book_seen() -> None:
+        """runner._on_book_notify: fast cancel, then the urgent check (before the cancel task runs)."""
+        if lat.fast_cancel:
+            ondo.step_rest_ms = 0.0  # a push-path cancel leaves now, not behind a step's REST calls
+            core.fast_cancel()
+        urgent = lat.urgent_wake and core.needs_urgent_step()
+        if lat.fast_cancel:
+            await asyncio.sleep(0)  # let the cancel task send at `now`
+        request_step(urgent)
     schedule(t0, _EV_CORE_STEP, None)
     scheduled_step_at = t0
     next_tick = t0 + 1.0
@@ -836,14 +854,14 @@ async def run_tick_replay(
         elif ev_kind == _EV_ONDO_BOOK_SEEN:
             _ts_e, bids, asks = payload
             ondo.apply_seen_book(bids, asks, now)
-            request_step(lat.urgent_wake and core.needs_urgent_step())
+            await on_book_seen()
         elif ev_kind == _EV_LIGHTER_BOOK:
             ts_e, bid, bsz, ask, asz = payload
             schedule(ts_e + lat.lighter_ws_ms / 1000.0, _EV_LIGHTER_BOOK_SEEN, (bid, bsz, ask, asz))
         elif ev_kind == _EV_LIGHTER_BOOK_SEEN:
             bid, bsz, ask, asz = payload
             lighter.apply_seen_book(bid, bsz, ask, asz, now)
-            request_step(lat.urgent_wake and core.needs_urgent_step())
+            await on_book_seen()
         elif ev_kind == _EV_ONDO_ORDER_ACTIVATE:
             ondo.activate_order(payload)
         elif ev_kind == _EV_ONDO_CANCEL_ARRIVE:

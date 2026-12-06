@@ -147,6 +147,25 @@ def test_direct_push_hedge_bypasses_core_busy_and_pull_fills():
     assert rep_dir.lat_tot[0] < rep_base.lat_tot[0] - 0.150
 
 
+def test_fast_cancel_beats_the_step_path_to_a_guard_breach():
+    # Lighter drops through our 999.7 bid at t=66.0 (seen 66.059); a sell hits 999.7 at 66.15.
+    # Push path: cancel leaves at 66.059, arrives 66.126 -> no fill. Step path: the cancel leaves
+    # only once the core is free of the 66.0 tick step (busy 133 ms) -> arrives 66.200 -> filled.
+    ondo_books = [(float(t), {999.9: 10.0, 999.8: 10.0}, {1000.1: 10.0, 1000.2: 10.0}) for t in range(75)]
+    lt = [float(t) for t in range(75)]
+    lb = [999.9 if t < 66 else 999.5 for t in range(75)]
+    la = [1000.1 if t < 66 else 999.7 for t in range(75)]
+    ticks = (lt, lb, [10.0] * 75, la, [10.0] * 75)
+    trades = [(66.15, 999.7, 50.0, "sell")]
+    cfg, h = _cfg(quote={"guard_cancel_bps": 1.0, "guard_place_bps": 2.0},
+                  hedge={"direct_push_hedge": True, "proxy": ""})
+    reps = {fast: asyncio.run(run_tick_replay(
+        f"fast={fast}", cfg, h, ondo_books, trades, ticks,
+        LatencyModel.for_cfg(cfg, urgent_wake=True, fast_cancel=fast))) for fast in (False, True)}
+    assert reps[False].fills == 1 and reps[True].fills == 0
+    assert reps[True].reconcile_err <= 0.01
+
+
 def test_end_to_end_replay_reconciles_accounting_and_catches_bad_quotes():
     ondo_books = []
     lt, lb, la = [], [], []

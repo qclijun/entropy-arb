@@ -23,13 +23,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("db", nargs="?", default="live/logs/maker-live.db")
     ap.add_argument("--since", type=float, help="default: the last run event")
+    ap.add_argument("--until", type=float, default=float("inf"))
     a = ap.parse_args()
     c = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)
     since = a.since if a.since is not None else c.execute(
         "select max(ts) from events where kind='run'").fetchone()[0]
-    rows = c.execute("select kind, ts, coid, data from events where ts >= ? and venue='ondo' "
-                     "and kind in ('intent','cancel_ack','fill') order by seq", (since,)).fetchall()
-    intent, ack, fills = {}, {}, defaultdict(list)
+    rows = c.execute("select kind, ts, coid, data from events where ts >= ? and ts < ? and venue='ondo' "
+                     "and kind in ('intent','cancel_ack','fill') order by seq",
+                     (since, min(a.until, 1e18))).fetchall()
+    intent, ack, fills, notional = {}, {}, defaultdict(list), 0.0
     for kind, ts, coid, data in rows:
         d = json.loads(data or "{}")
         if kind == "intent" and d.get("action") == "cancel" and coid not in intent:
@@ -38,6 +40,7 @@ def main():
             ack[coid] = ts
         elif kind == "fill":
             fills[coid].append(ts)
+            notional += d["px"] * d["qty"]
     by = defaultdict(lambda: {"n": 0, "react": [], "ack": [], "lost": 0})
     for coid, (ts, d) in intent.items():
         b = by[d.get("reason", "")]
@@ -47,7 +50,7 @@ def main():
         if coid in ack:
             b["ack"].append((ack[coid] - ts) * 1e3)
         b["lost"] += any(f >= ts for f in fills[coid])
-    print(f"since {since:.3f}; cancels by reason")
+    print(f"since {since:.3f}; ondo fills {sum(map(len, fills.values()))}, notional ${notional:,.0f}; cancels by reason")
     print(f"{'reason':<14}{'n':>6}{'react p50':>11}{'p90':>8}{'ack p50':>9}{'p90':>8}{'lost':>6}")
     for r, b in sorted(by.items(), key=lambda kv: -kv[1]["n"]):
         print(f"{r:<14}{b['n']:>6}{pct(b['react'], .5):>11.0f}{pct(b['react'], .9):>8.0f}"
