@@ -88,12 +88,13 @@ class FakeVenue:
         return self.orders.get(coid)
 
 
-def executor(tmp_path, first_script=(), second_script=()):
+def executor(tmp_path, first_script=(), second_script=(), arcus_first=False):
     clock = Clock()
-    lighter = FakeVenue("lighter", LIGHTER, clock, first_script)
-    arcus = FakeVenue("arcus", ARCUS, clock, second_script)
+    lighter = FakeVenue("lighter", LIGHTER, clock, second_script if arcus_first else first_script)
+    arcus = FakeVenue("arcus", ARCUS, clock, first_script if arcus_first else second_script)
     ledger = Ledger(str(tmp_path / "x.sqlite"))
-    ex = execute.Executor(execute.Leg(lighter, "ANT"), execute.Leg(arcus, "ANT-USD"), ledger, "t",
+    legs = execute.Leg(lighter, "ANT"), execute.Leg(arcus, "ANT-USD")
+    ex = execute.Executor(*(legs[::-1] if arcus_first else legs), ledger, "t",
                           clock=clock, sleep=clock.sleep, wall=clock)
     return ex, lighter, arcus, ledger
 
@@ -200,12 +201,12 @@ def test_a_close_the_second_leg_cannot_follow_reports_what_each_leg_closed(tmp_p
     assert (got.q1, got.q2, len(arcus.placed)) == (4.0, 0.0, 4)
 
 
-def trader(tmp_path):
+def trader(tmp_path, arcus_first=False):
     from entropy_arb.cross import live
     from test_cross_live import P
-    ex, lighter, arcus, ledger = executor(tmp_path)
+    ex, lighter, arcus, ledger = executor(tmp_path, arcus_first=arcus_first)
     pair = live.Pair(5.0, 2.0, P)
-    return execute.Trader(pair, ex, first_is_a=False, ledger=ledger, market="ANT", notional=P.notional,
+    return execute.Trader(pair, ex, first_is_a=arcus_first, ledger=ledger, market="ANT", notional=P.notional,
                           wall=ex.clock), lighter, arcus, ledger
 
 
@@ -240,12 +241,7 @@ def test_trader_opens_on_lighter_first_and_books_the_actual_fills(tmp_path):
 
 
 def test_trader_on_arcus_first_opens_and_closes_arcus_then_lighter(tmp_path):
-    from entropy_arb.cross import live
-    from test_cross_live import P
-    ex, lighter, arcus, ledger = executor(tmp_path)
-    ex.first, ex.second = ex.second, ex.first                            # config first: arcus (the A leg)
-    tr = execute.Trader(live.Pair(5.0, 2.0, P), ex, first_is_a=True, ledger=ledger, market="ANT",
-                        notional=P.notional, wall=ex.clock)
+    tr, lighter, arcus, ledger = trader(tmp_path, arcus_first=True)
     t0 = drive(tr, lambda tr: tr.q1 > 0)
     (op,) = ledger.events("open")
     assert [e["venue"] for e in ledger.events("leg")] == ["arcus", "lighter"]
@@ -439,7 +435,7 @@ def test_a_loss_of_exactly_ten_dollars_still_opens(tmp_path):
     drive(tr, lambda tr: tr.q1 > 0)
 
 
-def test_no_opens_while_either_venue_has_under_250_free_margin(tmp_path):
+def test_no_opens_while_either_venue_has_under_half_the_notional_free_margin(tmp_path):
     def setup(tr, lighter, ledger):
         tr.ex.second.venue.free = 249.0
     tr, lighter, ledger = blocked_at_first_signal(tmp_path, setup)
@@ -448,10 +444,26 @@ def test_no_opens_while_either_venue_has_under_250_free_margin(tmp_path):
     drive(tr, lambda tr: tr.q1 > 0, start=1200)
 
 
-def test_the_margin_floor_is_half_the_notional():
-    tr = execute.Trader.__new__(execute.Trader)
-    tr.notional = 100.0
-    assert tr.min_margin == 50.0
+def test_the_margin_floor_is_half_the_notional(tmp_path):
+    def setup(tr, lighter, ledger):
+        tr.notional, tr.ex.first.venue.free = 20.0, 9.0
+    tr, lighter, ledger = blocked_at_first_signal(tmp_path, setup)
+    assert lighter.placed == [] and ledger.events("block")[0]["why"] == "free margin $9"
+    tr.ex.first.venue.free = 10.0
+    drive(tr, lambda tr: tr.q1 > 0, start=1200)
+
+
+def test_a_first_leg_fill_under_the_second_venues_minimum_is_not_followed(tmp_path):
+    ex, lighter, arcus, ledger = executor(tmp_path, first_script=[("fill", 0.015, 0.0)], arcus_first=True)
+    got = run(ex.open("buy", "sell", 4.597, 100.0, 100.5))
+    assert (got.q1, got.q2, lighter.placed) == (0.068, 0.0, [])         # 0.068 under lighter's 0.1: never sent
+
+
+def test_an_ioc_under_the_venue_minimum_halts_instead_of_being_sent(tmp_path):
+    ex, lighter, arcus, ledger = executor(tmp_path, arcus_first=True)
+    with pytest.raises(execute.Halt, match="under the venue minimum"):
+        run(ex.flatten(ex.first, "sell", 0.03, 100.0))                 # $3 under arcus' $5
+    assert arcus.placed == []
 
 
 def test_legs_apart_by_more_than_a_step_are_levelled_on_the_longer_leg(tmp_path):

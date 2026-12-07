@@ -236,7 +236,8 @@ def test_query_order_fallbacks_already_terminal_cancel_and_positions_margin():
         (200, {"orders": []}),
         (200, {"orders": [{"orderId": "o-hist", "clientId": "c-hist", "status": "PARTIALLY_FILLED",
                            "timeInForce": "IOC", "originalSize": "0.5", "remainingSize": "0.15"}]}),
-        (200, {"orderId": "o-hist", "clientId": "c-hist", "status": "FILLED", "filledSize": "0.5"}),
+        (200, {"orderId": "o-hist", "clientId": "c-hist", "status": "FILLED", "filledSize": "0.5",
+                "avgFillPrice": "720.51"}),
         # position unsigned SHORT size -> -0.75; margin 404 -> 1.0; inWindDown -> liquidating
         (200, {"positions": {"23": {"marketId": 23, "marketDisplayName": MARKET, "side": "SHORT", "size": "0.75"}}}),
         (404, {}),
@@ -254,7 +255,8 @@ def test_query_order_fallbacks_already_terminal_cancel_and_positions_margin():
     st_hist = asyncio.run(v.query_order("c-hist"))
     assert st_hist is not None and (st_hist.state, st_hist.filled_qty) == (CANCELED, 0.35)
     st_direct = asyncio.run(v.query_order("c-hist"))
-    assert st_direct is not None and (st_direct.state, st_direct.filled_qty) == (FILLED, 0.5)
+    assert st_direct is not None and (st_direct.state, st_direct.filled_qty, st_direct.avg_px) == (FILLED, 0.5, 720.51)
+    assert st1 is not None and st1.avg_px is None                     # no avgFillPrice in the response
     assert "/v1/order/o-hist" in tr.calls[-1][1]
 
     assert abs(asyncio.run(v.position(MARKET)) + 0.75) < 1e-9

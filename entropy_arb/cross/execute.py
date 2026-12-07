@@ -1,6 +1,6 @@
 """Leg execution for one regression pair, B order (ticket 04).
 
-The first leg (config `first`; ANT live: arcus, the lagging venue) goes alone as an IOC capped `FIRST_CAP_BPS`
+The first leg (config `first`) goes alone as an IOC capped `FIRST_CAP_BPS`
 past this tick's depth price; only what it actually filled is sent to the second leg,
 as IOCs from `SECOND_CAP_BPS`, widening `WIDEN_BPS` per retry, within `RETRY_SEC`. If the
 second leg still falls more than a step short, the trader books what each leg holds,
@@ -10,9 +10,10 @@ the caller to finish on later ticks or to level.
 
 Each IOC is placed, then queried until the venue reports it final; every leg is a
 `leg` ledger event with its coid, limit, filled quantity, average price and latency.
-A venue that reports no average (arcus) is booked at the limit, flagged `avg_est`: a
+A venue that reports no average is booked at the limit, flagged `avg_est`: a
 worst-case price until fills are reconciled (ticket 05). An IOC whose outcome the venue
-never settles leaves the position unknown: `Halt`.
+never settles leaves the position unknown: `Halt`. An order under the venue's minimum size or
+notional is never sent: a second leg stops following (the trader levels), any other IOC halts.
 """
 from __future__ import annotations
 
@@ -49,10 +50,15 @@ class Legs(NamedTuple):
     p2: Optional[float]
 
 
+def tradable(qty: float, px: float, meta: MarketMeta) -> bool:
+    """Clears the venue's minimum size and notional."""
+    return qty >= meta.min_qty and qty * px >= meta.min_notional
+
+
 def size(notional: float, px: float, *metas: MarketMeta) -> float:
     """Base quantity for `notional` on every venue's step grid (steps nest); 0 if under any minimum."""
     q = floor_step(notional / px, max(m.qty_step for m in metas))
-    return q if all(q >= m.min_qty and q * px >= m.min_notional for m in metas) else 0.0
+    return q if all(tradable(q, px, m) for m in metas) else 0.0
 
 
 class Executor:
@@ -79,6 +85,8 @@ class Executor:
                   reduce_only: bool = False) -> tuple[float, Optional[float]]:
         """One IOC capped `cap_bps` past `ref_px`; (filled, average price). Halts if it never settles."""
         meta = leg.meta
+        if not tradable(qty, ref_px, meta):      # the venue would only reject it, every tick
+            raise Halt(f"{leg.venue.name} {why} {qty} under the venue minimum: close by hand")
         sign = 1 if side == "buy" else -1
         px = meta.round_px(ref_px * (1 + sign * cap_bps / 1e4), up=side != "buy")   # never past the cap
         self._seq += 1
@@ -124,7 +132,7 @@ class Executor:
         start = self.clock()
         for i in range(1 + self.RETRIES):
             rest = floor_step(qty - got, meta.qty_step)
-            if rest < meta.qty_step / 2:
+            if rest < meta.qty_step / 2 or not tradable(rest, ref_px, meta):
                 break
             if i:
                 if self.clock() - start >= self.RETRY_SEC:

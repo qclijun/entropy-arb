@@ -36,7 +36,7 @@ Config (YAML):
     stop_bps: 30
     max_hold: 86400
     mode: paper                  # or live (with --confirm-live)
-    first: lighter               # live: the venue whose IOC goes first
+    first: arcus                 # live: the venue whose IOC goes first (the lagging one)
 """
 from __future__ import annotations
 

@@ -838,7 +838,8 @@ class ArcusVenue:
             return None
         self._record_order_ids({**found, "clientId": found.get("clientId") or coid})
         state = _map_order_status(found, self._mark_liquidating)
-        return OrderStatus(coid, state, self._filled_qty(found))
+        avg = found.get("avgFillPrice")       # None until something fills
+        return OrderStatus(coid, state, self._filled_qty(found), float(avg) if avg else None)
 
     async def fetch_fills(
         self,
