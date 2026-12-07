@@ -1,0 +1,6041 @@
+{
+  "captured_at": 1796529018.1038525,
+  "captured_cst": "2026-12-06T11:50:18.103853+08:00",
+  "schedule": {
+    "success": true,
+    "result": {
+      "currentWeekNumber": 6,
+      "weeks": [
+        {
+          "weekNumber": 1,
+          "weekStartUnix": 1793059200,
+          "weekEndUnix": 1793664000,
+          "makerPoolUSDC": "100000",
+          "takerPoolUSDC": "100000",
+          "activityPoolUSDC": "20000"
+        },
+        {
+          "weekNumber": 2,
+          "weekStartUnix": 1793664000,
+          "weekEndUnix": 1794268800,
+          "makerPoolUSDC": "112500",
+          "takerPoolUSDC": "112500",
+          "activityPoolUSDC": "25000"
+        },
+        {
+          "weekNumber": 3,
+          "weekStartUnix": 1794268800,
+          "weekEndUnix": 1794873600,
+          "makerPoolUSDC": "125000",
+          "takerPoolUSDC": "125000",
+          "activityPoolUSDC": "30000"
+        },
+        {
+          "weekNumber": 4,
+          "weekStartUnix": 1794873600,
+          "weekEndUnix": 1795478400,
+          "makerPoolUSDC": "125000",
+          "takerPoolUSDC": "125000",
+          "activityPoolUSDC": "50000"
+        },
+        {
+          "weekNumber": 5,
+          "weekStartUnix": 1795478400,
+          "weekEndUnix": 1796083200,
+          "makerPoolUSDC": "125000",
+          "takerPoolUSDC": "125000",
+          "activityPoolUSDC": "50000"
+        },
+        {
+          "weekNumber": 6,
+          "weekStartUnix": 1796083200,
+          "weekEndUnix": 1796688000,
+          "makerPoolUSDC": "125000",
+          "takerPoolUSDC": "125000",
+          "activityPoolUSDC": "50000"
+        }
+      ],
+      "activities": [
+        {
+          "activityPoolId": "openai_volume",
+          "activityStartUnix": 1793059200,
+          "activityEndUnix": 1793664000,
+          "poolUSDC": "20000"
+        },
+        {
+          "activityPoolId": "open_interest",
+          "activityStartUnix": 1793664000,
+          "activityEndUnix": 1794268800,
+          "poolUSDC": "25000"
+        },
+        {
+          "activityPoolId": "open_interest",
+          "activityStartUnix": 1794268800,
+          "activityEndUnix": 1794873600,
+          "poolUSDC": "30000"
+        },
+        {
+          "activityPoolId": "open_interest",
+          "activityStartUnix": 1794873600,
+          "activityEndUnix": 1795478400,
+          "poolUSDC": "50000"
+        },
+        {
+          "activityPoolId": "open_interest",
+          "activityStartUnix": 1795478400,
+          "activityEndUnix": 1796083200,
+          "poolUSDC": "50000"
+        },
+        {
+          "activityPoolId": "open_interest",
+          "activityStartUnix": 1796083200,
+          "activityEndUnix": 1796688000,
+          "poolUSDC": "50000"
+        }
+      ]
+    }
+  },
+  "ondo_markets": {
+    "BTC": {
+      "market": "BTC-USD.P",
+      "underlyingMarket": "BTC-USD",
+      "displayName": "BTCUSD",
+      "longName": "Bitcoin",
+      "pair": {
+        "base": "BTC",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.0001",
+      "quoteIncrement": "1",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.009",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "40",
+          "maintenanceMarginRate": "0.0125",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "40",
+      "maxPositionBaseSize": "13",
+      "fundingRateMultiplier": "1",
+      "basisTradeMaxCollateralBaseSize": "1",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "tags": [
+        "Crypto"
+      ],
+      "logoUrl": "https://cache.enclave.market/tokens/BTC.svg",
+      "backgroundColour": "#E9983D",
+      "tradingState": "TRADING"
+    },
+    "ETH": {
+      "market": "ETH-USD.P",
+      "underlyingMarket": "ETH-USD",
+      "displayName": "ETHUSD",
+      "longName": "Ethereum",
+      "pair": {
+        "base": "ETH",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.001",
+      "quoteIncrement": "0.1",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "25",
+          "maintenanceMarginRate": "0.02",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "25",
+      "maxPositionBaseSize": "420",
+      "fundingRateMultiplier": "1",
+      "basisTradeMaxCollateralBaseSize": "37.5",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "tags": [
+        "Crypto"
+      ],
+      "logoUrl": "https://cache.enclave.market/tokens/ETH.svg",
+      "backgroundColour": "#715CCE",
+      "tradingState": "TRADING"
+    },
+    "AMD": {
+      "market": "AMD-USD.P",
+      "underlyingMarket": "AMD-USD",
+      "displayName": "AMDUSD",
+      "longName": "AMD",
+      "pair": {
+        "base": "AMD",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.01",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "10",
+          "maintenanceMarginRate": "0.05",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "10",
+      "maxPositionBaseSize": "2200",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "100",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 1,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "20:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-20:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-01-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-02-15",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-24",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-06-18",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-07-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-06",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-01-01",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-17",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-18",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-02-14",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-02-15",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-03-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-03-26",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-30",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-31",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-06-17",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-06-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-04",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-05",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-09-05",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-09-06",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-24",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-11-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-26",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2027-12-23",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-12-24",
+            "openHours": "closed"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2027
+      },
+      "tags": [
+        "Stock"
+      ],
+      "tradingState": "TRADING"
+    },
+    "COIN": {
+      "market": "COIN-USD.P",
+      "underlyingMarket": "COIN-USD",
+      "displayName": "COINUSD",
+      "longName": "Coinbase",
+      "pair": {
+        "base": "COIN",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.01",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "10",
+          "maintenanceMarginRate": "0.05",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "10",
+      "maxPositionBaseSize": "5700",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "100",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 1,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "20:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-20:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-01-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-02-15",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-24",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-06-18",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-07-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-06",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-01-01",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-17",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-18",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-02-14",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-02-15",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-03-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-03-26",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-30",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-31",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-06-17",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-06-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-04",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-05",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-09-05",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-09-06",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-24",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-11-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-26",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2027-12-23",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-12-24",
+            "openHours": "closed"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2027
+      },
+      "tags": [
+        "Stock"
+      ],
+      "tradingState": "TRADING"
+    },
+    "CRCL": {
+      "market": "CRCL-USD.P",
+      "underlyingMarket": "CRCL-USD",
+      "displayName": "CRCLUSD",
+      "longName": "Circle Internet Group",
+      "pair": {
+        "base": "CRCL",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.1",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "10",
+          "maintenanceMarginRate": "0.05",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "10",
+      "maxPositionBaseSize": "11000",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "1000",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 1,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "20:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-20:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-01-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-02-15",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-24",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-06-18",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-07-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-06",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-01-01",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-17",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-18",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-02-14",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-02-15",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-03-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-03-26",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-30",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-31",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-06-17",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-06-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-04",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-05",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-09-05",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-09-06",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-24",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-11-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-26",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2027-12-23",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-12-24",
+            "openHours": "closed"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2027
+      },
+      "tags": [
+        "Stock"
+      ],
+      "tradingState": "TRADING"
+    },
+    "INTC": {
+      "market": "INTC-USD.P",
+      "underlyingMarket": "INTC-USD",
+      "displayName": "INTCUSD",
+      "longName": "Intel",
+      "pair": {
+        "base": "INTC",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.1",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "10",
+          "maintenanceMarginRate": "0.05",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "10",
+      "maxPositionBaseSize": "11000",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "1000",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 1,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "20:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-20:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-01-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-02-15",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-24",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-06-18",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-07-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-06",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-01-01",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-17",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-18",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-02-14",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-02-15",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-03-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-03-26",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-30",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-31",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-06-17",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-06-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-04",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-05",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-09-05",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-09-06",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-24",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-11-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-26",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2027-12-23",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-12-24",
+            "openHours": "closed"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2027
+      },
+      "tags": [
+        "Stock"
+      ],
+      "tradingState": "TRADING"
+    },
+    "META": {
+      "market": "META-USD.P",
+      "underlyingMarket": "META-USD",
+      "displayName": "METAUSD",
+      "longName": "Meta Platforms",
+      "pair": {
+        "base": "META",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.01",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "10",
+          "maintenanceMarginRate": "0.05",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "10",
+      "maxPositionBaseSize": "1700",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "100",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 1,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "20:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-20:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-01-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-02-15",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-24",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-06-18",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-07-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-06",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-01-01",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-17",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-18",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-02-14",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-02-15",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-03-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-03-26",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-30",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-31",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-06-17",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-06-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-04",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-05",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-09-05",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-09-06",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-24",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-11-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-26",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2027-12-23",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-12-24",
+            "openHours": "closed"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2027
+      },
+      "tags": [
+        "Stock"
+      ],
+      "tradingState": "TRADING"
+    },
+    "MSTR": {
+      "market": "MSTR-USD.P",
+      "underlyingMarket": "MSTR-USD",
+      "displayName": "MSTRUSD",
+      "longName": "MicroStrategy",
+      "pair": {
+        "base": "MSTR",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.01",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "10",
+          "maintenanceMarginRate": "0.05",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "10",
+      "maxPositionBaseSize": "8100",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "100",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 2,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "20:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-20:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-01-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-02-15",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-24",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-06-18",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-07-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-06",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-01-01",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-17",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-18",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-02-14",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-02-15",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-03-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-03-26",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-30",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-31",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-06-17",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-06-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-04",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-05",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-09-05",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-09-06",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-24",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-11-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-26",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2027-12-23",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-12-24",
+            "openHours": "closed"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2027
+      },
+      "tags": [
+        "Stock"
+      ],
+      "tradingState": "TRADING"
+    },
+    "MU": {
+      "market": "MU-USD.P",
+      "underlyingMarket": "MU-USD",
+      "displayName": "MUUSD",
+      "longName": "Micron Technology",
+      "pair": {
+        "base": "MU",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.01",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "10",
+          "maintenanceMarginRate": "0.05",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "10",
+      "maxPositionBaseSize": "1100",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "20",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 1,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "20:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-20:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-01-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-02-15",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-24",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-06-18",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-07-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-06",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-01-01",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-17",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-18",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-02-14",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-02-15",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-03-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-03-26",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-30",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-31",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-06-17",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-06-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-04",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-05",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-09-05",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-09-06",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-24",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-11-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-26",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2027-12-23",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-12-24",
+            "openHours": "closed"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2027
+      },
+      "tags": [
+        "Stock"
+      ],
+      "tradingState": "TRADING"
+    },
+    "NVDA": {
+      "market": "NVDA-USD.P",
+      "underlyingMarket": "NVDA-USD",
+      "displayName": "NVDAUSD",
+      "longName": "NVIDIA",
+      "pair": {
+        "base": "NVDA",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.01",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "15",
+          "maintenanceMarginRate": "0.03334",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "15",
+      "maxPositionBaseSize": "4500",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "100",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 1,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "20:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-20:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-01-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-02-15",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-24",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-06-18",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-07-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-06",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-01-01",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-17",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-18",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-02-14",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-02-15",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-03-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-03-26",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-30",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-31",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-06-17",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-06-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-04",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-05",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-09-05",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-09-06",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-24",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-11-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-26",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2027-12-23",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-12-24",
+            "openHours": "closed"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2027
+      },
+      "tags": [
+        "Stock"
+      ],
+      "tradingState": "TRADING"
+    },
+    "SPCX": {
+      "market": "SPCX-USD.P",
+      "underlyingMarket": "SPCX-USD",
+      "displayName": "SPCXUSD",
+      "longName": "SpaceX",
+      "pair": {
+        "base": "SPCX",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.01",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "10",
+          "maintenanceMarginRate": "0.05",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "10",
+      "maxPositionBaseSize": "7100",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "100",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 2,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "20:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-20:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-01-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-02-15",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-24",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-06-18",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-07-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-06",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-01-01",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-17",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-18",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-02-14",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-02-15",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-03-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-03-26",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-30",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-31",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-06-17",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-06-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-04",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-05",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-09-05",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-09-06",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-24",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-11-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-26",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2027-12-23",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-12-24",
+            "openHours": "closed"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2027
+      },
+      "tags": [
+        "Stock"
+      ],
+      "tradingState": "TRADING"
+    },
+    "SNDK": {
+      "market": "SNDK-USD.P",
+      "underlyingMarket": "SNDK-USD",
+      "displayName": "SNDKUSD",
+      "longName": "Sandisk",
+      "pair": {
+        "base": "SNDK",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.001",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "5",
+          "maintenanceMarginRate": "0.1",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "5",
+      "maxPositionBaseSize": "11400",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "10",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "20:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-20:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-01-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-02-15",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-24",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-06-18",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-07-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-06",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-01-01",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-17",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-18",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-02-14",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-02-15",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-03-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-03-26",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-30",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-31",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-06-17",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-06-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-04",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-05",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-09-05",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-09-06",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-24",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-11-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-26",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2027-12-23",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-12-24",
+            "openHours": "closed"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2027
+      },
+      "tags": [
+        "Stock"
+      ],
+      "tradingState": "TRADING"
+    },
+    "TSLA": {
+      "market": "TSLA-USD.P",
+      "underlyingMarket": "TSLA-USD",
+      "displayName": "TSLAUSD",
+      "longName": "Tesla",
+      "pair": {
+        "base": "TSLA",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.01",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "10",
+          "maintenanceMarginRate": "0.05",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "10",
+      "maxPositionBaseSize": "2800",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "100",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 1,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "20:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-20:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-01-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-02-15",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-24",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-06-18",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-07-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-06",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-01-01",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-17",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-18",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-02-14",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-02-15",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-03-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-03-26",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-30",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-31",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-06-17",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-06-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-04",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-05",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-09-05",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-09-06",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-24",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-11-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-26",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2027-12-23",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-12-24",
+            "openHours": "closed"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2027
+      },
+      "tags": [
+        "Stock"
+      ],
+      "tradingState": "TRADING"
+    },
+    "XAG": {
+      "market": "XAG-USD.P",
+      "underlyingMarket": "XAG-USD",
+      "displayName": "XAGUSD",
+      "longName": "Silver",
+      "pair": {
+        "base": "XAG",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.01",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "25",
+          "maintenanceMarginRate": "0.02",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "25",
+      "maxPositionBaseSize": "15000",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "300",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 2,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "18:00-23:59"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "00:00-13:00"
+          },
+          {
+            "date": "2026-06-20",
+            "openHours": "06:00-18:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "00:00-13:00"
+          },
+          {
+            "date": "2026-07-04",
+            "openHours": "06:00-18:00"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-14:45"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-13:45"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-17:00"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2026
+      },
+      "tags": [
+        "Commodity"
+      ],
+      "tradingState": "TRADING"
+    },
+    "XAU": {
+      "market": "XAU-USD.P",
+      "underlyingMarket": "XAU-USD",
+      "displayName": "XAUUSD",
+      "longName": "Gold",
+      "pair": {
+        "base": "XAU",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.001",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "25",
+          "maintenanceMarginRate": "0.02",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "25",
+      "maxPositionBaseSize": "230",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "6",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 2,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "18:00-23:59"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "00:00-13:00"
+          },
+          {
+            "date": "2026-06-20",
+            "openHours": "06:00-18:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "00:00-13:00"
+          },
+          {
+            "date": "2026-07-04",
+            "openHours": "06:00-18:00"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-14:45"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-13:45"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-17:00"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2026
+      },
+      "tags": [
+        "Commodity"
+      ],
+      "tradingState": "TRADING"
+    },
+    "WTI": {
+      "market": "WTI-USD.P",
+      "underlyingMarket": "WTI-USD",
+      "displayName": "WTIUSD",
+      "longName": "Oil",
+      "pair": {
+        "base": "WTI",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.01",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "20",
+          "maintenanceMarginRate": "0.025",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "20",
+      "maxPositionBaseSize": "11000",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "333",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 2,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "18:00-23:59"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "00:00-13:00"
+          },
+          {
+            "date": "2026-06-20",
+            "openHours": "06:00-18:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "00:00-13:00"
+          },
+          {
+            "date": "2026-07-04",
+            "openHours": "06:00-18:00"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "00:00-14:30&18:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-14:45"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-13:45"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-17:00"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2026
+      },
+      "tags": [
+        "Commodity"
+      ],
+      "logoUrl": "https://cache.enclave.market/tokens/WTI.svg",
+      "tradingState": "TRADING"
+    },
+    "DRAM": {
+      "market": "DRAM-USD.P",
+      "underlyingMarket": "DRAM-USD",
+      "displayName": "DRAMUSD",
+      "longName": "Roundhill Memory ETF",
+      "pair": {
+        "base": "DRAM",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.1",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "10",
+          "maintenanceMarginRate": "0.05",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "10",
+      "maxPositionBaseSize": "18000",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "100",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "20:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-20:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-01-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-02-15",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-24",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-06-18",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-07-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-06",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-01-01",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-17",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-18",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-02-14",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-02-15",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-03-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-03-26",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-30",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-31",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-06-17",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-06-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-04",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-05",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-09-05",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-09-06",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-24",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-11-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-26",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2027-12-23",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-12-24",
+            "openHours": "closed"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2027
+      },
+      "tags": [
+        "ETF"
+      ],
+      "tradingState": "TRADING"
+    },
+    "SOXL": {
+      "market": "SOXL-USD.P",
+      "underlyingMarket": "SOXL-USD",
+      "displayName": "SOXLUSD",
+      "longName": "Direxion Daily Semiconductor Bull 3X",
+      "pair": {
+        "base": "SOXL",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.01",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "10",
+          "maintenanceMarginRate": "0.05",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "10",
+      "maxPositionBaseSize": "9700",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "200",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "listedAt": "2026-08-18T00:00:00Z",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 1,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "20:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-23:59",
+          "00:00-20:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-01-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-02-15",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-04-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-24",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-06-18",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-07-02",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-06",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-01-01",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-17",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-01-18",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-02-14",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-02-15",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-03-25",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-03-26",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-30",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-05-31",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-06-17",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-06-18",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-04",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-07-05",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-09-05",
+            "openHours": "closed"
+          },
+          {
+            "date": "2027-09-06",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-24",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-11-25",
+            "openHours": "20:00-23:59"
+          },
+          {
+            "date": "2027-11-26",
+            "openHours": "00:00-17:00"
+          },
+          {
+            "date": "2027-12-23",
+            "openHours": "00:00-20:00"
+          },
+          {
+            "date": "2027-12-24",
+            "openHours": "closed"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2027
+      },
+      "tags": [
+        "ETF"
+      ],
+      "tradingState": "TRADING"
+    },
+    "US100": {
+      "market": "US100-USD.P",
+      "underlyingMarket": "US100-USD",
+      "displayName": "US100USD",
+      "longName": "US100",
+      "pair": {
+        "base": "US100",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.0001",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "25",
+          "maintenanceMarginRate": "0.02",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "25",
+      "maxPositionBaseSize": "34",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "1.5",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "maxDiscoveryResetsAllowed": 1,
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "18:00-23:59"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "00:00-13:00&18:00-23:59"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "00:00-13:00&18:00-23:59"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "00:00-09:15"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "00:00-13:00&18:00-23:59"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "00:00-13:00"
+          },
+          {
+            "date": "2026-06-20",
+            "openHours": "06:00-18:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "00:00-13:00"
+          },
+          {
+            "date": "2026-07-04",
+            "openHours": "06:00-18:00"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "00:00-13:00&18:00-23:59"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "00:00-13:00&18:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-13:15"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-13:15"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-17:00"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2026
+      },
+      "tags": [
+        "Index"
+      ],
+      "tradingState": "TRADING"
+    },
+    "US500": {
+      "market": "US500-USD.P",
+      "underlyingMarket": "US500-USD",
+      "displayName": "US500USD",
+      "longName": "US500",
+      "pair": {
+        "base": "US500",
+        "quote": "USD"
+      },
+      "baseIncrement": "0.001",
+      "quoteIncrement": "0.01",
+      "dailyInterestRate": "0.0003",
+      "fundingIntervalDivisions": 8,
+      "interestDampingRange": "0.0000625",
+      "fundingRateCap": "0.01",
+      "marginInfo": [
+        {
+          "positionBracketUsd": "1000000",
+          "maxLeverage": "25",
+          "maintenanceMarginRate": "0.02",
+          "maintenanceAmount": "0"
+        }
+      ],
+      "defaultLeverage": "25",
+      "maxPositionBaseSize": "130",
+      "fundingRateMultiplier": "0.5",
+      "basisTradeMaxCollateralBaseSize": "50",
+      "makerFee": "0.0002",
+      "takerFee": "0.0005",
+      "impactPriceQuoteSize": "1000",
+      "discoveryOracleThreshold": "0.9",
+      "schedule": {
+        "timezone": "America/New_York",
+        "openHours": [
+          "18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00&18:00-23:59",
+          "00:00-17:00",
+          "closed"
+        ],
+        "holidays": [
+          {
+            "date": "2026-01-01",
+            "openHours": "18:00-23:59"
+          },
+          {
+            "date": "2026-01-19",
+            "openHours": "00:00-13:00&18:00-23:59"
+          },
+          {
+            "date": "2026-02-16",
+            "openHours": "00:00-13:00&18:00-23:59"
+          },
+          {
+            "date": "2026-04-03",
+            "openHours": "00:00-09:15"
+          },
+          {
+            "date": "2026-05-25",
+            "openHours": "00:00-13:00&18:00-23:59"
+          },
+          {
+            "date": "2026-06-19",
+            "openHours": "00:00-13:00"
+          },
+          {
+            "date": "2026-06-20",
+            "openHours": "06:00-18:00"
+          },
+          {
+            "date": "2026-07-03",
+            "openHours": "00:00-13:00"
+          },
+          {
+            "date": "2026-07-04",
+            "openHours": "06:00-18:00"
+          },
+          {
+            "date": "2026-09-07",
+            "openHours": "00:00-13:00&18:00-23:59"
+          },
+          {
+            "date": "2026-11-26",
+            "openHours": "00:00-13:00&18:00-23:59"
+          },
+          {
+            "date": "2026-11-27",
+            "openHours": "00:00-13:15"
+          },
+          {
+            "date": "2026-12-24",
+            "openHours": "00:00-13:15"
+          },
+          {
+            "date": "2026-12-25",
+            "openHours": "closed"
+          },
+          {
+            "date": "2026-12-31",
+            "openHours": "00:00-17:00"
+          }
+        ],
+        "holidayCoverageStartYear": 2026,
+        "holidayCoverageEndYear": 2026
+      },
+      "tags": [
+        "Index"
+      ],
+      "tradingState": "TRADING"
+    }
+  },
+  "ondo_volume_24h": {
+    "BTC": 17408687.7566,
+    "ETH": 6937380.891,
+    "AMD": 1301800.428,
+    "COIN": 5459538.4976,
+    "CRCL": 4032883.05,
+    "INTC": 1060791.27,
+    "META": 441783.569,
+    "MSTR": 3684021.0308,
+    "MU": 2163301.2624,
+    "NVDA": 2814238.3878,
+    "SPCX": 2576818.3925,
+    "SNDK": 1517637.13318,
+    "TSLA": 407247.4525,
+    "XAG": 511409.379,
+    "XAU": 8891348.1889,
+    "WTI": 1054901.952,
+    "DRAM": 1316105.74,
+    "SOXL": 1173026.0016,
+    "US100": 17691960.340692,
+    "US500": 8609193.5997
+  },
+  "ondo_oi": {
+    "BTC": 2267735.4628077215,
+    "ETH": 1532458.313790606,
+    "AMD": 218585.5342,
+    "COIN": 243970.7921,
+    "CRCL": 617598.052,
+    "INTC": 361344.06,
+    "META": 668511.246,
+    "MSTR": 743871.7986,
+    "MU": 511735.0854,
+    "NVDA": 1237270.255,
+    "SPCX": 1783831.39,
+    "SNDK": 382877.599480416,
+    "TSLA": 925334.626,
+    "XAG": 3864647.530387,
+    "XAU": 6781677.120582672,
+    "WTI": 2012931.648,
+    "DRAM": 522984.504,
+    "SOXL": 612715.4396,
+    "US100": 9125259.300928,
+    "US500": 10525300.933561746
+  },
+  "ondo_trades_summary": {
+    "US500": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 6.057,
+      "trades_per_h": 165.097,
+      "recent_vol_h": 188602.74,
+      "med_trade_usd": 1196.45,
+      "p90_trade_usd": 2252.01,
+      "sweeps_500_h": 94.27,
+      "t_min": 1796507217.143228,
+      "t_max": 1796528936.397022
+    },
+    "US100": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 2.989,
+      "trades_per_h": 334.551,
+      "recent_vol_h": 353089.66,
+      "med_trade_usd": 747.1,
+      "p90_trade_usd": 2250.51,
+      "sweeps_500_h": 193.036,
+      "t_min": 1796518263.002041,
+      "t_max": 1796528941.157019
+    },
+    "DRAM": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 22.109,
+      "trades_per_h": 45.23,
+      "recent_vol_h": 55585.51,
+      "med_trade_usd": 318.76,
+      "p90_trade_usd": 3294.94,
+      "sweeps_500_h": 20.354,
+      "t_min": 1796449432.163204,
+      "t_max": 1796528879.95707
+    },
+    "SOXL": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 10.481,
+      "trades_per_h": 95.409,
+      "recent_vol_h": 56244.66,
+      "med_trade_usd": 260.52,
+      "p90_trade_usd": 1199.34,
+      "sweeps_500_h": 40.549,
+      "t_min": 1796491293.648471,
+      "t_max": 1796528880.04507
+    },
+    "MU": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 11.158,
+      "trades_per_h": 89.624,
+      "recent_vol_h": 77565.92,
+      "med_trade_usd": 400.34,
+      "p90_trade_usd": 2300.73,
+      "sweeps_500_h": 36.298,
+      "t_min": 1796488859.62626,
+      "t_max": 1796528878.82107
+    },
+    "TSLA": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 26.312,
+      "trades_per_h": 38.005,
+      "recent_vol_h": 18995.02,
+      "med_trade_usd": 48.88,
+      "p90_trade_usd": 1595.99,
+      "sweeps_500_h": 7.867,
+      "t_min": 1796434303.767814,
+      "t_max": 1796528879.29307
+    },
+    "NVDA": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 12.893,
+      "trades_per_h": 77.564,
+      "recent_vol_h": 47722.84,
+      "med_trade_usd": 31.32,
+      "p90_trade_usd": 1499.11,
+      "sweeps_500_h": 22.183,
+      "t_min": 1796482616.323596,
+      "t_max": 1796528878.95307
+    },
+    "SPCX": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 14.807,
+      "trades_per_h": 67.537,
+      "recent_vol_h": 118189.66,
+      "med_trade_usd": 400.03,
+      "p90_trade_usd": 5783.73,
+      "sweeps_500_h": 24.111,
+      "t_min": 1796475726.541359,
+      "t_max": 1796528879.13707
+    },
+    "INTC": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 15.959,
+      "trades_per_h": 62.662,
+      "recent_vol_h": 46180.63,
+      "med_trade_usd": 297.8,
+      "p90_trade_usd": 1996.28,
+      "sweeps_500_h": 13.472,
+      "t_min": 1796471580.684771,
+      "t_max": 1796528878.533069
+    },
+    "META": {
+      "raw_count": 1000,
+      "wkd_count": 775,
+      "span_h": 26.757,
+      "trades_per_h": 28.964,
+      "recent_vol_h": 24405.77,
+      "med_trade_usd": 49.09,
+      "p90_trade_usd": 1996.99,
+      "sweeps_500_h": 5.344,
+      "t_min": 1796432708.209331,
+      "t_max": 1796528878.72107
+    },
+    "AMD": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 14.705,
+      "trades_per_h": 68.006,
+      "recent_vol_h": 48870.22,
+      "med_trade_usd": 412.55,
+      "p90_trade_usd": 2537.45,
+      "sweeps_500_h": 29.378,
+      "t_min": 1796476097.613152,
+      "t_max": 1796528877.897069
+    },
+    "COIN": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 9.377,
+      "trades_per_h": 106.646,
+      "recent_vol_h": 87007.45,
+      "med_trade_usd": 473.69,
+      "p90_trade_usd": 1640.51,
+      "sweeps_500_h": 49.27,
+      "t_min": 1796495278.777109,
+      "t_max": 1796529003.820975
+    },
+    "MSTR": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 10.47,
+      "trades_per_h": 95.512,
+      "recent_vol_h": 66679.37,
+      "med_trade_usd": 159.77,
+      "p90_trade_usd": 2000.49,
+      "sweeps_500_h": 18.243,
+      "t_min": 1796491345.008453,
+      "t_max": 1796528878.78507
+    },
+    "SNDK": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 10.374,
+      "trades_per_h": 96.393,
+      "recent_vol_h": 26270.27,
+      "med_trade_usd": 33.65,
+      "p90_trade_usd": 440.01,
+      "sweeps_500_h": 9.254,
+      "t_min": 1796491690.744348,
+      "t_max": 1796528879.26107
+    },
+    "CRCL": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 9.556,
+      "trades_per_h": 104.648,
+      "recent_vol_h": 95545.54,
+      "med_trade_usd": 186.26,
+      "p90_trade_usd": 2592.38,
+      "sweeps_500_h": 36.522,
+      "t_min": 1796494637.929721,
+      "t_max": 1796528878.257069
+    },
+    "XAU": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 3.903,
+      "trades_per_h": 256.228,
+      "recent_vol_h": 195810.2,
+      "med_trade_usd": 393.98,
+      "p90_trade_usd": 1806.97,
+      "sweeps_500_h": 98.648,
+      "t_min": 1796514990.072647,
+      "t_max": 1796528892.77306
+    },
+    "XAG": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 13.571,
+      "trades_per_h": 73.685,
+      "recent_vol_h": 18503.35,
+      "med_trade_usd": 31.22,
+      "p90_trade_usd": 799.89,
+      "sweeps_500_h": 12.969,
+      "t_min": 1796480184.829693,
+      "t_max": 1796528879.64907
+    },
+    "WTI": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 22.655,
+      "trades_per_h": 44.141,
+      "recent_vol_h": 43943.59,
+      "med_trade_usd": 198.61,
+      "p90_trade_usd": 1881.96,
+      "sweeps_500_h": 19.643,
+      "t_min": 1796447486.184801,
+      "t_max": 1796528879.70907
+    },
+    "BTC": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 2.552,
+      "trades_per_h": 391.828,
+      "recent_vol_h": 199849.96,
+      "med_trade_usd": 199.7,
+      "p90_trade_usd": 1597.97,
+      "sweeps_500_h": 108.145,
+      "t_min": 1796519855.956697,
+      "t_max": 1796529001.076977
+    },
+    "ETH": {
+      "raw_count": 1000,
+      "wkd_count": 1000,
+      "span_h": 8.227,
+      "trades_per_h": 121.554,
+      "recent_vol_h": 49801.12,
+      "med_trade_usd": 45.79,
+      "p90_trade_usd": 999.85,
+      "sweeps_500_h": 27.106,
+      "t_min": 1796499428.21783,
+      "t_max": 1796529004.724974
+    }
+  },
+  "lighter_details": {
+    "SNDK": {
+      "symbol": "SNDK",
+      "market_id": 11649,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.0280",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 4,
+      "supported_price_decimals": 2,
+      "supported_quote_decimals": 6,
+      "created_at": "1795187716581",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 4,
+      "price_decimals": 2,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 666,
+      "min_initial_margin_fraction": 500,
+      "maintenance_margin_fraction": 300,
+      "closeout_margin_fraction": 200,
+      "mark_price": "103.97",
+      "index_price": "103.87",
+      "last_trade_price": 103.98,
+      "daily_trades_count": 33147,
+      "daily_base_token_volume": 54806.079,
+      "daily_quote_token_volume": 5651438.184759,
+      "daily_price_low": 99.87,
+      "daily_price_high": 105.67,
+      "daily_price_change": 2.838492730689348,
+      "open_interest": 10077.9916,
+      "open_interest_limit": "961815.9084",
+      "open_interest_usd": "2095617.573304",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "US100": {
+      "symbol": "US100",
+      "market_id": 181,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.000200",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 6,
+      "supported_price_decimals": 0,
+      "supported_quote_decimals": 6,
+      "created_at": "1779199406549",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 6,
+      "price_decimals": 0,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 500,
+      "min_initial_margin_fraction": 333,
+      "maintenance_margin_fraction": 200,
+      "closeout_margin_fraction": 133,
+      "mark_price": "26801",
+      "index_price": "26781",
+      "last_trade_price": 26794,
+      "daily_trades_count": 25097,
+      "daily_base_token_volume": 223.704272,
+      "daily_quote_token_volume": 5982325.91304,
+      "daily_price_low": 26500,
+      "daily_price_high": 26917,
+      "daily_price_change": 0.07096171802054155,
+      "open_interest": 121.50808,
+      "open_interest_limit": "3731.204059",
+      "open_interest_usd": "6513076.104160",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "BTC": {
+      "symbol": "BTC",
+      "market_id": 1,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.00007",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "281474976.710655",
+      "supported_size_decimals": 5,
+      "supported_price_decimals": 1,
+      "supported_quote_decimals": 6,
+      "created_at": "1737098461107",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 5,
+      "price_decimals": 1,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 500,
+      "min_initial_margin_fraction": 200,
+      "maintenance_margin_fraction": 120,
+      "closeout_margin_fraction": 80,
+      "mark_price": "44212.1",
+      "index_price": "44221.2",
+      "last_trade_price": 44210.8,
+      "daily_trades_count": 1155895,
+      "daily_base_token_volume": 46868.37469,
+      "daily_quote_token_volume": 2051044411.794643,
+      "daily_price_low": 40826.6,
+      "daily_price_high": 45410.8,
+      "daily_price_change": -0.7018063768740654,
+      "open_interest": 2284.47936,
+      "open_interest_limit": "1629816.13716",
+      "open_interest_usd": "202003259.824512",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710655,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 2,
+      "market_flags": 0,
+      "funding_premium_multiplier": 100,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0100"
+    },
+    "AMD": {
+      "symbol": "AMD",
+      "market_id": 138,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.0100",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 4,
+      "supported_price_decimals": 2,
+      "supported_quote_decimals": 6,
+      "created_at": "1770669512153",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 4,
+      "price_decimals": 2,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 1000,
+      "min_initial_margin_fraction": 1000,
+      "maintenance_margin_fraction": 600,
+      "closeout_margin_fraction": 400,
+      "mark_price": "449.03",
+      "index_price": "448.79",
+      "last_trade_price": 449.12,
+      "daily_trades_count": 5514,
+      "daily_base_token_volume": 4016.4320000000002,
+      "daily_quote_token_volume": 1798190.869284,
+      "daily_price_low": 438.79,
+      "daily_price_high": 450.87,
+      "daily_price_change": 0.00445335114673792,
+      "open_interest": 2301.29,
+      "open_interest_limit": "222702.2693",
+      "open_interest_usd": "2066696.497400",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "SOXL": {
+      "symbol": "SOXL",
+      "market_id": 197,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.0500",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 4,
+      "supported_price_decimals": 2,
+      "supported_quote_decimals": 6,
+      "created_at": "1781190442993",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 4,
+      "price_decimals": 2,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 500,
+      "min_initial_margin_fraction": 500,
+      "maintenance_margin_fraction": 300,
+      "closeout_margin_fraction": 200,
+      "mark_price": "37.89",
+      "index_price": "37.89",
+      "last_trade_price": 37.95,
+      "daily_trades_count": 5052,
+      "daily_base_token_volume": 95747.8129,
+      "daily_quote_token_volume": 3622519.2337720003,
+      "daily_price_low": 36.5,
+      "daily_price_high": 38.52,
+      "daily_price_change": -0.550314465408805,
+      "open_interest": 41327.0839,
+      "open_interest_limit": "2639218.7912",
+      "open_interest_usd": "3131766.417942",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "MSTR": {
+      "symbol": "MSTR",
+      "market_id": 122,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.0400",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 4,
+      "supported_price_decimals": 2,
+      "supported_quote_decimals": 6,
+      "created_at": "1767814866816",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 4,
+      "price_decimals": 2,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 1000,
+      "min_initial_margin_fraction": 1000,
+      "maintenance_margin_fraction": 600,
+      "closeout_margin_fraction": 400,
+      "mark_price": "59.11",
+      "index_price": "58.95",
+      "last_trade_price": 59,
+      "daily_trades_count": 7865,
+      "daily_base_token_volume": 42299.812,
+      "daily_quote_token_volume": 2452124.993274,
+      "daily_price_low": 54.65,
+      "daily_price_high": 61.49,
+      "daily_price_change": -2.704485488126649,
+      "open_interest": 13014.2254,
+      "open_interest_limit": "1691761.1233",
+      "open_interest_usd": "1538541.726788",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "COIN": {
+      "symbol": "COIN",
+      "market_id": 109,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.030",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 3,
+      "supported_price_decimals": 3,
+      "supported_quote_decimals": 6,
+      "created_at": "1764093549135",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 3,
+      "price_decimals": 3,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 1000,
+      "min_initial_margin_fraction": 1000,
+      "maintenance_margin_fraction": 600,
+      "closeout_margin_fraction": 400,
+      "mark_price": "87.544",
+      "index_price": "87.190",
+      "last_trade_price": 87.543,
+      "daily_trades_count": 10471,
+      "daily_base_token_volume": 46810.458,
+      "daily_quote_token_volume": 4033831.49873,
+      "daily_price_low": 81.947,
+      "daily_price_high": 89.731,
+      "daily_price_change": -1.0478128179043744,
+      "open_interest": 3844.209,
+      "open_interest_limit": "1142282.737",
+      "open_interest_usd": "673074.865392",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "CRCL": {
+      "symbol": "CRCL",
+      "market_id": 121,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.065",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 3,
+      "supported_price_decimals": 3,
+      "supported_quote_decimals": 6,
+      "created_at": "1767814866811",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 3,
+      "price_decimals": 3,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 1000,
+      "min_initial_margin_fraction": 1000,
+      "maintenance_margin_fraction": 600,
+      "closeout_margin_fraction": 400,
+      "mark_price": "44.172",
+      "index_price": "43.957",
+      "last_trade_price": 44.122,
+      "daily_trades_count": 21382,
+      "daily_base_token_volume": 165935.351,
+      "daily_quote_token_volume": 7057343.874122,
+      "daily_price_low": 39.751,
+      "daily_price_high": 44.413,
+      "daily_price_change": 1.6682796442232362,
+      "open_interest": 16995.232,
+      "open_interest_limit": "2263877.569",
+      "open_interest_usd": "1501426.775808",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "DRAM": {
+      "symbol": "DRAM",
+      "market_id": 195,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.100",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 3,
+      "supported_price_decimals": 3,
+      "supported_quote_decimals": 6,
+      "created_at": "1781190442885",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 3,
+      "price_decimals": 3,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 500,
+      "min_initial_margin_fraction": 500,
+      "maintenance_margin_fraction": 300,
+      "closeout_margin_fraction": 200,
+      "mark_price": "41.950",
+      "index_price": "41.940",
+      "last_trade_price": 41.945,
+      "daily_trades_count": 3438,
+      "daily_base_token_volume": 109017.594,
+      "daily_quote_token_volume": 4564617.427726,
+      "daily_price_low": 40.919,
+      "daily_price_high": 42.301,
+      "daily_price_change": 0.15998853813458142,
+      "open_interest": 29723.669,
+      "open_interest_limit": "2383790.226",
+      "open_interest_usd": "2493815.829100",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "MU": {
+      "symbol": "MU",
+      "market_id": 164,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.0060",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 4,
+      "supported_price_decimals": 2,
+      "supported_quote_decimals": 6,
+      "created_at": "1777566285723",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 4,
+      "price_decimals": 2,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 666,
+      "min_initial_margin_fraction": 500,
+      "maintenance_margin_fraction": 300,
+      "closeout_margin_fraction": 200,
+      "mark_price": "728.96",
+      "index_price": "728.63",
+      "last_trade_price": 728.87,
+      "daily_trades_count": 10791,
+      "daily_base_token_volume": 5496.1885999999995,
+      "daily_quote_token_volume": 3991362.680843,
+      "daily_price_low": 707.8,
+      "daily_price_high": 735.89,
+      "daily_price_change": 0.4063808684152524,
+      "open_interest": 2502.2649,
+      "open_interest_limit": "137181.7383",
+      "open_interest_usd": "3648102.043008",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "INTC": {
+      "symbol": "INTC",
+      "market_id": 137,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.055",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 3,
+      "supported_price_decimals": 3,
+      "supported_quote_decimals": 6,
+      "created_at": "1770669512152",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 3,
+      "price_decimals": 3,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 1000,
+      "min_initial_margin_fraction": 1000,
+      "maintenance_margin_fraction": 600,
+      "closeout_margin_fraction": 400,
+      "mark_price": "57.435",
+      "index_price": "57.403",
+      "last_trade_price": 57.412,
+      "daily_trades_count": 7139,
+      "daily_base_token_volume": 31985.576,
+      "daily_quote_token_volume": 1820857.899247,
+      "daily_price_low": 55.471,
+      "daily_price_high": 58.214,
+      "daily_price_change": -1.1399249233736268,
+      "open_interest": 23884.311,
+      "open_interest_limit": "1741098.633",
+      "open_interest_usd": "2743590.804570",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "US500": {
+      "symbol": "US500",
+      "market_id": 180,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.00070",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 5,
+      "supported_price_decimals": 1,
+      "supported_quote_decimals": 6,
+      "created_at": "1779199406489",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 5,
+      "price_decimals": 1,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 500,
+      "min_initial_margin_fraction": 200,
+      "maintenance_margin_fraction": 120,
+      "closeout_margin_fraction": 80,
+      "mark_price": "7269.8",
+      "index_price": "7267.2",
+      "last_trade_price": 7271.4,
+      "daily_trades_count": 4061,
+      "daily_base_token_volume": 385.69698,
+      "daily_quote_token_volume": 2800192.475838,
+      "daily_price_low": 7227.5,
+      "daily_price_high": 7294.1,
+      "daily_price_change": -0.06596850004123031,
+      "open_interest": 317.28732,
+      "open_interest_limit": "13755.53660",
+      "open_interest_usd": "4613230.717872",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "XAG": {
+      "symbol": "XAG",
+      "market_id": 93,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.08",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "5000000.000000",
+      "supported_size_decimals": 2,
+      "supported_price_decimals": 4,
+      "supported_quote_decimals": 6,
+      "created_at": "1760970348731",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 2,
+      "price_decimals": 4,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 666,
+      "min_initial_margin_fraction": 400,
+      "maintenance_margin_fraction": 240,
+      "closeout_margin_fraction": 160,
+      "mark_price": "46.1714",
+      "index_price": "46.1246",
+      "last_trade_price": 46.1732,
+      "daily_trades_count": 5452,
+      "daily_base_token_volume": 105635.14,
+      "daily_quote_token_volume": 4869473.639242,
+      "daily_price_low": 45.7847,
+      "daily_price_high": 46.33,
+      "daily_price_change": -0.1703757997176259,
+      "open_interest": 93749.38,
+      "open_interest_limit": "2165842.92",
+      "open_interest_usd": "8657080.247464",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 3,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "NVDA": {
+      "symbol": "NVDA",
+      "market_id": 110,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.025",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 3,
+      "supported_price_decimals": 3,
+      "supported_quote_decimals": 6,
+      "created_at": "1764167969615",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 3,
+      "price_decimals": 3,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 666,
+      "min_initial_margin_fraction": 500,
+      "maintenance_margin_fraction": 300,
+      "closeout_margin_fraction": 200,
+      "mark_price": "134.499",
+      "index_price": "134.406",
+      "last_trade_price": 134.474,
+      "daily_trades_count": 51086,
+      "daily_base_token_volume": 132137.432,
+      "daily_quote_token_volume": 17627331.748868,
+      "daily_price_low": 130.447,
+      "daily_price_high": 134.961,
+      "daily_price_change": 0.11914158488093288,
+      "open_interest": 44359.657,
+      "open_interest_limit": "743499.951",
+      "open_interest_usd": "11932659.013686",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "TSLA": {
+      "symbol": "TSLA",
+      "market_id": 112,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.0150",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 4,
+      "supported_price_decimals": 2,
+      "supported_quote_decimals": 6,
+      "created_at": "1764167993606",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 4,
+      "price_decimals": 2,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 666,
+      "min_initial_margin_fraction": 500,
+      "maintenance_margin_fraction": 300,
+      "closeout_margin_fraction": 200,
+      "mark_price": "409.07",
+      "index_price": "408.85",
+      "last_trade_price": 409,
+      "daily_trades_count": 20824,
+      "daily_base_token_volume": 14076.0131,
+      "daily_quote_token_volume": 5732476.076881,
+      "daily_price_low": 402.59,
+      "daily_price_high": 409.71,
+      "daily_price_change": 0.17389600529035734,
+      "open_interest": 5914.273,
+      "open_interest_limit": "244456.9389",
+      "open_interest_usd": "4838703.312220",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "WTI": {
+      "symbol": "WTI",
+      "market_id": 145,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.060",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 3,
+      "supported_price_decimals": 3,
+      "supported_quote_decimals": 6,
+      "created_at": "1771440148271",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 3,
+      "price_decimals": 3,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 500,
+      "min_initial_margin_fraction": 500,
+      "maintenance_margin_fraction": 300,
+      "closeout_margin_fraction": 200,
+      "mark_price": "83.214",
+      "index_price": "83.175",
+      "last_trade_price": 83.221,
+      "daily_trades_count": 25265,
+      "daily_base_token_volume": 35286.675,
+      "daily_quote_token_volume": 2928359.013903,
+      "daily_price_low": 82.562,
+      "daily_price_high": 83.329,
+      "daily_price_change": 0.6957384507417177,
+      "open_interest": 25825.463,
+      "open_interest_limit": "1201720.864",
+      "open_interest_usd": "4298080.156164",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 3,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "ETH": {
+      "symbol": "ETH",
+      "market_id": 0,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.0020",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "281474976.710655",
+      "supported_size_decimals": 4,
+      "supported_price_decimals": 2,
+      "supported_quote_decimals": 6,
+      "created_at": "1737098461100",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 4,
+      "price_decimals": 2,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 500,
+      "min_initial_margin_fraction": 200,
+      "maintenance_margin_fraction": 120,
+      "closeout_margin_fraction": 80,
+      "mark_price": "1396.77",
+      "index_price": "1397.31",
+      "last_trade_price": 1397.22,
+      "daily_trades_count": 434852,
+      "daily_base_token_volume": 490603.1775,
+      "daily_quote_token_volume": 672208952.635779,
+      "daily_price_low": 1243.51,
+      "daily_price_high": 1423.07,
+      "daily_price_change": -0.3110708399626144,
+      "open_interest": 39844.3363,
+      "open_interest_limit": "51588732.6030",
+      "open_interest_usd": "111306747.227502",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710655,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 2,
+      "market_flags": 0,
+      "funding_premium_multiplier": 100,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0100"
+    },
+    "META": {
+      "symbol": "META",
+      "market_id": 117,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.0080",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 4,
+      "supported_price_decimals": 2,
+      "supported_quote_decimals": 6,
+      "created_at": "1764342093420",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 4,
+      "price_decimals": 2,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 666,
+      "min_initial_margin_fraction": 500,
+      "maintenance_margin_fraction": 300,
+      "closeout_margin_fraction": 200,
+      "mark_price": "618.72",
+      "index_price": "618.69",
+      "last_trade_price": 618.58,
+      "daily_trades_count": 17675,
+      "daily_base_token_volume": 6718.9224,
+      "daily_quote_token_volume": 4153917.511824,
+      "daily_price_low": 612.22,
+      "daily_price_high": 622.76,
+      "daily_price_change": -0.4056795131845842,
+      "open_interest": 4631.4277,
+      "open_interest_limit": "161623.9979",
+      "open_interest_usd": "5731113.893088",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "SPCX": {
+      "symbol": "SPCX",
+      "market_id": 194,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.0350",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "50000000.000000",
+      "supported_size_decimals": 4,
+      "supported_price_decimals": 2,
+      "supported_quote_decimals": 6,
+      "created_at": "1781268147643",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 4,
+      "price_decimals": 2,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 666,
+      "min_initial_margin_fraction": 500,
+      "maintenance_margin_fraction": 300,
+      "closeout_margin_fraction": 200,
+      "mark_price": "132.56",
+      "index_price": "132.56",
+      "last_trade_price": 132.57,
+      "daily_trades_count": 14287,
+      "daily_base_token_volume": 28969.3138,
+      "daily_quote_token_volume": 3802265.349959,
+      "daily_price_low": 128.52,
+      "daily_price_high": 132.73,
+      "daily_price_change": 1.0827296988181472,
+      "open_interest": 13014.1301,
+      "open_interest_limit": "754375.3771",
+      "open_interest_usd": "3450306.172112",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 5,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    },
+    "XAU": {
+      "symbol": "XAU",
+      "market_id": 92,
+      "market_type": "perp",
+      "base_asset_id": 0,
+      "quote_asset_id": 0,
+      "status": "active",
+      "taker_fee": "0.0000",
+      "is_taker_fee_enabled": true,
+      "maker_fee": "0.0000",
+      "is_maker_fee_enabled": true,
+      "liquidation_fee": "1.0000",
+      "min_base_amount": "0.0015",
+      "min_quote_amount": "10.000000",
+      "order_quote_limit": "5000000.000000",
+      "supported_size_decimals": 4,
+      "supported_price_decimals": 2,
+      "supported_quote_decimals": 6,
+      "created_at": "1760970336561",
+      "multiplier": "1.000000000000000000",
+      "start_timestamp": 0,
+      "end_timestamp": 0,
+      "outcome": 0,
+      "operator_account_index": 1,
+      "fee_collector_account_index": 0,
+      "settlement_cap": 0,
+      "settlement_type": 0,
+      "settlement_price": 0,
+      "default_price": 0,
+      "is_frozen": false,
+      "market_deployer": "lighter",
+      "size_decimals": 4,
+      "price_decimals": 2,
+      "quote_multiplier": 1,
+      "default_initial_margin_fraction": 666,
+      "min_initial_margin_fraction": 400,
+      "maintenance_margin_fraction": 240,
+      "closeout_margin_fraction": 160,
+      "mark_price": "3789.28",
+      "index_price": "3788.87",
+      "last_trade_price": 3789.16,
+      "daily_trades_count": 30346,
+      "daily_base_token_volume": 3076.3996,
+      "daily_quote_token_volume": 11650934.932718,
+      "daily_price_low": 3779.83,
+      "daily_price_high": 3793.75,
+      "daily_price_change": 0.07104110876948348,
+      "open_interest": 2242.8271,
+      "open_interest_limit": "26390.2377",
+      "open_interest_usd": "16997399.746976",
+      "daily_chart": {},
+      "market_config": {
+        "market_margin_mode": 0,
+        "insurance_fund_account_index": 281474976710654,
+        "liquidation_mode": 0,
+        "force_reduce_only": false,
+        "trading_hours": "",
+        "funding_fee_discounts_enabled": false,
+        "hidden": false,
+        "rfq_enabled": true
+      },
+      "strategy_index": 3,
+      "market_flags": 0,
+      "funding_premium_multiplier": 50,
+      "funding_clamp_small": "0.0500",
+      "funding_clamp_big": "4.0000",
+      "base_interest_rate": "0.0032"
+    }
+  },
+  "lighter_snapshots": {
+    "US500": [
+      {
+        "ts": 1796529046.8542356,
+        "bid0": 7267.6,
+        "bid0_sz": 6.77241,
+        "ask0": 7270.5,
+        "ask0_sz": 6.51,
+        "mid": 7269.05,
+        "spread_bps": 3.9895171996335645,
+        "top_notional": 47330.955,
+        "vw_half_60": 1.9947585998167823,
+        "vw_half_600": 1.9947585998167823,
+        "vw_half_2000": 1.9947585998180333
+      },
+      {
+        "ts": 1796529063.7904034,
+        "bid0": 7267.6,
+        "bid0_sz": 6.77241,
+        "ask0": 7270.5,
+        "ask0_sz": 6.51,
+        "mid": 7269.05,
+        "spread_bps": 3.9895171996335645,
+        "top_notional": 47330.955,
+        "vw_half_60": 1.9947585998167823,
+        "vw_half_600": 1.9947585998167823,
+        "vw_half_2000": 1.9947585998180333
+      },
+      {
+        "ts": 1796529080.7764688,
+        "bid0": 7267.6,
+        "bid0_sz": 6.77241,
+        "ask0": 7270.5,
+        "ask0_sz": 6.51,
+        "mid": 7269.05,
+        "spread_bps": 3.9895171996335645,
+        "top_notional": 47330.955,
+        "vw_half_60": 1.9947585998167823,
+        "vw_half_600": 1.9947585998167823,
+        "vw_half_2000": 1.9947585998180333
+      }
+    ],
+    "US100": [
+      {
+        "ts": 1796529047.8071215,
+        "bid0": 26793.0,
+        "bid0_sz": 0.041352,
+        "ask0": 26797.0,
+        "ask0_sz": 0.003967,
+        "mid": 26795.0,
+        "spread_bps": 1.4928158238477327,
+        "top_notional": 106.303699,
+        "vw_half_60": 0.7464079119231875,
+        "vw_half_600": 0.8999480739142837,
+        "vw_half_2000": 1.0063227144421225
+      },
+      {
+        "ts": 1796529064.6137908,
+        "bid0": 26792.0,
+        "bid0_sz": 0.002267,
+        "ask0": 26795.0,
+        "ask0_sz": 0.08878599999999999,
+        "mid": 26793.5,
+        "spread_bps": 1.1196745479314012,
+        "top_notional": 60.737463999999996,
+        "vw_half_60": 0.5598372739657006,
+        "vw_half_600": 0.8952834400490457,
+        "vw_half_2000": 1.0270283933697848
+      },
+      {
+        "ts": 1796529081.7264242,
+        "bid0": 26790.0,
+        "bid0_sz": 0.065439,
+        "ask0": 26793.0,
+        "ask0_sz": 0.035616,
+        "mid": 26791.5,
+        "spread_bps": 1.1197581322434353,
+        "top_notional": 954.259488,
+        "vw_half_60": 0.5598790661223967,
+        "vw_half_600": 0.5598790661223967,
+        "vw_half_2000": 0.6804974673084114
+      }
+    ],
+    "DRAM": [
+      {
+        "ts": 1796529048.6304834,
+        "bid0": 41.942,
+        "bid0_sz": 47.683,
+        "ask0": 41.945,
+        "ask0_sz": 18.877,
+        "mid": 41.9435,
+        "spread_bps": 0.7152478929989423,
+        "top_notional": 791.795765,
+        "vw_half_60": 0.35762394649947116,
+        "vw_half_600": 0.35762394649947116,
+        "vw_half_2000": 0.47520040117689516
+      },
+      {
+        "ts": 1796529065.431786,
+        "bid0": 41.924,
+        "bid0_sz": 56.857,
+        "ask0": 41.93,
+        "ask0_sz": 40.766999999999996,
+        "mid": 41.927,
+        "spread_bps": 1.431058744961535,
+        "top_notional": 1709.3603099999998,
+        "vw_half_60": 0.7155293724807675,
+        "vw_half_600": 0.7155293724807675,
+        "vw_half_2000": 0.7333475869562778
+      },
+      {
+        "ts": 1796529082.546533,
+        "bid0": 41.928,
+        "bid0_sz": 55.964,
+        "ask0": 41.934,
+        "ask0_sz": 22.12,
+        "mid": 41.931,
+        "spread_bps": 1.4309222293768877,
+        "top_notional": 927.58008,
+        "vw_half_60": 0.7154611146884439,
+        "vw_half_600": 0.7154611146884439,
+        "vw_half_2000": 0.7793999701398318
+      }
+    ],
+    "SOXL": [
+      {
+        "ts": 1796529049.4396048,
+        "bid0": 37.86,
+        "bid0_sz": 203.176,
+        "ask0": 37.87,
+        "ask0_sz": 2705.7925,
+        "mid": 37.864999999999995,
+        "spread_bps": 2.6409613099162845,
+        "top_notional": 7692.2433599999995,
+        "vw_half_60": 1.3204806549581423,
+        "vw_half_600": 1.3204806549581423,
+        "vw_half_2000": 1.3204806549581423
+      },
+      {
+        "ts": 1796529066.2827501,
+        "bid0": 37.84,
+        "bid0_sz": 269.1261,
+        "ask0": 37.85,
+        "ask0_sz": 865.5025999999999,
+        "mid": 37.845,
+        "spread_bps": 2.6423569824278004,
+        "top_notional": 10183.731624000002,
+        "vw_half_60": 1.3211784912139002,
+        "vw_half_600": 1.3211784912139002,
+        "vw_half_2000": 1.3211784912139002
+      },
+      {
+        "ts": 1796529083.3602018,
+        "bid0": 37.84,
+        "bid0_sz": 1175.481,
+        "ask0": 37.86,
+        "ask0_sz": 3443.7506000000003,
+        "mid": 37.85,
+        "spread_bps": 5.284015852046505,
+        "top_notional": 44480.20104000001,
+        "vw_half_60": 2.6420079260232523,
+        "vw_half_600": 2.6420079260232523,
+        "vw_half_2000": 2.6420079260232523
+      }
+    ],
+    "MU": [
+      {
+        "ts": 1796529050.259558,
+        "bid0": 728.67,
+        "bid0_sz": 9.2639,
+        "ask0": 728.79,
+        "ask0_sz": 6.0672,
+        "mid": 728.73,
+        "spread_bps": 1.6467004240254215,
+        "top_notional": 4421.714687999999,
+        "vw_half_60": 0.8233502120134908,
+        "vw_half_600": 0.8233502120127107,
+        "vw_half_2000": 0.8233502120127107
+      },
+      {
+        "ts": 1796529067.1543841,
+        "bid0": 728.46,
+        "bid0_sz": 9.2665,
+        "ask0": 728.5,
+        "ask0_sz": 1.293,
+        "mid": 728.48,
+        "spread_bps": 0.5490885130678073,
+        "top_notional": 941.9504999999999,
+        "vw_half_60": 0.27454425653390363,
+        "vw_half_600": 0.27454425653390363,
+        "vw_half_2000": 0.3471636709025381
+      },
+      {
+        "ts": 1796529084.1973124,
+        "bid0": 728.47,
+        "bid0_sz": 1.3727,
+        "ask0": 728.58,
+        "ask0_sz": 17.4874,
+        "mid": 728.5250000000001,
+        "spread_bps": 1.5099001406954276,
+        "top_notional": 999.970769,
+        "vw_half_60": 0.7549500703477138,
+        "vw_half_600": 0.7549500703477138,
+        "vw_half_2000": 0.8579029363298137
+      }
+    ],
+    "TSLA": [
+      {
+        "ts": 1796529051.0967095,
+        "bid0": 409.01,
+        "bid0_sz": 103.14250000000001,
+        "ask0": 409.07,
+        "ask0_sz": 1.2306,
+        "mid": 409.03999999999996,
+        "spread_bps": 1.4668492079014834,
+        "top_notional": 503.40154199999995,
+        "vw_half_60": 0.7334246039500469,
+        "vw_half_600": 0.7531041130463566,
+        "vw_half_2000": 0.911413848618325
+      },
+      {
+        "ts": 1796529068.0013022,
+        "bid0": 408.84,
+        "bid0_sz": 14.5095,
+        "ask0": 408.91,
+        "ask0_sz": 4.496,
+        "mid": 408.875,
+        "spread_bps": 1.7120146744127183,
+        "top_notional": 1838.4593600000003,
+        "vw_half_60": 0.8560073372063591,
+        "vw_half_600": 0.8560073372063591,
+        "vw_half_2000": 0.8658842561087339
+      },
+      {
+        "ts": 1796529085.008027,
+        "bid0": 408.87,
+        "bid0_sz": 0.1744,
+        "ask0": 408.93,
+        "ask0_sz": 2.2164,
+        "mid": 408.9,
+        "spread_bps": 1.4673514306677007,
+        "top_notional": 71.306928,
+        "vw_half_60": 0.7336757153331552,
+        "vw_half_600": 0.8414230473504833,
+        "vw_half_2000": 0.9184599035321056
+      }
+    ],
+    "NVDA": [
+      {
+        "ts": 1796529051.9335325,
+        "bid0": 134.473,
+        "bid0_sz": 7.436,
+        "ask0": 134.491,
+        "ask0_sz": 19.511,
+        "mid": 134.48200000000003,
+        "spread_bps": 1.3384690888000386,
+        "top_notional": 999.9412280000001,
+        "vw_half_60": 0.6692345444000193,
+        "vw_half_600": 0.6692345444000193,
+        "vw_half_2000": 0.7064167029227427
+      },
+      {
+        "ts": 1796529068.8273082,
+        "bid0": 134.425,
+        "bid0_sz": 7.439,
+        "ask0": 134.447,
+        "ask0_sz": 0.98,
+        "mid": 134.436,
+        "spread_bps": 1.6364664226837573,
+        "top_notional": 131.75806,
+        "vw_half_60": 0.8182332113418787,
+        "vw_half_600": 0.8762831893266412,
+        "vw_half_2000": 0.9232858696369451
+      },
+      {
+        "ts": 1796529085.831436,
+        "bid0": 134.402,
+        "bid0_sz": 0.65,
+        "ask0": 134.424,
+        "ask0_sz": 0.867,
+        "mid": 134.413,
+        "spread_bps": 1.6367464456577696,
+        "top_notional": 87.3613,
+        "vw_half_60": 0.8183732228288848,
+        "vw_half_600": 0.8801289650047663,
+        "vw_half_2000": 0.9203180791284397
+      }
+    ],
+    "SPCX": [
+      {
+        "ts": 1796529052.7648675,
+        "bid0": 132.53,
+        "bid0_sz": 7.171600000000001,
+        "ask0": 132.55,
+        "ask0_sz": 15.0886,
+        "mid": 132.54000000000002,
+        "spread_bps": 1.5089784216093427,
+        "top_notional": 950.4521480000001,
+        "vw_half_60": 0.7544892108046714,
+        "vw_half_600": 0.7544892108046714,
+        "vw_half_2000": 0.9524655872910609
+      },
+      {
+        "ts": 1796529069.6400948,
+        "bid0": 132.51,
+        "bid0_sz": 15.0932,
+        "ask0": 132.53,
+        "ask0_sz": 1.1596,
+        "mid": 132.51999999999998,
+        "spread_bps": 1.5092061575618954,
+        "top_notional": 153.68178799999998,
+        "vw_half_60": 0.7546030787809477,
+        "vw_half_600": 1.0352585687214397,
+        "vw_half_2000": 1.1029104239199568
+      },
+      {
+        "ts": 1796529086.669749,
+        "bid0": 132.49,
+        "bid0_sz": 24.9526,
+        "ask0": 132.52,
+        "ask0_sz": 19.855800000000002,
+        "mid": 132.505,
+        "spread_bps": 2.2640655069620874,
+        "top_notional": 2631.2906160000007,
+        "vw_half_60": 1.1320327534810437,
+        "vw_half_600": 1.1320327534810437,
+        "vw_half_2000": 1.1320327534810437
+      }
+    ],
+    "INTC": [
+      {
+        "ts": 1796529053.6472042,
+        "bid0": 57.413,
+        "bid0_sz": 45.168,
+        "ask0": 57.417,
+        "ask0_sz": 2.879,
+        "mid": 57.415,
+        "spread_bps": 0.6966820517294937,
+        "top_notional": 165.30354300000002,
+        "vw_half_60": 0.34834102586412813,
+        "vw_half_600": 0.6352286124633657,
+        "vw_half_2000": 0.7754735957077281
+      },
+      {
+        "ts": 1796529070.4746413,
+        "bid0": 57.393,
+        "bid0_sz": 8.532,
+        "ask0": 57.399,
+        "ask0_sz": 1.714,
+        "mid": 57.396,
+        "spread_bps": 1.0453690152624273,
+        "top_notional": 98.381886,
+        "vw_half_60": 0.5226845076305946,
+        "vw_half_600": 0.8300192263376285,
+        "vw_half_2000": 0.9913834540753469
+      },
+      {
+        "ts": 1796529087.514692,
+        "bid0": 57.392,
+        "bid0_sz": 7.99,
+        "ask0": 57.402,
+        "ask0_sz": 17.713,
+        "mid": 57.397000000000006,
+        "spread_bps": 1.7422513371775545,
+        "top_notional": 458.56208000000004,
+        "vw_half_60": 0.8711256685887773,
+        "vw_half_600": 0.912196829991633,
+        "vw_half_2000": 1.120277513971342
+      }
+    ],
+    "META": [
+      {
+        "ts": 1796529054.4753418,
+        "bid0": 618.49,
+        "bid0_sz": 0.0398,
+        "ask0": 618.6,
+        "ask0_sz": 0.2767,
+        "mid": 618.5450000000001,
+        "spread_bps": 1.778366974108814,
+        "top_notional": 24.615902000000002,
+        "vw_half_60": 0.9368549481923278,
+        "vw_half_600": 1.0244762415621986,
+        "vw_half_2000": 1.042940098978968
+      },
+      {
+        "ts": 1796529071.4278393,
+        "bid0": 618.45,
+        "bid0_sz": 0.3751,
+        "ask0": 618.53,
+        "ask0_sz": 9.5429,
+        "mid": 618.49,
+        "spread_bps": 1.293472812817139,
+        "top_notional": 231.98059500000002,
+        "vw_half_60": 0.6467364064085696,
+        "vw_half_600": 0.7084282092118651,
+        "vw_half_2000": 0.8180296562252892
+      },
+      {
+        "ts": 1796529088.3540998,
+        "bid0": 618.5,
+        "bid0_sz": 2.5940000000000003,
+        "ask0": 618.57,
+        "ask0_sz": 0.8985,
+        "mid": 618.5350000000001,
+        "spread_bps": 1.131706370699314,
+        "top_notional": 555.785145,
+        "vw_half_60": 0.565853185349657,
+        "vw_half_600": 0.571810028656363,
+        "vw_half_2000": 0.7355683680929279
+      }
+    ],
+    "AMD": [
+      {
+        "ts": 1796529055.2973607,
+        "bid0": 448.79,
+        "bid0_sz": 4.1101,
+        "ask0": 448.89,
+        "ask0_sz": 0.7694,
+        "mid": 448.84000000000003,
+        "spread_bps": 2.227965421975891,
+        "top_notional": 345.375966,
+        "vw_half_60": 1.113982710989212,
+        "vw_half_600": 1.161256566726415,
+        "vw_half_2000": 1.3025667374483028
+      },
+      {
+        "ts": 1796529072.2869666,
+        "bid0": 448.73,
+        "bid0_sz": 7.0389,
+        "ask0": 448.8,
+        "ask0_sz": 0.3317,
+        "mid": 448.765,
+        "spread_bps": 1.5598364400074243,
+        "top_notional": 148.86696,
+        "vw_half_60": 0.7799182200030789,
+        "vw_half_600": 0.863690822961664,
+        "vw_half_2000": 0.976080200278273
+      },
+      {
+        "ts": 1796529089.187434,
+        "bid0": 448.74,
+        "bid0_sz": 0.9954,
+        "ask0": 448.81,
+        "ask0_sz": 0.3781,
+        "mid": 448.775,
+        "spread_bps": 1.5598016823573768,
+        "top_notional": 169.695061,
+        "vw_half_60": 0.7799008411793218,
+        "vw_half_600": 0.9681774050232019,
+        "vw_half_2000": 1.1355097480430987
+      }
+    ],
+    "COIN": [
+      {
+        "ts": 1796529056.2650876,
+        "bid0": 87.409,
+        "bid0_sz": 0.855,
+        "ask0": 87.425,
+        "ask0_sz": 8.976,
+        "mid": 87.417,
+        "spread_bps": 1.830307606071031,
+        "top_notional": 74.734695,
+        "vw_half_60": 0.9151538030355155,
+        "vw_half_600": 1.2370041687016589,
+        "vw_half_2000": 1.5004997633185342
+      },
+      {
+        "ts": 1796529073.0987656,
+        "bid0": 87.373,
+        "bid0_sz": 0.889,
+        "ask0": 87.399,
+        "ask0_sz": 9.38,
+        "mid": 87.386,
+        "spread_bps": 2.9753049687588686,
+        "top_notional": 77.674597,
+        "vw_half_60": 1.4876524843794343,
+        "vw_half_600": 1.5374627301974102,
+        "vw_half_2000": 1.6667186588290077
+      },
+      {
+        "ts": 1796529089.97243,
+        "bid0": 87.421,
+        "bid0_sz": 1.026,
+        "ask0": 87.433,
+        "ask0_sz": 14.334,
+        "mid": 87.427,
+        "spread_bps": 1.3725736900500365,
+        "top_notional": 89.69394600000001,
+        "vw_half_60": 0.6862868450250182,
+        "vw_half_600": 1.2699927089978031,
+        "vw_half_2000": 1.6218289626503009
+      }
+    ],
+    "MSTR": [
+      {
+        "ts": 1796529057.211347,
+        "bid0": 58.95,
+        "bid0_sz": 170.0576,
+        "ask0": 58.99,
+        "ask0_sz": 6.2703,
+        "mid": 58.97,
+        "spread_bps": 6.783110055960513,
+        "top_notional": 369.884997,
+        "vw_half_60": 3.3915550279796545,
+        "vw_half_600": 3.716707587678809,
+        "vw_half_2000": 4.082611454151993
+      },
+      {
+        "ts": 1796529073.951494,
+        "bid0": 58.93,
+        "bid0_sz": 2.066,
+        "ask0": 58.97,
+        "ask0_sz": 156.4797,
+        "mid": 58.95,
+        "spread_bps": 6.785411365563892,
+        "top_notional": 121.74937999999999,
+        "vw_half_60": 3.392705682781946,
+        "vw_half_600": 4.068797127976215,
+        "vw_half_2000": 4.779739391966625
+      },
+      {
+        "ts": 1796529090.791256,
+        "bid0": 58.95,
+        "bid0_sz": 16.2067,
+        "ask0": 58.98,
+        "ask0_sz": 157.3998,
+        "mid": 58.965,
+        "spread_bps": 5.087763927752739,
+        "top_notional": 955.3849650000001,
+        "vw_half_60": 2.5438819638763697,
+        "vw_half_600": 2.5438819638769727,
+        "vw_half_2000": 4.010709594390297
+      }
+    ],
+    "SNDK": [
+      {
+        "ts": 1796529058.035169,
+        "bid0": 103.94,
+        "bid0_sz": 4.3587,
+        "ask0": 103.97,
+        "ask0_sz": 261.6499,
+        "mid": 103.955,
+        "spread_bps": 2.885864075802139,
+        "top_notional": 453.043278,
+        "vw_half_60": 1.4429320379017532,
+        "vw_half_600": 1.5607453533152074,
+        "vw_half_2000": 1.8149657150536127
+      },
+      {
+        "ts": 1796529074.7965648,
+        "bid0": 103.89,
+        "bid0_sz": 5.4366,
+        "ask0": 103.91,
+        "ask0_sz": 175.8355,
+        "mid": 103.9,
+        "spread_bps": 1.9249278152065468,
+        "top_notional": 564.8083740000001,
+        "vw_half_60": 0.9624639076025895,
+        "vw_half_600": 0.9906920235822805,
+        "vw_half_2000": 1.5712399365410852
+      },
+      {
+        "ts": 1796529091.6061733,
+        "bid0": 103.9,
+        "bid0_sz": 4.122199999999999,
+        "ask0": 103.92,
+        "ask0_sz": 153.4406,
+        "mid": 103.91,
+        "spread_bps": 1.9247425656814574,
+        "top_notional": 428.29657999999995,
+        "vw_half_60": 0.9623712828407287,
+        "vw_half_600": 1.1000827778907556,
+        "vw_half_2000": 1.3405196359944709
+      }
+    ],
+    "CRCL": [
+      {
+        "ts": 1796529058.8467577,
+        "bid0": 44.106,
+        "bid0_sz": 123.014,
+        "ask0": 44.111,
+        "ask0_sz": 3.727,
+        "mid": 44.1085,
+        "spread_bps": 1.1335683598389092,
+        "top_notional": 164.40169699999998,
+        "vw_half_60": 0.5667841799194546,
+        "vw_half_600": 0.7313756197722265,
+        "vw_half_2000": 1.1322084152822913
+      },
+      {
+        "ts": 1796529075.619231,
+        "bid0": 44.133,
+        "bid0_sz": 5.75,
+        "ask0": 44.139,
+        "ask0_sz": 2.478,
+        "mid": 44.136,
+        "spread_bps": 1.3594344752583438,
+        "top_notional": 109.37644200000001,
+        "vw_half_60": 0.6797172376291719,
+        "vw_half_600": 1.068183763547193,
+        "vw_half_2000": 1.568439677445144
+      },
+      {
+        "ts": 1796529092.4232297,
+        "bid0": 44.133,
+        "bid0_sz": 119.079,
+        "ask0": 44.142,
+        "ask0_sz": 4.968,
+        "mid": 44.1375,
+        "spread_bps": 2.039082412914266,
+        "top_notional": 219.297456,
+        "vw_half_60": 1.019541206457133,
+        "vw_half_600": 1.1523616720052055,
+        "vw_half_2000": 1.4223423695446844
+      }
+    ],
+    "XAU": [
+      {
+        "ts": 1796529059.6806953,
+        "bid0": 3789.16,
+        "bid0_sz": 0.0521,
+        "ask0": 3789.42,
+        "ask0_sz": 0.0128,
+        "mid": 3789.29,
+        "spread_bps": 0.6861443700540689,
+        "top_notional": 48.504576,
+        "vw_half_60": 0.3456002310627649,
+        "vw_half_600": 0.48787847151825814,
+        "vw_half_2000": 0.6124089872350401
+      },
+      {
+        "ts": 1796529076.427239,
+        "bid0": 3789.1,
+        "bid0_sz": 0.0789,
+        "ask0": 3789.4,
+        "ask0_sz": 0.845,
+        "mid": 3789.25,
+        "spread_bps": 0.7917133997497707,
+        "top_notional": 298.95999,
+        "vw_half_60": 0.39585669987548544,
+        "vw_half_600": 0.4024771921857194,
+        "vw_half_2000": 0.40707950571329465
+      },
+      {
+        "ts": 1796529093.380977,
+        "bid0": 3789.1,
+        "bid0_sz": 0.0789,
+        "ask0": 3789.4,
+        "ask0_sz": 0.8447,
+        "mid": 3789.25,
+        "spread_bps": 0.7917133997497707,
+        "top_notional": 298.95999,
+        "vw_half_60": 0.39585669987548544,
+        "vw_half_600": 0.4157182290428778,
+        "vw_half_2000": 0.42952514395669517
+      }
+    ],
+    "XAG": [
+      {
+        "ts": 1796529060.5021176,
+        "bid0": 46.1684,
+        "bid0_sz": 3255.26,
+        "ask0": 46.1721,
+        "ask0_sz": 31.71,
+        "mid": 46.170249999999996,
+        "spread_bps": 0.8013818422040243,
+        "top_notional": 1464.117291,
+        "vw_half_60": 0.40069092110201215,
+        "vw_half_600": 0.40069092110201215,
+        "vw_half_2000": 0.40359258320697783
+      },
+      {
+        "ts": 1796529077.2568839,
+        "bid0": 46.1683,
+        "bid0_sz": 16.93,
+        "ask0": 46.1719,
+        "ask0_sz": 13.45,
+        "mid": 46.170100000000005,
+        "spread_bps": 0.7797254067023279,
+        "top_notional": 621.012055,
+        "vw_half_60": 0.38986270335116396,
+        "vw_half_600": 0.38986270335116396,
+        "vw_half_2000": 0.4435101522479844
+      },
+      {
+        "ts": 1796529094.2131627,
+        "bid0": 46.1675,
+        "bid0_sz": 13.5,
+        "ask0": 46.1713,
+        "ask0_sz": 86.63,
+        "mid": 46.169399999999996,
+        "spread_bps": 0.8230559634748026,
+        "top_notional": 623.2612499999999,
+        "vw_half_60": 0.4115279817374013,
+        "vw_half_600": 0.4115279817374013,
+        "vw_half_2000": 0.47862179291732243
+      }
+    ],
+    "WTI": [
+      {
+        "ts": 1796529061.3157382,
+        "bid0": 83.208,
+        "bid0_sz": 2.374,
+        "ask0": 83.221,
+        "ask0_sz": 13.156,
+        "mid": 83.2145,
+        "spread_bps": 1.5622277367532376,
+        "top_notional": 197.53579200000001,
+        "vw_half_60": 0.7811138683766188,
+        "vw_half_600": 0.8214179219990649,
+        "vw_half_2000": 0.8837151461163913
+      },
+      {
+        "ts": 1796529078.0857542,
+        "bid0": 83.208,
+        "bid0_sz": 2.374,
+        "ask0": 83.217,
+        "ask0_sz": 2.374,
+        "mid": 83.2125,
+        "spread_bps": 1.081568273997337,
+        "top_notional": 197.53579200000001,
+        "vw_half_60": 0.5407841369986685,
+        "vw_half_600": 0.7019958936050408,
+        "vw_half_2000": 0.8034634777030468
+      },
+      {
+        "ts": 1796529095.0461793,
+        "bid0": 83.208,
+        "bid0_sz": 2.374,
+        "ask0": 83.217,
+        "ask0_sz": 2.374,
+        "mid": 83.2125,
+        "spread_bps": 1.081568273997337,
+        "top_notional": 197.53579200000001,
+        "vw_half_60": 0.5407841369986685,
+        "vw_half_600": 0.7422975005262552,
+        "vw_half_2000": 0.8115428416315834
+      }
+    ],
+    "BTC": [
+      {
+        "ts": 1796529062.1498766,
+        "bid0": 44170.3,
+        "bid0_sz": 0.05263,
+        "ask0": 44174.4,
+        "ask0_sz": 0.03248,
+        "mid": 44172.350000000006,
+        "spread_bps": 0.9281824489751042,
+        "top_notional": 1434.7845120000002,
+        "vw_half_60": 0.4640912244875521,
+        "vw_half_600": 0.4640912244875521,
+        "vw_half_2000": 0.46729014060865415
+      },
+      {
+        "ts": 1796529078.9995477,
+        "bid0": 44174.1,
+        "bid0_sz": 0.05302,
+        "ask0": 44176.8,
+        "ask0_sz": 0.22638,
+        "mid": 44175.45,
+        "spread_bps": 0.61119920680024,
+        "top_notional": 2342.1107819999997,
+        "vw_half_60": 0.30559960340012,
+        "vw_half_600": 0.30559960340012,
+        "vw_half_2000": 0.30559960340012
+      },
+      {
+        "ts": 1796529095.8941567,
+        "bid0": 44181.9,
+        "bid0_sz": 0.00045,
+        "ask0": 44182.3,
+        "ask0_sz": 0.72753,
+        "mid": 44182.100000000006,
+        "spread_bps": 0.09053440194138693,
+        "top_notional": 19.881855,
+        "vw_half_60": 0.0639677277679929,
+        "vw_half_600": 0.3403374813166428,
+        "vw_half_2000": 0.4189721812263996
+      }
+    ],
+    "ETH": [
+      {
+        "ts": 1796529062.976576,
+        "bid0": 1393.34,
+        "bid0_sz": 0.0117,
+        "ask0": 1393.41,
+        "ask0_sz": 63.141299999999994,
+        "mid": 1393.375,
+        "spread_bps": 0.5023773212535297,
+        "top_notional": 16.302077999999998,
+        "vw_half_60": 0.43659338591497704,
+        "vw_half_600": 0.7468220399215377,
+        "vw_half_2000": 0.7766617416839547
+      },
+      {
+        "ts": 1796529079.8448277,
+        "bid0": 1394.45,
+        "bid0_sz": 4.1189,
+        "ask0": 1394.57,
+        "ask0_sz": 4.3232,
+        "mid": 1394.51,
+        "spread_bps": 0.8605173143246793,
+        "top_notional": 5743.600105,
+        "vw_half_60": 0.43025865716233963,
+        "vw_half_600": 0.43025865716233963,
+        "vw_half_2000": 0.43025865716233963
+      },
+      {
+        "ts": 1796529096.7142472,
+        "bid0": 1394.0,
+        "bid0_sz": 6.2732,
+        "ask0": 1394.11,
+        "ask0_sz": 1.4347,
+        "mid": 1394.0549999999998,
+        "spread_bps": 0.7890649938481622,
+        "top_notional": 2000.129617,
+        "vw_half_60": 0.3945324969240811,
+        "vw_half_600": 0.3945324969240811,
+        "vw_half_2000": 0.3945324969240811
+      }
+    ]
+  }
+}

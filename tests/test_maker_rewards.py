@@ -61,12 +61,79 @@ def test_depth_columns_and_band_shares_match_the_research_sampler():
 
 def test_snapshot_share_is_hand_computable_with_k_and_band_weights():
     ours = 5000.0 * math.exp(-0.5 * 3.0)
-    others = 100_000.0 * math.exp(-0.5 * 1.5)  # bin 1-2 is scored at its midpoint
+    # bin 1-2 is scored at the mean of exp(-k d) over the bin, not at its midpoint
+    others = 100_000.0 * (math.exp(-0.5 * 1.0) - math.exp(-0.5 * 2.0)) / (0.5 * 1.0)
     share = snapshot_shares([("buy", 3.0, 5000.0)], depth_row(bid_1_2=100_000.0), 0.5)
     assert share[("buy", 0)] == pytest.approx(ours / (ours + others))
     assert share[("sell", 0)] == 0.0  # no quote, no score
     assert share[("buy", 1)] == 0.0  # but the 1-2 bp depth is in band 0, not band 1
 
+
+def test_wide_bin_is_not_scored_at_its_midpoint():
+    # 10-25 bp bin at k=2: a quote at 10 bp must not take the whole band from $100k
+    # resting in that bin (the midpoint 17.5 bp would give it ~99%)
+    share = snapshot_shares([("buy", 10.0, 100.0)], depth_row(bid_10_25=100_000.0), 2.0)
+    others = 100_000.0 * (math.exp(-20.0) - math.exp(-50.0)) / (2.0 * 15.0)
+    assert share[("buy", 2)] == pytest.approx(100.0 * math.exp(-20.0) / (100.0 * math.exp(-20.0) + others))
+    assert share[("buy", 2)] < 0.05
+    assert rewards.bin_weight(5, 0.0) == 1.0
+
+
+def test_raw_levels_are_scored_at_exact_distance_and_lose_our_own_quote():
+    levels = (("buy", 1.4, 20_000.0), ("buy", 3.0, 5_060.0), ("buy", 12.0, 50_000.0), ("sell", 1.4, 9_000.0))
+    quotes = [("buy", 3.0, 60.0)]
+    comp = rewards.competitor_levels(levels, quotes)
+    assert comp[1] == ("buy", 3.0, 5_000.0) and comp[0] == levels[0]
+    share = snapshot_shares(quotes, {}, 2.0, comp)
+    ours, others = 60.0 * math.exp(-6.0), 20_000.0 * math.exp(-2.8) + 5_000.0 * math.exp(-6.0)
+    assert share[("buy", 0)] == pytest.approx(ours / (ours + others))
+    assert share[("buy", 2)] == 0.0  # the 12 bp level scores in band 2, where we have nothing
+
+
+def test_simulate_prefers_levels_over_bins():
+    snap_l = Snapshot(WEEK0, MID, depth_row(bid_10_25=1e9), 2.8,
+                      levels=(("buy", 1.4, 20_000.0), ("sell", 1.4, 20_000.0)))
+    sim = simulate([snap_l], orders(d=3.0, size_usd=60.0), 2.0, 1000.0, minutes=1)
+    ours, others = 60.0 * math.exp(-6.0), 20_000.0 * math.exp(-2.8)
+    assert sim.share == pytest.approx(0.85 * ours / (ours + others), rel=1e-3)
+
+
+def test_sub_minute_samples_average_within_their_minute():
+    # one minute, two half-weight samples: our quote alone in one, crowded in the other
+    alone = Snapshot(WEEK0, MID, {}, 6.0, (("buy", 3.0, 5000.0), ("sell", 3.0, 5000.0)), 0.5)
+    crowded = Snapshot(WEEK0 + 30, MID, {}, 2.0, (("buy", 3.0, 5000.0), ("sell", 3.0, 5000.0),
+                                                   ("buy", 1.0, 1e9), ("sell", 1.0, 1e9)), 0.5)
+    sim = simulate([alone, crowded], orders(d=3.0), 0.0, 1000.0, minutes=1)
+    assert sim.share == pytest.approx(0.85 * 0.5, rel=1e-4) and sim.snapshots == 1
+
+def test_raw_depth_loader_samples_the_latest_book_each_minute(tmp_path):
+    import gzip as gz
+
+    def frame(ts, bids, asks, market="SNDK-USD.P"):
+        t = dt.datetime.fromtimestamp(ts, dt.UTC).isoformat().replace("+00:00", "Z")
+        msg = {"type": "update", "channel": "depthBooksPerps",
+               "data": [{"market": market, "time": t, "bids": bids, "asks": asks}]}
+        return f"{int(ts * 1000)}\t0\t{json.dumps(msg)}\n"
+
+    path = tmp_path / "ondo.raw.tsv.gz"
+    with gz.open(path, "wt") as f:  # recorder run 1
+        f.write(frame(WEEK0 - 5, [["999.9", "1"]], [["1000.1", "1"]]))
+    with gz.open(path, "at") as f:  # a restart appends a second gzip member
+        f.write(frame(WEEK0 + 30, [["999.9", "2"]], [["1000.1", "2"]], market="OTHER-USD.P"))
+        f.write(frame(WEEK0 + 70, [["999.8", "3"], ["990", "1"]], [["1000.2", "3"]]))
+    with gz.open(path, "at") as f:  # today's file: still being written, its tail is torn
+        f.write(frame(WEEK0 + 590, [["1", "1"]], [["2000", "1"]]) * 50)
+    path.write_bytes(path.read_bytes()[:-20])
+    snaps_raw = rewards.load_depth_raw([str(path)], "SNDK-USD.P", WEEK0, WEEK0 + 600,
+                                       per_minute=1, max_age=200)
+    assert [s.ts - WEEK0 for s in snaps_raw] == [0, 60, 120, 180, 240]  # 300+ is >200 s stale
+    sub = rewards.load_depth_raw([str(path)], "SNDK-USD.P", WEEK0, WEEK0 + 120, per_minute=6)
+    assert len(sub) == 12 and sum(s.weight for s in sub) == pytest.approx(2.0)
+    assert sub[7].ts - WEEK0 == pytest.approx(70) and sub[7].levels[0][2] == pytest.approx(3 * 999.8)
+    assert snaps_raw[0].levels == (("buy", pytest.approx(1.0), pytest.approx(999.9)),
+                                   ("sell", pytest.approx(1.0), pytest.approx(1000.1)))
+    assert snaps_raw[0].spread_bps == pytest.approx(2.0)
+    assert len(snaps_raw[2].levels) == 2  # the 100 bp bid is outside every band
 
 def test_score_decays_with_distance_and_k():
     close = simulate(snaps(10, bid_1_2=100_000, ask_1_2=100_000), orders(d=2.0), 1.0, 5625.0)

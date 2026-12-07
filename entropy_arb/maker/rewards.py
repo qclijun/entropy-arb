@@ -11,7 +11,7 @@ intersection means the scoring model (snapshot spacing, band weights, distance
 decay, pool split) is wrong, not that k is out of range.
 
 Inputs are the reward week's per-minute depth snapshots (`tools/ondo_lp.py
-sample`) and our own resting orders derived from the append-only ledger, so the
+sample`, binned; or tickrec raw books via `--ticks`, scored at exact distances) and our own resting orders derived from the append-only ledger, so the
 simulation uses the quotes that were really in the book at each snapshot. The
 reward is a time average over the whole week, so a minute without a depth sample
 counts as a zero share: with a partial tape the result is a lower bound, which
@@ -27,6 +27,8 @@ import asyncio
 import bisect
 import csv
 import datetime as dt
+import glob
+import zlib
 import json
 import math
 import os
@@ -57,7 +59,7 @@ BANDS: Tuple[Tuple[float, float, float], ...] = (
     (0.0, 5.0, 0.85), (5.0, 10.0, 0.10), (10.0, 25.0, 0.05))
 BIN_EDGES = tuple((lo, hi) for _, lo, hi in BINS)
 BAND_EDGES = tuple((lo, hi) for lo, hi, _ in BANDS)
-# the sampler keeps one notional per bin; score it at the bin's midpoint
+# bin centres, only used to map each bin onto its band (bins never straddle a band edge)
 BIN_DIST = tuple((lo + hi) / 2 for _, lo, hi in BINS)
 BAND_OF_BIN = tuple(max(b for b, (lo, _, _) in enumerate(BANDS) if lo <= c) for c in BIN_DIST)
 
@@ -74,6 +76,10 @@ class Snapshot:
     mid: float
     depth: Mapping[str, float]  # 'bid_0_1' / 'ask_10_25' -> resting notional USD
     spread_bps: float = 0.0
+    # (side, distance_bps, notional) per price level, from a raw book (`load_depth_raw`);
+    # when present it is scored instead of `depth`, at exact distances
+    levels: Tuple[Tuple[str, float, float], ...] = ()
+    weight: float = 1.0  # fraction of a minute slot this sample stands for
 
 
 @dataclass(frozen=True)
@@ -145,6 +151,79 @@ def load_depth(path: str, symbol: str, start: float, end: float) -> List[Snapsho
                      for s in ("bid", "ask") for col, _, _ in BINS}
             out.append(Snapshot(ts, mid, depth, float(r.get("spread_bps") or 0.0)))
     return sorted(out, key=lambda x: x.ts)
+
+
+def _raw_lines(path: str) -> Iterable[str]:
+    """Lines of a tickrec file: one gzip member per recorder start, and the file being
+    written today ends mid-member, so read member by member and stop at a torn tail."""
+    if not str(path).endswith(".gz"):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            yield from f
+        return
+    dec, buf = zlib.decompressobj(16 + zlib.MAX_WBITS), b""
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            while chunk:
+                try:
+                    buf += dec.decompress(chunk)
+                except zlib.error:
+                    return
+                chunk = b""
+                if dec.eof:  # next member starts in unused_data
+                    chunk, dec = dec.unused_data, zlib.decompressobj(16 + zlib.MAX_WBITS)
+            *lines, buf = buf.split(b"\n")
+            for ln in lines:
+                yield ln.decode("utf-8", errors="replace")
+
+
+def load_depth_raw(paths: Sequence[str], market: str, start: float, end: float,
+                   per_minute: int = 6, max_age: float = 300.0) -> List[Snapshot]:
+    """Snapshots with exact `levels` from tickrec's `ondo.raw.tsv.gz` files.
+
+    Each depthBooksPerps frame is a full book; the sample at t is the latest frame at or
+    before t (exchange time). Ondo scores one random instant per minute, so each minute is
+    sampled `per_minute` times at weight 1/per_minute: one instant per minute lets a
+    seconds-long sweep of the top hand our quote a whole minute of 100% share. Frames only
+    arrive on change, so a quiet book is carried forward up to `max_age` s; a longer gap
+    (recorder down) leaves the sample out.
+    """
+    step = 60.0 / per_minute
+    out: List[Snapshot] = []
+    t = start
+    last: Optional[Tuple[float, Dict[float, float], Dict[float, float]]] = None
+
+    def emit(until: float) -> None:
+        nonlocal t
+        while t < min(until, end):
+            if last is not None and t - last[0] <= max_age and last[1] and last[2]:
+                bid, ask = max(last[1]), min(last[2])
+                mid = (bid + ask) / 2
+                lv = tuple((side, d, px * q) for side, book in (("buy", last[1]), ("sell", last[2]))
+                           for px, q in book.items() if (d := _distance(px, mid)) < BANDS[-1][1])
+                out.append(Snapshot(t, mid, {}, (ask - bid) / mid * BPS, lv, 1.0 / per_minute))
+            t += step
+
+    for path in paths:
+        for line in _raw_lines(path):
+            parts = line.split("\t", 2)
+            if len(parts) < 3 or '"depthBooksPerps"' not in parts[2]:
+                continue
+            try:
+                msg = json.loads(parts[2])
+            except ValueError:
+                continue
+            if msg.get("type") != "update":
+                continue
+            for bk in msg.get("data") or []:
+                if bk.get("market") != market or not bk.get("time"):
+                    continue
+                ts = _epoch(bk["time"])
+                emit(ts)
+                if last is None or ts >= last[0]:
+                    last = (ts, {float(p): float(q) for p, q in bk.get("bids") or [] if float(q) > 0},
+                            {float(p): float(q) for p, q in bk.get("asks") or [] if float(q) > 0})
+    emit(end)
+    return out
 
 
 def load_orders(ledger: Ledger, market: str, venue: str = "ondo") -> List[Resting]:
@@ -227,13 +306,41 @@ def competitor_depth(depth: Mapping[str, float], quotes: Quotes) -> Dict[str, fl
     return out
 
 
-def snapshot_shares(quotes: Quotes, depth: Mapping[str, float],
-                    k: float) -> Dict[Tuple[str, int], float]:
+def competitor_levels(levels: Sequence[Tuple[str, float, float]],
+                      quotes: Quotes) -> Tuple[Tuple[str, float, float], ...]:
+    """`competitor_depth` for a raw book: take each of our quotes out of the level at its
+    distance (both come from `_distance` on the same mid); a quote not in the book is skipped."""
+    out = list(levels)
+    for side, dist, notional in quotes:
+        if notional <= 0:
+            continue
+        hits = [i for i, (s, d, _) in enumerate(out) if s == side and abs(d - dist) < 1e-6]
+        if hits:
+            s, d, n = out[hits[0]]
+            out[hits[0]] = (s, d, max(0.0, n - notional))
+    return tuple(out)
+
+
+def bin_weight(i: int, k: float) -> float:
+    """Mean of exp(-k * d) over bin i, its notional spread evenly across the bin.
+
+    The sampler keeps one notional per bin. Scoring it at the midpoint understates the
+    bin, because exp is convex: at k=2 a 10-25 bp bin scores ~1e5x too low, which hands a
+    quote resting at 10 bp nearly the whole band. Still an approximation; prefer `levels`.
+    """
+    _, lo, hi = BINS[i]
+    return 1.0 if k == 0 else (math.exp(-k * lo) - math.exp(-k * hi)) / (k * (hi - lo))
+
+
+def snapshot_shares(quotes: Quotes, depth: Mapping[str, float], k: float,
+                    levels: Optional[Sequence[Tuple[str, float, float]]] = None,
+                    ) -> Dict[Tuple[str, int], float]:
     """Our share of each (side, band) score at one snapshot.
 
-    `quotes` are (side, distance_bps, resting_notional); `depth` is everyone
-    else's (use `competitor_depth` to remove our own row from a sample). A side
-    or band with no score at all yields 0, not "no competition".
+    `quotes` are (side, distance_bps, resting_notional); everyone else is `levels`
+    (exact distances) when given, else the binned `depth` (use `competitor_levels` /
+    `competitor_depth` to remove our own quotes first). A side or band with no score
+    at all yields 0, not "no competition".
     """
     ours = {side: [0.0] * len(BANDS) for side in SIDES}
     others = {side: [0.0] * len(BANDS) for side in SIDES}
@@ -241,11 +348,17 @@ def snapshot_shares(quotes: Quotes, depth: Mapping[str, float],
         b = _index(BAND_EDGES, dist)
         if b is not None and notional > 0:
             ours[side][b] += notional * math.exp(-k * dist)
-    for side in SIDES:
-        for i, (col, _, _) in enumerate(BINS):
-            notional = depth.get(f"{SIDE_COL[side]}_{col}", 0.0)
-            if notional:
-                others[side][BAND_OF_BIN[i]] += notional * math.exp(-k * BIN_DIST[i])
+    if levels is not None:
+        for side, dist, notional in levels:
+            b = _index(BAND_EDGES, dist)
+            if b is not None and notional > 0:
+                others[side][b] += notional * math.exp(-k * dist)
+    else:
+        for side in SIDES:
+            for i, (col, _, _) in enumerate(BINS):
+                notional = depth.get(f"{SIDE_COL[side]}_{col}", 0.0)
+                if notional:
+                    others[side][BAND_OF_BIN[i]] += notional * bin_weight(i, k)
     out: Dict[Tuple[str, int], float] = {}
     for side in SIDES:
         for b in range(len(BANDS)):
@@ -311,22 +424,24 @@ def simulate_quotes(snapshots: Sequence[Snapshot], quotes: QuotesAt, k: float, b
     sums: Dict[Tuple[str, int], float] = {(s, b): 0.0
                                           for s in SIDES for b in range(len(BANDS))}
     actual = actual_quotes or quotes
-    quoted = 0.0
-    touch = 0
+    quoted = touch = n = 0.0
     for snap in snapshots:
         q = list(quotes(snap))
         rested = list(actual(snap))
-        quoted += sum(notional for _, _, notional in q)
+        n += snap.weight
+        quoted += sum(notional for _, _, notional in q) * snap.weight
         if snap.spread_bps > 0 and any(d < snap.spread_bps / 2 for _, d, _ in rested):
-            touch += 1  # the sampled mid includes our own quote: distances are understated
-        for key, share in snapshot_shares(q, competitor_depth(snap.depth, rested), k).items():
-            sums[key] += share
-    n = len(snapshots)
+            touch += snap.weight  # the sampled mid includes our own quote: distances are understated
+        shares = (snapshot_shares(q, {}, k, competitor_levels(snap.levels, rested)) if snap.levels
+                  else snapshot_shares(q, competitor_depth(snap.depth, rested), k))
+        for key, share in shares.items():
+            sums[key] += share * snap.weight
     means = {key: value / minutes for key, value in sums.items()}
     weighted = {side: sum(BANDS[b][2] * means[(side, b)] for b in range(len(BANDS)))
                 for side in SIDES}
     share = (weighted["buy"] + weighted["sell"]) / 2
-    return Sim(k, budget_usd * share, share, means, quoted / n if n else 0.0, n, minutes, touch)
+    return Sim(k, budget_usd * share, share, means, quoted / n if n else 0.0, round(n), minutes,
+               round(touch))
 
 
 def simulate(snapshots: Sequence[Snapshot], orders: Sequence[Resting], k: float,
@@ -418,6 +533,11 @@ def _midpoint(interval: Tuple[float, float]) -> float:
     return (interval[0] + interval[1]) / 2
 
 
+def _slots(snapshots: Sequence[Snapshot]) -> int:
+    """Minute slots covered (sub-minute raw samples carry fractional weights)."""
+    return round(sum(s.weight for s in snapshots))
+
+
 def calibrate(weeks: Sequence[WeekInput], *, ks: Sequence[float], current_k: float,
               d_candidates: Sequence[float] = (), d_slack: float = 0.10,
               size_usd: float = 0.0, minutes: float = WEEK_MINUTES) -> Calibration:
@@ -430,7 +550,7 @@ def calibrate(weeks: Sequence[WeekInput], *, ks: Sequence[float], current_k: flo
         sims = reward_curve(w.snapshots, w.orders, ks, w.budget_usd, minutes=minutes)
         if not any(s.quoted_usd > 0 for s in sims.values()):
             results.append(WeekResult(w.week_start, w.actual_usd, w.budget_usd,
-                                      len(w.snapshots), sims, (),
+                                      _slots(w.snapshots), sims, (),
                                       "no resting orders at any snapshot (the ledger has "
                                       "no quotes for this week)", None))
             continue
@@ -439,7 +559,7 @@ def calibrate(weeks: Sequence[WeekInput], *, ks: Sequence[float], current_k: flo
         ref = sims.get(current_k) or simulate(w.snapshots, w.orders, current_k, w.budget_usd,
                                               minutes=minutes)
         ratio = w.actual_usd / ref.reward_usd if ref.reward_usd > 0 else None
-        results.append(WeekResult(w.week_start, w.actual_usd, w.budget_usd, len(w.snapshots),
+        results.append(WeekResult(w.week_start, w.actual_usd, w.budget_usd, _slots(w.snapshots),
                                   sims, intervals, reason, ratio))
 
     k: Intervals = ()
@@ -657,6 +777,9 @@ def main(argv: Optional[Sequence[str]] = None, now: Optional[float] = None) -> i
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", default="maker.example.yaml")
     p.add_argument("--depth-csv", help="override replay.depth_csv")
+    p.add_argument("--ticks", metavar="GLOB",
+                   help="score against tickrec raw books instead of the binned CSV, "
+                        "e.g. 'logs/ticks/*/ondo.raw.tsv.gz' (exact distances)")
     p.add_argument("--ledger", help="override maker.ledger")
     p.add_argument("--week", action="append", default=[], metavar="DATE",
                    help="a date inside a reward week (repeatable); default: last complete week")
@@ -708,8 +831,9 @@ def main(argv: Optional[Sequence[str]] = None, now: Optional[float] = None) -> i
         budget = a.market_budget or schedule_budget(
             cfg["replay"]["schedule_json"], week, cfg["window"]["eligible_count"]) or float(
             cfg["window"]["min_weekly_budget_usd"])
-        weeks.append(WeekInput(week, actuals[week], load_depth(depth_csv, symbol, week, week + WEEK),
-                               orders, budget))
+        snaps = (load_depth_raw(sorted(glob.glob(a.ticks)), market, week, week + WEEK) if a.ticks
+                 else load_depth(depth_csv, symbol, week, week + WEEK))
+        weeks.append(WeekInput(week, actuals[week], snaps, orders, budget))
     cal = calibrate(weeks, ks=_k_grid(a), current_k=a.current_k,
                     d_candidates=_d_candidates(cfg), d_slack=a.d_slack,
                     size_usd=float(cfg["quote"]["size_usd"]))
