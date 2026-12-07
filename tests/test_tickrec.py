@@ -56,3 +56,60 @@ def test_ondo_feed_writes_raw_frames_and_top_changes_only(tmp_path):
     assert [r.split("\t")[2] for r in raws] == [book, trade, book]
     tops = (tmp_path / day / "ondo.SNDK.csv").read_text().splitlines()
     assert len(tops) == 2 and tops[1].split(",", 1)[1] == "1796451834500,102.0,2.0,102.1,1.0"
+
+
+def test_ondo_feed_multi_market_splits_top_csvs(tmp_path):
+    import gzip
+    from tools.tickrec import OndoFeed
+    feed = OndoFeed("CRCL-USD.P,AMD-USD.P", tmp_path)
+    batch = (
+        '{"type":"update","channel":"depthBooksPerps","data":['
+        '{"market":"CRCL-USD.P","time":"2026-12-06T05:00:00.1Z","bids":[["44.20","10"]],"asks":[["44.30","5"]]},'
+        '{"market":"AMD-USD.P","time":"2026-12-06T05:00:00.2Z","bids":[["140.0","2"]],"asks":[["140.1","3"]]}'
+        ']}'
+    )
+    dup_and_other = (
+        '{"type":"update","channel":"depthBooksPerps","data":['
+        '{"market":"CRCL-USD.P","time":"2026-12-06T05:00:01.0Z","bids":[["44.20","10"]],"asks":[["44.30","5"]]},'
+        '{"market":"SNDK-USD.P","time":"2026-12-06T05:00:01.0Z","bids":[["103.0","1"]],"asks":[["103.1","1"]]}'
+        ']}'
+    )
+    amd_move = (
+        '{"type":"update","channel":"depthBooksPerps","data":['
+        '{"market":"AMD-USD.P","time":"2026-12-06T05:00:02.0Z","bids":[["140.02","2"]],"asks":[["140.1","3"]]}'
+        ']}'
+    )
+    for raw in (batch, dup_and_other, amd_move):
+        feed.on_frame(raw)
+    feed.raw.close()
+    for df in feed.tops.values():
+        df.close()
+    (day,) = os.listdir(tmp_path)
+    raws = gzip.open(tmp_path / day / "ondo.raw.tsv.gz", "rt").read().splitlines()
+    assert len(raws) == 3
+    crcl_rows = (tmp_path / day / "ondo.CRCL.csv").read_text().splitlines()
+    amd_rows = (tmp_path / day / "ondo.AMD.csv").read_text().splitlines()
+    assert len(crcl_rows) == 2 and crcl_rows[1].split(",", 1)[1] == "1796533200100,44.2,10.0,44.3,5.0"
+    assert [r.split(",", 1)[1] for r in amd_rows[1:]] == [
+        "1796533200200,140.0,2.0,140.1,3.0",
+        "1796533202000,140.02,2.0,140.1,3.0",
+    ]
+
+
+
+def test_arcus_tick_writes_raw_frames_and_bbo_changes_only(tmp_path):
+    import gzip
+    from tools.tickrec import ArcusTick
+    feed = ArcusTick(["ANT-USD"], tmp_path)
+    bbo = ('{"type":"channel_data","channel":"bbo","id":"ANT-USD","contents":{"bestBid":{"price":"121.71",'
+           '"size":"87.0"},"bestAsk":{"price":"121.72","size":"15.1"},"timestamp":1796647294181729}}')
+    trade = '{"type":"channel_data","channel":"trades","id":"ANT-USD","contents":[{"price":"121.71"}]}'
+    other = bbo.replace("ANT-USD", "MU-USD")                             # not recorded: no top file
+    for raw in (bbo, trade, bbo, other):
+        feed.on_frame(raw)
+    feed.raw.close()
+    (day,) = os.listdir(tmp_path)
+    raws = gzip.open(tmp_path / day / "arcus.raw.tsv.gz", "rt").read().splitlines()
+    assert [r.split("\t")[2] for r in raws] == [bbo, trade, bbo, other]
+    tops = (tmp_path / day / "arcus.ANT.csv").read_text().splitlines()
+    assert len(tops) == 2 and tops[1].split(",", 1)[1] == "1796647294181,121.71,87.0,121.72,15.1"

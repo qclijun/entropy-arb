@@ -2,16 +2,17 @@
 
 Per UTC day under `<out>/<YYYY-MM-DD>/`:
 - `<venue>.raw.tsv.gz`: every websocket frame, `wall_ms<TAB>mono_ns<TAB>frame` (Lighter
-  order_book + trade channels, Ondo depthBooksPerps + tradesPerps); exchange stamps stay
-  inside the frame.
+  order_book + trade channels, Ondo depthBooksPerps + tradesPerps, Arcus bbo + trades +
+  oraclePrices); exchange stamps stay inside the frame.
 - `<venue>.<SYMBOL>.csv`: one row per top-of-book change, `recv_ms,srv_ms,bid,bid_sz,ask,ask_sz`
-  (srv_ms = Lighter frame timestamp / Ondo book time).
+  (srv_ms = Lighter frame timestamp / Ondo book time / Arcus bbo engine time).
 - `clock.csv`: chrony tracking once a minute (offset of this clock against NTP).
 - `rtt.csv`: once a minute, HTTPS round trip to each venue through the default route
   (Mihomo TUN, what the live runner uses) and through the DIRECT port 7898, on a fresh
   connection (TCP+TLS) and then reused.
 
     .venv/bin/python tools/tickrec.py --symbols SNDK --ondo-market SNDK-USD.P
+    .venv/bin/python tools/tickrec.py --symbols ANT --ondo-market '' --arcus-market ANT-USD --out logs/ticks-ant
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ import signal
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Optional, TextIO
+from typing import Any, Callable, Optional, Sequence, TextIO
 
 import aiohttp
 from websockets.asyncio.client import connect as ws_connect
@@ -33,11 +34,12 @@ from websockets.asyncio.client import connect as ws_connect
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from entropy_arb.cross.venues import WS_ARGS, LighterFeed, _forever, discover_lighter  # noqa: E402
+from entropy_arb.cross.venues import ARCUS_WS, WS_ARGS, LighterFeed, _forever, discover_lighter  # noqa: E402
 
 log = logging.getLogger("tickrec")
 ONDO_WS = "wss://api.ondoperps.xyz/ws"
-PROBES = (("lighter", "https://mainnet.zklighter.elliot.ai/"), ("ondo", "https://api.ondoperps.xyz/status"))
+PROBES = (("lighter", "https://mainnet.zklighter.elliot.ai/"), ("ondo", "https://api.ondoperps.xyz/status"),
+          ("arcus", "https://api.arcus.xyz/"))
 PATHS = (("tun", None), ("direct7898", "http://127.0.0.1:7898"))
 TOP_HEADER = "recv_ms,srv_ms,bid,bid_sz,ask,ask_sz"
 
@@ -94,19 +96,26 @@ def iso_ms(s: Any) -> Optional[int]:
     return calendar.timegm(t) * 1000 + int((frac + "000")[:3])
 
 
+def ondo_tops(msg: dict, default_market: str = "") -> list[tuple[str, Optional[int], tuple]]:
+    """Per-book `(market, time_ms, (bid, bid_sz, ask, ask_sz))` from a depthBooksPerps update."""
+    if msg.get("type") != "update" or msg.get("channel") != "depthBooksPerps":
+        return []
+    out: list[tuple[str, Optional[int], tuple]] = []
+    for book in msg.get("data") or []:
+        bids = [(float(p), float(q)) for p, q in book.get("bids") or []]
+        asks = [(float(p), float(q)) for p, q in book.get("asks") or []]
+        bid = max(bids) if bids else (None, None)
+        ask = min(asks) if asks else (None, None)
+        out.append((str(book.get("market") or default_market),
+                    iso_ms(book.get("time")),
+                    (bid[0], bid[1], ask[0], ask[1])))
+    return out
+
+
 def ondo_top(msg: dict) -> Optional[tuple[Optional[int], tuple]]:
     """(book time ms, (bid, bid_sz, ask, ask_sz)) of a depthBooksPerps update."""
-    if msg.get("type") != "update" or msg.get("channel") != "depthBooksPerps":
-        return None
-    data = msg.get("data") or []
-    if not data:
-        return None
-    book = data[0]
-    bids = [(float(p), float(q)) for p, q in book.get("bids") or []]
-    asks = [(float(p), float(q)) for p, q in book.get("asks") or []]
-    bid = max(bids) if bids else (None, None)
-    ask = min(asks) if asks else (None, None)
-    return iso_ms(book.get("time")), (bid[0], bid[1], ask[0], ask[1])
+    got = ondo_tops(msg)
+    return (got[0][1], got[0][2]) if got else None
 
 
 class TickFeed(LighterFeed):
@@ -156,24 +165,33 @@ class TickFeed(LighterFeed):
 
 
 class OndoFeed:
-    def __init__(self, market: str, out: Path) -> None:
-        self.market = market
+    def __init__(self, market: str | Sequence[str], out: Path) -> None:
+        raw_mkts = market.split(",") if isinstance(market, str) else market
+        mkts = list(dict.fromkeys(m.strip() for m in raw_mkts if m.strip()))
+        if not mkts:
+            raise ValueError("at least one Ondo market is required")
+        self.markets: list[str] = mkts
+        self.market: str = mkts[0]
         self.raw = DayFile(out, "ondo.raw.tsv.gz")
-        self.top = DayFile(out, f"ondo.{market.split('-')[0]}.csv", TOP_HEADER)
-        self.last: Optional[tuple] = None
+        self.tops: dict[str, DayFile] = {
+            m: DayFile(out, f"ondo.{m.split('-')[0]}.csv", TOP_HEADER) for m in mkts
+        }
+        self.top: DayFile = self.tops[self.market]
+        self.last: dict[str, tuple] = {}
 
     def on_frame(self, raw: str | bytes) -> None:
         line, wall_ms = raw_line(raw)
         self.raw.write(line, wall_ms)
-        got = ondo_top(json.loads(raw))
-        if got is not None and got[1] != self.last:
-            self.last = got[1]
-            self.top.write(top_line(wall_ms, got[0], got[1]), wall_ms)
+        for mkt, srv_ms, top in ondo_tops(json.loads(raw), default_market=self.market):
+            file_top = self.tops.get(mkt)
+            if file_top is not None and top != self.last.get(mkt):
+                self.last[mkt] = top
+                file_top.write(top_line(wall_ms, srv_ms, top), wall_ms)
 
     async def stream(self) -> None:
         async with ws_connect(ONDO_WS, max_size=2**20, open_timeout=10) as ws:
             for ch in ("depthBooksPerps", "tradesPerps"):
-                await ws.send(json.dumps({"op": "subscribe", "channel": ch, "markets": [self.market]}))
+                await ws.send(json.dumps({"op": "subscribe", "channel": ch, "markets": self.markets}))
             pinger = asyncio.create_task(self._ping(ws))
             try:
                 async for raw in ws:
@@ -186,6 +204,43 @@ class OndoFeed:
         while True:  # the server drops connections idle for 180 s
             await asyncio.sleep(30)
             await ws.send('{"op":"ping"}')
+
+
+class ArcusTick:
+    """Arcus bbo / trades / oraclePrices for a few markets on one socket (~25 frames/s for ANT).
+    shortcut: no l2OrderbookUpdates (~230 frames/s for ANT); add it when queue position matters."""
+    CHANNELS = ("bbo", "trades", "oraclePrices")
+
+    def __init__(self, markets: Sequence[str], out: Path) -> None:
+        self.markets = list(markets)
+        self.raw = DayFile(out, "arcus.raw.tsv.gz")
+        self.tops = {m: DayFile(out, f"arcus.{m.split('-')[0]}.csv", TOP_HEADER) for m in self.markets}
+        self.last: dict[str, tuple] = {}
+
+    def on_frame(self, raw: str | bytes) -> None:
+        line, wall_ms = raw_line(raw)
+        self.raw.write(line, wall_ms)
+        msg = json.loads(raw)
+        if msg.get("channel") != "bbo" or msg.get("id") not in self.tops:
+            return
+        c = msg.get("contents") or {}
+        bid, ask = c.get("bestBid") or {}, c.get("bestAsk") or {}
+        top = tuple(None if v is None else float(v)
+                    for v in (bid.get("price"), bid.get("size"), ask.get("price"), ask.get("size")))
+        if top != self.last.get(msg["id"]):
+            self.last[msg["id"]] = top
+            stamp = c.get("timestamp")                # engine time, us
+            self.tops[msg["id"]].write(top_line(wall_ms, stamp // 1000 if isinstance(stamp, int) else None, top),
+                                       wall_ms)
+
+    async def stream(self) -> None:
+        async with ws_connect(ARCUS_WS, **WS_ARGS) as ws:
+            for m in self.markets:
+                for ch in self.CHANNELS:
+                    await ws.send(json.dumps({"type": "subscribe", "channel": ch, "id": m}))
+                    await asyncio.sleep(0.1)          # subscribes share arcus' per-IP message limit
+            async for raw in ws:
+                self.on_frame(raw)
 
 
 async def _rtt(url: str, proxy: Optional[str]) -> tuple[Optional[float], Optional[float], str]:
@@ -236,7 +291,8 @@ async def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--venue", default="lighter")
     ap.add_argument("--symbols", default="SNDK", help="comma-separated Lighter tickers")
-    ap.add_argument("--ondo-market", default="SNDK-USD.P", help="'' to skip Ondo")
+    ap.add_argument("--ondo-market", default="SNDK-USD.P", help="comma-separated Ondo markets, or '' to skip Ondo")
+    ap.add_argument("--arcus-market", default="", help="comma-separated Arcus markets, e.g. ANT-USD; '' skips Arcus")
     ap.add_argument("--out", type=Path, default=ROOT / "logs" / "ticks")
     args = ap.parse_args()
     want = {s.strip().upper() for s in args.symbols.split(",") if s.strip()}
@@ -246,9 +302,12 @@ async def main() -> None:
     if missing:
         raise SystemExit(f"not active on {args.venue}: {sorted(missing)}")
     lighter = TickFeed(args.venue, markets, args.out)
-    ondo = OndoFeed(args.ondo_market, args.out) if args.ondo_market else None
-    files = [lighter.raw, *lighter.tops.values()] + ([ondo.raw, ondo.top] if ondo else [])
-    log.info("recording %s on %s, ondo %s -> %s", sorted(want), args.venue, args.ondo_market, args.out)
+    ondo = OndoFeed(args.ondo_market, args.out) if args.ondo_market.strip() else None
+    arcus_mkts = [m.strip() for m in args.arcus_market.split(",") if m.strip()]
+    arcus = ArcusTick(arcus_mkts, args.out) if arcus_mkts else None
+    files = [lighter.raw, *lighter.tops.values()] + ([ondo.raw, *ondo.tops.values()] if ondo else []) \
+        + ([arcus.raw, *arcus.tops.values()] if arcus else [])
+    log.info("recording %s on %s, ondo %s -> %s", sorted(want), args.venue, ondo.markets if ondo else [], args.out)
     def flush_all() -> None:
         for f in files:
             f.flush()
@@ -256,6 +315,8 @@ async def main() -> None:
     jobs = [lighter.run(), probe_loop(args.out), flush_loop(flush_all)]
     if ondo is not None:
         jobs.append(_forever("ondo", ondo.stream))
+    if arcus is not None:
+        jobs.append(_forever("arcus", arcus.stream))
     task = asyncio.gather(*jobs)
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):

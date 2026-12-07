@@ -1,0 +1,18 @@
+# 安装: cp deploy/systemd/entropy-tickrec-ant.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now entropy-tickrec-ant
+[Unit]
+Description=entropy-arb raw WS recorder: ANT on Lighter + Arcus (bbo/trades/oracle), for the arcus-maker study (public data, read-only)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/workspace/GitHub/entropy-arb
+ExecStart=%h/workspace/GitHub/entropy-arb/.venv/bin/python tools/tickrec.py --symbols ANT --ondo-market "" --arcus-market ANT-USD --out logs/ticks-ant
+Environment=PYTHONUNBUFFERED=1
+Environment=HTTPS_PROXY=http://127.0.0.1:7898
+Restart=always
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=entropy-tickrec-ant
+
+[Install]
+WantedBy=default.target
