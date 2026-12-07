@@ -1,7 +1,7 @@
-# 实盘：三道门槛全过之前不要安装（.scratch/cross-live/map.md）。门槛过后：
+# 实盘：用户 2026-12-07 批准跳过门槛 ①，以最小仓位试运行（.scratch/cross-live/map.md）。安装：
 #   cp live/config-xlive-ant.yaml live/config-xlive-ant-live.yaml，改 mode: live，加 first: lighter
 #   cp deploy/systemd/entropy-xlive.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now entropy-xlive
-# 真实下单；账本 logs/xlive/ANT-live.sqlite（与纸面 service 分开）。启动时与两所仓位对账、要求两边可用保证金 ≥ $250，
+# 真实下单；账本 logs/xlive/ANT-live.sqlite（与纸面 service 分开）。启动时与两所仓位对账、要求两边可用保证金 ≥ notional/2，
 # 不满足则拒绝启动（Telegram 收到 refused）。`systemctl --user stop entropy-xlive` = 停开新仓、保留持仓、退出；
 # 平仓退出用 `tools/xlive.py --confirm-live --flatten --config live/config-xlive-ant-live.yaml`（先 stop 本 service）。
 [Unit]

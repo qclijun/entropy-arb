@@ -239,6 +239,24 @@ def test_trader_opens_on_lighter_first_and_books_the_actual_fills(tmp_path):
     assert op["edge_filled_bps"] == pytest.approx(op["edge_bps"] - slip) and op["degraded"] is False
 
 
+def test_trader_on_arcus_first_opens_and_closes_arcus_then_lighter(tmp_path):
+    from entropy_arb.cross import live
+    from test_cross_live import P
+    ex, lighter, arcus, ledger = executor(tmp_path)
+    ex.first, ex.second = ex.second, ex.first                            # config first: arcus (the A leg)
+    tr = execute.Trader(live.Pair(5.0, 2.0, P), ex, first_is_a=True, ledger=ledger, market="ANT",
+                        notional=P.notional, wall=ex.clock)
+    t0 = drive(tr, lambda tr: tr.q1 > 0)
+    (op,) = ledger.events("open")
+    assert [e["venue"] for e in ledger.events("leg")] == ["arcus", "lighter"]
+    assert arcus.placed[0].side == ("sell" if op["side"] < 0 else "buy")  # A leg holds `side`
+    assert lighter.placed[0].side == ("buy" if op["side"] < 0 else "sell")
+    assert (op["ea"], op["eb"]) == (arcus.placed[0].px, lighter.placed[0].px)
+    drive(tr, lambda tr: ledger.events("round"), start=t0 + 1)
+    assert [e["venue"] for e in ledger.events("leg")[2:4]] == ["arcus", "lighter"]
+    assert tr.q1 == tr.q2 == 0.0
+
+
 def test_an_open_whose_first_leg_slipped_past_the_edge_is_flagged_degraded(tmp_path):
     tr, lighter, arcus, ledger = trader(tmp_path)
     tr.ex.FIRST_CAP_BPS = 100.0                                          # fills 100bp through: more than the edge
@@ -428,6 +446,12 @@ def test_no_opens_while_either_venue_has_under_250_free_margin(tmp_path):
     assert lighter.placed == [] and ledger.events("block")[0]["why"] == "free margin $249"
     tr.ex.second.venue.free = 250.0
     drive(tr, lambda tr: tr.q1 > 0, start=1200)
+
+
+def test_the_margin_floor_is_half_the_notional():
+    tr = execute.Trader.__new__(execute.Trader)
+    tr.notional = 100.0
+    assert tr.min_margin == 50.0
 
 
 def test_legs_apart_by_more_than_a_step_are_levelled_on_the_longer_leg(tmp_path):

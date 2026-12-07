@@ -7,7 +7,7 @@
 Live sends real orders in B order (entropy_arb/cross/execute.py): the `first` venue's IOC
 alone, then the other venue for what actually filled; an unhedged leg is flattened and
 the process halts. It resumes the ledger's position and starts only when both venues
-hold exactly that and have $250 free margin; a background check books venue fills and
+hold exactly that and have half the notional free margin on each venue; a background check books venue fills and
 halts on a mismatch. Needs the venues' credentials in .env.
 
 Books come from the same public feeds as the 1s collector (entropy_arb/cross/venues.py:
@@ -122,8 +122,8 @@ async def resume(trader: execute.Trader) -> None:
     trader.restore()
     if bad := await trader.reconcile():
         raise SystemExit(f"venues disagree with the ledger, not starting: {bad}")
-    if (free := await trader.ex.free_margin()) < trader.MIN_MARGIN_USD:
-        raise SystemExit(f"free margin ${free:.0f} < ${trader.MIN_MARGIN_USD:.0f}, not starting")
+    if (free := await trader.ex.free_margin()) < trader.min_margin:
+        raise SystemExit(f"free margin ${free:.0f} < ${trader.min_margin:.0f}, not starting")
 
 
 async def check_fills(fc: execute.FillCheck, trader: execute.Trader, stop: asyncio.Event,

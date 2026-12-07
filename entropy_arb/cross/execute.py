@@ -1,6 +1,6 @@
 """Leg execution for one regression pair, B order (ticket 04).
 
-The first leg (config `first`, lighter for ANT) goes alone as an IOC capped `FIRST_CAP_BPS`
+The first leg (config `first`; ANT live: arcus, the lagging venue) goes alone as an IOC capped `FIRST_CAP_BPS`
 past this tick's depth price; only what it actually filled is sent to the second leg,
 as IOCs from `SECOND_CAP_BPS`, widening `WIDEN_BPS` per retry, within `RETRY_SEC`. If the
 second leg still falls more than a step short, the trader books what each leg holds,
@@ -179,12 +179,11 @@ class Trader:
     from the newest one (`restore`) after `reconcile` agrees with the venues. New opens
     stop while: today's realized loss (UTC day) exceeds `MAX_DAY_LOSS_USD` — opens only
     happen flat, so nothing is unrealized then; either venue's free margin is under
-    `MIN_MARGIN_USD`; or, until a restart, after `MAX_ERRORS` consecutive venue errors.
+    `min_margin` (half the notional per leg); or, until a restart, after `MAX_ERRORS` consecutive venue errors.
     A stale book (> `max_age_ms`, 1s) already yields no quote and so no open. Legs more
     than a step apart are levelled first: the excess is flattened, the only automatic close.
     """
     CLOSING_ALERT_SEC = 60.0
-    MIN_MARGIN_USD = 250.0
     MAX_DAY_LOSS_USD = 10.0
     MAX_ERRORS = 3
     MARGIN_RETRY_SEC = 10.0                  # a failed margin check is not asked again sooner
@@ -237,6 +236,10 @@ class Trader:
                 bad.append(f"{leg.venue.name} {leg.market}: venue {got}, ledger {want}")
         return "; ".join(bad) or None
 
+    @property
+    def min_margin(self) -> float:
+        return self.notional / 2         # free margin per venue to open: $250 at the original $500/leg
+
     def day_usd(self) -> float:
         """Live rounds' realized USD since 00:00 UTC."""
         start = self.wall() // 86400 * 86400
@@ -253,7 +256,7 @@ class Trader:
             return self.margin_why
         try:
             free = await self.ex.free_margin()
-            why = f"free margin ${free:.0f}" if free < self.MIN_MARGIN_USD else ""
+            why = f"free margin ${free:.0f}" if free < self.min_margin else ""
         except (VenueError, RateLimited) as e:
             why = f"free margin unknown: {e}"
         if why:
