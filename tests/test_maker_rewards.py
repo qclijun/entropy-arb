@@ -337,6 +337,15 @@ def test_load_orders_keeps_finalized_order_end_and_clamps_orphan_clock_skew():
     assert (o2.coid, o2.end) == ("b2", WEEK0 + 200)
 
 
+def test_load_orders_drops_orders_that_never_rested():
+    led = Ledger(":memory:")
+    for coid, state in (("lost", "lost"), ("rej", "rejected"), ("ok", "canceled")):
+        _place(led, WEEK0, coid)
+        led.append("order_final", ts=WEEK0 + 30, market="SNDK-USD.P", venue="ondo", coid=coid,
+                   state=state, filled=0.0)
+    assert [o.coid for o in load_orders(led, "SNDK-USD.P")] == ["ok"]
+
+
 def test_depth_loader_filters_market_and_week(tmp_path):
     path = tmp_path / "depth.csv"
     cols = ["time_utc", "market", "mid", "spread_bps"] + [

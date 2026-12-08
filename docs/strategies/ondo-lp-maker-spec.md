@@ -98,7 +98,7 @@
 | 周日 20:00 − `t_end_buffer` | 窗口结束，全撤；确认挂单全部终态、对冲已 REST 核对、两所净敞口 ≈ 0；带已对冲两腿过切换 | 07 规则 7 |
 | 周日 19:45 | 仍有净敞口 > $1k 或挂单未终态 → L3（匹配 Lighter） | 08 |
 | 周日 20:00 | Ondo 切回外部价，不在周日用 Ondo taker 平仓（17:00 起 0–5 bps 深度只剩平时 13–20%） | 07、13 |
-| 下一常规交易日 09:30 起 | Ondo 减仓侧 reduce-only post-only 平仓，Lighter 逐笔跟随 | 07 规则 8 |
+| 下一常规交易日 09:30 起 | Ondo 减仓侧 post-only 平仓（量按仓位封顶；Ondo 只接受 IOC 的 reduce-only），Lighter 逐笔跟随 | 07 规则 8 |
 | 同日 15:30（`t_unwind_deadline`） | 剩余用 Ondo IOC 平掉，Lighter 跟随；仍有剩余则告警并结转到下个周末 | 07 规则 8、9 |
 
 下一常规交易日按 Ondo 时刻表确定，通常是周一，遇休市顺延。
@@ -135,7 +135,7 @@
 
 ### 6.2 平仓（07 规则 8、9）
 
-- 下一常规交易日 09:30 ET 起，Ondo 在减仓侧最优价挂 reduce-only post-only 单，跟价沿用第 5 节防抖参数（工作日用外部 oracle，规则 2 关于 `ahead_depth_min` 与不改变 mid 的限制不适用）；每笔成交按 6.1 逐笔减少 Lighter 腿。
+- 下一常规交易日 09:30 ET 起，Ondo 在减仓侧最优价挂 post-only 单（量按仓位封顶，不带 reduceOnly：Ondo 只接受 IOC 的 reduce-only，GTC 会被拒 `reduce_only_invalid_tif`），跟价沿用第 5 节防抖参数（工作日用外部 oracle，规则 2 关于 `ahead_depth_min` 与不改变 mid 的限制不适用）；每笔成交按 6.1 逐笔减少 Lighter 腿。
 - `t_unwind_deadline` 到时仍有剩余：策略设平仓目标量 0，Ondo 用 reduce-only IOC（限价 mid ± `unwind_slip_bps`）平掉，Lighter 跟随。
 - 兜底失败的剩余持仓计入下个周末起始持仓，受持仓上限约束，并告警。
 

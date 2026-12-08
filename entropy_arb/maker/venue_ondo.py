@@ -350,7 +350,10 @@ class OndoVenue:
         payload = {"market": req.market, "side": req.side, "price": _num(req.px),
                    "size": _num(req.qty), "type": "limit",
                    "timeInForce": "GTC" if req.post_only else "IOC",
-                   "postOnly": req.post_only, "reduceOnly": req.reduce_only,
+                   "postOnly": req.post_only,
+                   # Ondo accepts reduceOnly on IOC only (reduce_only_invalid_tif); a resting
+                   # unwind quote is sized to the position, so it goes out without the flag
+                   "reduceOnly": req.reduce_only and not req.post_only,
                    "clientOrderId": req.coid}
         try:
             await self.rest.create_order(payload)

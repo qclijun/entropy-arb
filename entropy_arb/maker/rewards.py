@@ -234,12 +234,16 @@ def load_orders(ledger: Ledger, market: str, venue: str = "ondo") -> List[Restin
     crash or shutdown race) is bounded by the next matching `(venue, market)`
     `cancel_all` or process `run` barrier by ledger `seq`; only orders placed
     after the last barrier stay open (`math.inf`).
+    Orders that ended `rejected` or `lost` without a fill never rested and are dropped.
     """
     places = {e["coid"]: e for e in ledger.events("intent")
               if e.get("action") == "place" and e.get("venue") == venue
               and e.get("market") == market and not e.get("ioc")}
     finals = {e["coid"]: e["ts"] for e in ledger.events("order_final")
               if e.get("venue") == venue}
+    # never in the book: a venue refusal (post-only cross) or a probe that never found it
+    absent = {e["coid"] for e in ledger.events("order_final")
+              if e.get("venue") == venue and e.get("state") in ("rejected", "lost")}
     fills: Dict[str, List[Tuple[float, float]]] = {}
     for f in ledger.events("fill"):
         if f.get("venue") == venue and f.get("coid") in places:
@@ -256,6 +260,8 @@ def load_orders(ledger: Ledger, market: str, venue: str = "ondo") -> List[Restin
 
     out: List[Resting] = []
     for coid, e in places.items():
+        if coid in absent and coid not in fills:
+            continue
         start = float(e["ts"])
         if coid in finals:
             end = float(finals[coid])

@@ -4,6 +4,7 @@ The sandbox round trip at the end is skipped unless ONDO_API_KEY_ID and
 ONDO_API_SECRET are set; it is the only test that touches the network.
 """
 import asyncio
+import json
 import os
 import sys
 
@@ -149,6 +150,14 @@ def test_post_only_crossing_is_a_result_not_an_exception():
     v, _ = venue((400, {"success": False, "error": "would match",
                         "error_code": "post_only_has_match"}))
     assert asyncio.run(v.place(order_req())) == REJECTED_POST_ONLY
+
+
+def test_reduce_only_flag_is_sent_on_ioc_only():
+    v, fake = venue((200, {"success": True, "result": {}}), (200, {"success": True, "result": {}}))
+    asyncio.run(v.place(order_req("c1", reduce_only=True)))
+    asyncio.run(v.place(order_req("c2", reduce_only=True, post_only=False)))
+    bodies = [json.loads(c[3]) for c in fake.calls]
+    assert [(b["timeInForce"], b["reduceOnly"]) for b in bodies] == [("GTC", False), ("IOC", True)]
 
 
 def test_transport_timeout_is_unknown():
