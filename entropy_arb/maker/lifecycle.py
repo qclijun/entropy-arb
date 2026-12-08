@@ -98,6 +98,8 @@ class Lifecycle:
         self.errors = 0  # consecutive place/cancel transport failures (risk: N_err)
         self._unknown_since: Optional[float] = None
         self._lost_unresolved: bool = False
+        # side -> (coid, venue filled qty, since): a final the ledger has not booked yet
+        self._unbooked: Dict[str, Tuple[str, float, float]] = {}
 
     def resting(self) -> Desired:
         """Our non-terminal orders as (price, remaining), for the strategy snapshot."""
@@ -181,6 +183,8 @@ class Lifecycle:
     def _final(self, o: _Order, state: str, venue_filled: Optional[float] = None) -> None:
         filled = max(o.filled, venue_filled) if venue_filled is not None else o.filled
         self._log("order_final", o.coid, state=state, filled=filled)
+        if filled > o.filled + self.venue.meta(self.market).qty_step / 2:
+            self._unbooked[o.side] = (o.coid, filled, self.clock())
         del self.live[o.side]
         if not self._order_chain:
             return
@@ -247,8 +251,23 @@ class Lifecycle:
                 st = await self.venue.query_order(o.coid)
                 if st and st.state in TERMINAL:
                     self._final(o, st.state, venue_filled=st.filled_qty)
-            if side not in self.live and want and self._may_place(side):
+            if side not in self.live and want and self._may_place(side) and not (
+                    want.reduce_only and self._fill_unbooked(side)):
                 await self._place(side, want)
+
+    def _fill_unbooked(self, side: str) -> bool:
+        """A reduce-only quote is sized to the booked position, so wait until the last
+        final's venue fills reach the ledger; otherwise it re-sells the same inventory.
+        Bounded by `unknown_window_sec`: the deadline IOC unwind still backs this up."""
+        pend = self._unbooked.get(side)
+        if pend is None:
+            return False
+        coid, qty, since = pend
+        if (self.ledger.filled(self.venue.name, coid) >= qty - self.venue.meta(self.market).qty_step / 2
+                or self.clock() - since >= self.cfg["unknown_window_sec"]):
+            del self._unbooked[side]
+            return False
+        return True
 
     async def _place(self, side: str, want: Quote) -> None:
         extra: Dict[str, Any] = {}

@@ -171,3 +171,31 @@ def test_each_cancel_logs_its_reason():
     at(sim, lc, 5.0, Desired(why={"buy": "guard"}))        # strategy dropped it: its reason
     reasons = [e["reason"] for e in led.events("intent") if e["action"] == "cancel"]
     assert reasons == ["reprice", "oversize", "guard"]
+
+
+def test_reduce_only_requote_waits_for_the_previous_fill_to_be_booked():
+    sim, led, lc = setup()
+    sim.inject_position("SNDK", 1.0)
+    ask = lambda px: Desired(ask=Quote(px, 1.0, reduce_only=True))  # noqa: E731
+    at(sim, lc, 0.0, ask(1000.10))
+    (coid,) = [e["coid"] for e in led.events("intent") if e["action"] == "place"]
+    sim.on_trade("SNDK", ts=1.0, px=1000.10, notional=5000.0, aggressor="buy")  # filled, not booked
+    at(sim, lc, 5.0, ask(1000.30))      # reprice finds it filled: no second sell of the same lot
+    assert placed(led) == [1000.10] and lc.resting() == Desired()
+    led.append("fill", ts=5.5, market="SNDK", venue="ondo", coid=coid, fill_id="f1",
+               side="sell", px=1000.10, qty=1.0, fee=0.0)
+    at(sim, lc, 6.0, ask(1000.30))      # booked: the strategy's next size is trusted again
+    assert placed(led) == [1000.10, 1000.30]
+
+
+def test_unbooked_wait_is_bounded():
+    sim, led, lc = setup()
+    sim.inject_position("SNDK", 1.0)
+    ask = lambda px: Desired(ask=Quote(px, 1.0, reduce_only=True))  # noqa: E731
+    at(sim, lc, 0.0, ask(1000.10))
+    sim.on_trade("SNDK", ts=1.0, px=1000.10, notional=5000.0, aggressor="buy")
+    at(sim, lc, 5.0, ask(1000.30))
+    at(sim, lc, 14.0, ask(1000.30))
+    assert placed(led) == [1000.10]
+    at(sim, lc, 15.0, ask(1000.30))     # unknown_window_sec (10 s) after the final
+    assert placed(led) == [1000.10, 1000.30]
