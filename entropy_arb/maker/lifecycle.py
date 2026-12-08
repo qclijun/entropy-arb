@@ -26,7 +26,7 @@ from entropy_arb.maker.ledger import Ledger
 from entropy_arb.maker.strategy import Desired, Quote
 from entropy_arb.maker.venue import (ACCEPTED, CANCELED, FILLED, LOST, OPEN, RATE_LIMITED, REJECTED,
                                      TERMINAL, UNKNOWN, Fill, OrderRequest, Venue, VenueError,
-                                     coid_part)
+                                     VenueRejected, coid_part)
 
 LIVE, PARTIAL, CANCEL_PENDING = "live", "partial", "cancel_pending"
 
@@ -307,6 +307,10 @@ class Lifecycle:
                                                          reduce_only=want.reduce_only,
                                                          is_reducing=want.is_reducing))
             self.errors = 0
+        except VenueRejected as e:  # a definite refusal: the order does not exist (spec: N_err)
+            self.errors += 1
+            self._log("venue_error", coid, call="place", error=str(e))
+            result = REJECTED
         except VenueError as e:  # it may have reached the venue: treat as unknown
             self.errors += 1
             self._log("venue_error", coid, call="place", error=str(e))
@@ -325,7 +329,7 @@ class Lifecycle:
         elif result == RATE_LIMITED:  # never placed: re-price on the next book, not a reject
             self._final(o, RATE_LIMITED)
             self._reject_book[side] = self.venue.book(self.market).last_update_ts
-        else:  # post-only rejected: no chasing, wait for the next book
+        else:  # post-only or venue rejected: no chasing, wait for the next book
             self._final(o, REJECTED)
             self._reject_book[side] = self.venue.book(self.market).last_update_ts
             self._rejects[side] = self._rejects.get(side, 0) + 1

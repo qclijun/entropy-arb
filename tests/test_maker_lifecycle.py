@@ -199,3 +199,20 @@ def test_unbooked_wait_is_bounded():
     assert placed(led) == [1000.10]
     at(sim, lc, 15.0, ask(1000.30))     # unknown_window_sec (10 s) after the final
     assert placed(led) == [1000.10, 1000.30]
+
+
+def test_venue_refusal_is_rejected_not_unknown_and_backs_off():
+    from entropy_arb.maker.venue import VenueRejected
+
+    sim, led, lc = setup()
+
+    async def refuse(req):
+        raise VenueRejected("reduce_only_invalid_tif")
+    sim.place = refuse
+    at(sim, lc, 1.0, bid(999.70))
+    assert [e["result"] for e in led.events("place_result")] == ["rejected"]
+    assert lc.resting() == Desired() and not lc.has_unknown and lc.errors == 1
+    depth(2.0, sim)
+    at(sim, lc, 2.0, bid(999.70))           # 2nd refusal in a row -> side backoff
+    assert len(led.events("side_backoff")) == 1 and lc.errors == 2
+    assert [e["state"] for e in led.events("order_final")] == ["rejected", "rejected"]
