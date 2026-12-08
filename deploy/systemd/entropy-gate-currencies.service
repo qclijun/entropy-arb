@@ -1,0 +1,16 @@
+[Unit]
+Description=entropy-arb Gate deposit/withdrawal flag snapshots every 10 min (public, read-only)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/workspace/GitHub/entropy-arb
+ExecStart=%h/workspace/GitHub/entropy-arb/.venv/bin/python tools/gate_currencies.py --every 600
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=60
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=entropy-gate-currencies
+
+[Install]
+WantedBy=default.target

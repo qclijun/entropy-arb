@@ -32,6 +32,7 @@ from websockets.asyncio.client import connect as ws_connect
 
 from ..book import OrderBook
 from ..config import LIGHTER_PROFILES
+from . import cex
 from .symbols import Market
 
 log = logging.getLogger("venues")
@@ -127,10 +128,12 @@ async def discover_arcus(session: aiohttp.ClientSession) -> list[Market]:
 
 async def discover(session: aiohttp.ClientSession, only: Optional[set[str]] = None) -> list[Market]:
     """Every live perp on every venue (or only on the `only` venues; "hl" covers the hl dexes).
+    The centralised exchanges (cex.VENUES) are included only when `only` names them.
     Raises if any asked venue fails to answer: a partial universe would silently drop pairs."""
     asks = [discover_hl(session)] if only is None or "hl" in only else []
     asks += [discover_arcus(session)] if only is None or "arcus" in only else []
     asks += [discover_lighter(session, v) for v in LIGHTER_PROFILES if only is None or v in only]
+    asks += [cex.DISCOVER[v](session) for v in cex.VENUES if only is not None and v in only]
     found = await asyncio.gather(*asks)
     return [m for part in found for m in part if _SAFE.fullmatch(m.base)]
 
@@ -170,15 +173,17 @@ def _hl_levels(raw: str) -> tuple[Levels, Levels]:
 class HLFeed:
     """Every Hyperliquid coin (all dexes) over one fast and one deep socket."""
 
-    def __init__(self, markets: list[Market]) -> None:
+    def __init__(self, markets: list[Market], deep: bool = True) -> None:
         self.coins = [m.native for m in markets]
+        self.with_deep = deep            # the deep socket only adds levels past HL_FAST_LEVELS
         self.fast: dict[str, tuple[float, str]] = {}    # coin -> (received, raw frame)
         self.deep: dict[str, tuple[float, str]] = {}
         self.clock = SocketClock()                       # the fast socket
 
     async def run(self) -> None:
         await asyncio.gather(_forever("hl-fast", lambda: self._stream(True, self.fast)),
-                             _forever("hl-deep", lambda: self._stream(False, self.deep)))
+                             *([_forever("hl-deep", lambda: self._stream(False, self.deep))]
+                               if self.with_deep else []))
 
     async def _stream(self, fast: bool, sink: dict) -> None:
         async with ws_connect(HL_WS, **WS_ARGS) as ws:
@@ -403,14 +408,15 @@ class ArcusFeed:
                 [(px, sz) for px, sz in book["bids"]], [(px, sz) for px, sz in book["asks"]])
 
 
-def feeds_for(markets: list[Market]) -> dict[str, object]:
-    """market id -> the feed that serves it."""
+def feeds_for(markets: list[Market], hl_deep: bool = True) -> dict[str, object]:
+    """market id -> the feed that serves it. hl_deep=False skips HL's 20-level socket,
+    halving its share of the per-IP subscription limit when 5 levels are enough."""
     by_venue: dict[str, list[Market]] = {}
     for m in markets:
         by_venue.setdefault("hl" if m.venue.startswith("hl") else m.venue, []).append(m)
     out: dict[str, object] = {}
     for venue, ms in by_venue.items():
-        feed = (HLFeed(ms) if venue == "hl" else ArcusFeed(ms) if venue == "arcus"
-                else LighterFeed(venue, ms))
+        feed = (HLFeed(ms, hl_deep) if venue == "hl" else ArcusFeed(ms) if venue == "arcus"
+                else cex.FEEDS[venue](ms) if venue in cex.FEEDS else LighterFeed(venue, ms))
         out.update({m.id: feed for m in ms})
     return out

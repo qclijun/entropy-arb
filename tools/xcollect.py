@@ -30,7 +30,7 @@ import aiohttp
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from entropy_arb.cross import store, venues  # noqa: E402
-from entropy_arb.cross.symbols import Market, canon, groups, load_aliases, pairs  # noqa: E402
+from entropy_arb.cross.symbols import Market, groups, load_aliases, pairs, symbol  # noqa: E402
 
 log = logging.getLogger("xcollect")
 FRESH_MS = 5000
@@ -44,14 +44,23 @@ def load_symbols(path: Path) -> set[str]:
 
 
 async def universe(session: aiohttp.ClientSession, only: set[str] | None = None,
-                   skip: frozenset[str] = frozenset()) -> tuple[list[Market], dict, list[Market]]:
-    """(markets worth recording, their groups, every listing found outside `skip` venues)."""
-    found = [m for m in await venues.discover(session) if m.venue not in skip]
+                   skip: frozenset[str] = frozenset(),
+                   on: set[str] | None = None,
+                   record: set[str] | None = None) -> tuple[list[Market], dict, list[Market]]:
+    """(markets worth recording, their groups, every listing found on `on` venues
+    (None: the default set) outside `skip` venues). `record` keeps only markets on those
+    venues while pairing against all of them, so one universe can be split over processes."""
+    found = [m for m in await venues.discover(session, on) if m.venue not in skip]
     by_symbol = groups(found, load_aliases(), only)   # re-read: aliases can change while running
     missing = sorted((only or set()) - set(by_symbol))
     if missing:  # a typo or a one-venue symbol would otherwise drop out silently
         log.warning("--symbols entries matching no multi-venue symbol: %s", " ".join(missing))
-    return [m for ms in by_symbol.values() for m in ms], by_symbol, found
+    return [m for ms in by_symbol.values() for m in ms if record is None or _family(m.venue) in record], \
+        by_symbol, found
+
+
+def _family(venue: str) -> str:
+    return "hl" if venue.startswith("hl") else venue
 
 
 def print_universe(markets: list[Market], by_symbol: dict, found: list[Market]) -> None:
@@ -64,7 +73,7 @@ def print_universe(markets: list[Market], by_symbol: dict, found: list[Market]) 
     for venue in sorted(listed):
         print(f"  {venue:12s} {kept[venue]:4d} recorded, {paired[venue]:4d} of {listed[venue]:4d} "
               f"listings have a counterpart")
-    alone = sorted({canon(m.venue, m.base, aliases) for m in found} - set(multi))
+    alone = sorted({symbol(m.venue, m.base, aliases) for m in found} - set(multi))
     print(f"\n{len(alone)} symbols on one venue only (a missing alias would be here):")
     print("  " + " ".join(alone))
 
@@ -89,8 +98,9 @@ async def sample(session, markets: list[Market], feed_of: dict, args, stop: asyn
                 rows.append((m.id, -1, [], []))
             else:
                 age, bids, asks = got
-                rows.append((m.id, age, store.trim(bids, args.depth_usd, args.max_levels),
-                             store.trim(asks, args.depth_usd, args.max_levels)))
+                cap = args.depth_usd / m.ct      # px * size counts contracts on okx / gate / mexc
+                rows.append((m.id, age, store.trim(bids, cap, args.max_levels),
+                             store.trim(asks, cap, args.max_levels)))
                 live[m.venue] += bool(bids and asks and age < FRESH_MS)
             if n % 50 == 49:
                 await asyncio.sleep(0)   # keep the sockets draining while we walk books
@@ -109,7 +119,7 @@ async def sample(session, markets: list[Market], feed_of: dict, args, stop: asyn
         if time.time() >= recheck:
             recheck = time.time() + args.rediscover
             try:
-                fresh, _, _ = await universe(session, args.only, args.skip)
+                fresh, _, _ = await universe(session, args.only, args.skip, args.venues, args.record)
             except Exception as e:      # keep what we have; a venue's API blip is not a delisting
                 log.warning("rediscovery failed, keeping the current universe: %r", e)
                 continue
@@ -125,7 +135,7 @@ async def collect(args) -> None:
     async with aiohttp.ClientSession(trust_env=True) as session:
         while not stop.is_set():
             try:
-                markets, by_symbol, _ = await universe(session, args.only, args.skip)
+                markets, by_symbol, _ = await universe(session, args.only, args.skip, args.venues, args.record)
             except Exception as e:
                 # shortcut: one venue's API being down blocks startup, switch to
                 # per-venue degradation if that ever lasts longer than a blip.
@@ -135,7 +145,7 @@ async def collect(args) -> None:
             log.info("recording %d markets, %d symbols, %d pairs%s", len(markets), len(by_symbol),
                      sum(len(pairs(ms)) for ms in by_symbol.values()),
                      f" (--symbols lists {len(args.only)})" if args.only else "")
-            feed_of = venues.feeds_for(markets)
+            feed_of = venues.feeds_for(markets, hl_deep=args.max_levels > venues.HL_FAST_LEVELS)
             running = [asyncio.create_task(f.run()) for f in set(feed_of.values())]
             try:
                 await sample(session, markets, feed_of, args, stop)
@@ -159,9 +169,17 @@ def main() -> None:
     ap.add_argument("--skip-venues", default="",
                     help="comma-separated venues to leave out entirely, e.g. hl,hl-para; "
                          "a symbol then needs two other venues to be recorded")
+    ap.add_argument("--venues", default="",
+                    help="comma-separated venues to discover instead of the default set; the only way "
+                         "to include binance,bybit,okx,gate,mexc (hl covers every hl dex)")
+    ap.add_argument("--record-venues", default="",
+                    help="comma-separated venues to record, pairing still against every discovered venue; "
+                         "splits one universe over several processes (each with its own --out)")
     ap.add_argument("--discover", action="store_true", help="print the universe and exit")
     args = ap.parse_args()
     args.skip = frozenset(v for v in args.skip_venues.split(",") if v)
+    args.venues = {v for v in args.venues.split(",") if v} or None
+    args.record = {v for v in args.record_venues.split(",") if v} or None
     args.only = None
     if args.symbols is not None:
         if not args.symbols.is_file():
@@ -174,7 +192,7 @@ def main() -> None:
     if args.discover:
         async def show() -> None:
             async with aiohttp.ClientSession(trust_env=True) as session:
-                print_universe(*await universe(session, args.only, args.skip))
+                print_universe(*await universe(session, args.only, args.skip, args.venues, args.record))
         asyncio.run(show())
         return
 

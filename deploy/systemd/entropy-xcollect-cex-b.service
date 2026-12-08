@@ -1,0 +1,20 @@
+[Unit]
+Description=entropy-arb 1s top-5 book collector (gate/mexc/lighter/hl; pairs against all of CEX + lighter + hl), for the anomaly-spread study (public data, read-only)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/workspace/GitHub/entropy-arb
+# One process per venue half: a single process pinned a core on ~9000 frames/s.
+# No proxy env (7898 DIRECT breaks TLS to binance/bybit/okx/mexc), but Clash TUN still carries
+# every socket over metered JMS nodes: ~208 GB/day for the full universe (2026-12-08). Bybit REST
+# goes via the Clash JA listener (BYBIT_PROXY, default 127.0.0.1:7899) inside the code.
+ExecStart=%h/workspace/GitHub/entropy-arb/.venv/bin/python tools/xcollect.py --out logs/xbooks-cex-b --interval 1 --max-levels 5 --rediscover 21600 --venues binance,bybit,okx,gate,mexc,lighter,hl --record-venues gate,mexc,lighter,hl
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=entropy-xcollect-cex-b
+
+[Install]
+WantedBy=default.target

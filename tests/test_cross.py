@@ -187,7 +187,7 @@ def test_discover_with_an_allowlist_keeps_the_alias_check_and_warns_on_misses(mo
              Market("arcus", "AAVE", "AAVE-USD"), Market("hl", "AAVE", "AAVE"),
              Market("hl", "DOGE", "DOGE")]
 
-    async def discover(_session):
+    async def discover(_session, _only=None):
         return found
     monkeypatch.setattr(xcollect.venues, "discover", discover)
     monkeypatch.setattr(xcollect, "load_aliases", lambda: ALIASES)
@@ -210,12 +210,14 @@ def test_skipped_venues_drop_out_and_take_their_only_pairs_with_them(monkeypatch
              Market("lighter", "NVDA", "NVDA"), Market("hl", "AAVE", "AAVE"),
              Market("arcus", "AAVE", "AAVE-USD")]
 
-    async def discover(_session):
+    async def discover(_session, _only=None):
         return found
     monkeypatch.setattr(xcollect.venues, "discover", discover)
     monkeypatch.setattr(xcollect, "load_aliases", lambda: ALIASES)
     markets, by_symbol, _ = asyncio.run(xcollect.universe(None, None, frozenset({"hl", "hl-io"})))
     assert sorted(m.id for m in markets) == ["hl-xyz.NVDA", "lighter.NVDA"] and set(by_symbol) == {"NVDA"}
+    markets, _, _ = asyncio.run(xcollect.universe(None, record={"hl"}))
+    assert sorted(m.id for m in markets) == ["hl-io.NVDA", "hl-xyz.NVDA", "hl.AAVE"]   # paired, then cut
 
 
 def test_rule_waits_for_the_caller_to_report_fills_and_round_trips_its_state():
