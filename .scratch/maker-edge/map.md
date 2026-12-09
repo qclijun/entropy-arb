@@ -23,6 +23,8 @@ Label: wayfinder:map
 
 - [02 冻结标准](issues/02-freeze-criteria.md)：`assets/02-frozen-criteria.md` 已提交，不得修改；机会成本 $1.07/天，SPRT 0 对 12、α=β=0.05、最长 30 天，判定只看 60/40 的留出段。
 
+- 03 暂定（未判定）：0x5c82 是程序化的长期亏损 taker（arcus 累计 −$398k），盘中让 maker 赚、盘外让 maker 亏；判定要等 05 的 L2 和 ≥ 5 个 ET 日。
+
 ## Tickets
 
 拓扑：`01 → 02 → 04 → 05 → {06, 07}`；`{02, 03, 06, 07} → 08`；`{02, 06, 07} → 09`；`02 → 10`；`11` 独立；`{02, 04, 07, 08|09} → 12`；`{11, 12} → 13`
@@ -31,7 +33,7 @@ Label: wayfinder:map
 | --- | --- | --- | --- |
 | 01 | [规则原文](issues/01-venue-rules-primary.md) | 无 | done |
 | 02 | [冻结验证标准与放弃条件](issues/02-freeze-criteria.md)（HITL） | 01 | done |
-| 03 | [arcus 对手方分类](issues/03-arcus-counterparty.md) | 无 | open |
+| 03 | [arcus 对手方分类](issues/03-arcus-counterparty.md) | 05（判定） | 暂定结果已出 |
 | 04 | [东京 VPS 延迟实测](issues/04-tokyo-vps-latency.md)（HITL） | 02 | open |
 | 05 | [VPS 上补录 L2](issues/05-l2-recording.md) | 04 | open |
 | 06 | [价格发现 HY + IS](issues/06-price-discovery.md) | 05 | open |

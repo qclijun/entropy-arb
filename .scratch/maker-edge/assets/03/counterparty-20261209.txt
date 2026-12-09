@@ -1,0 +1,45 @@
+note: logs/ticks-ant/2026-12-09/arcus.raw.tsv.gz 尾部截断（文件仍在写入），已读到截断处
+note: logs/ticks-ant/2026-12-09/lighter.raw.tsv.gz 尾部截断（文件仍在写入），已读到截断处
+/home/jerel/workspace/GitHub/entropy-arb/.scratch/maker-edge/assets/03/counterparty.py:21: DeprecationWarning: datetime.datetime.utcfromtimestamp() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.fromtimestamp(timestamp, datetime.UTC).
+  return datetime.datetime.utcfromtimestamp((ms + ET) / 1000).strftime("%m-%d")
+A. maker 侧 markout bp（正 = maker 赚），按 ET 日 × 时段
+day   session  taker   n       usd          @0     @1s    @5s    @30s
+12-07 all      5c82    25548     14,169,922   0.16   0.05   0.12   0.30
+12-07 all      other    9956      4,857,558  -0.05  -1.77  -1.24  -1.08
+12-07 ext      5c82    10631      6,441,124   0.11   0.06  -0.05   0.12
+12-07 ext      other    2756      1,354,163  -0.09  -2.38  -0.64  -0.13
+12-07 off      5c82     3033      1,665,051   0.01  -0.33  -0.35  -1.06
+12-07 off      other    1586        719,028  -0.02  -1.37  -1.53  -0.70
+12-07 regular  5c82    11884      6,063,747   0.25   0.15   0.42   0.85
+12-07 regular  other    5614      2,784,367  -0.04  -1.58  -1.46  -1.64
+12-08 all      5c82   117077     98,016,051   0.04   0.33   0.43   0.38
+12-08 all      other   10735      5,116,611   0.24  -0.59   0.57   0.79
+12-08 ext      5c82    88809     80,227,931   0.02   0.36   0.47   0.43
+12-08 ext      other    3962      2,180,781   0.02  -0.81  -0.94  -0.20
+12-08 off      5c82     8805      5,550,051   0.01  -0.13  -0.19  -0.48
+12-08 off      other    1665        725,433  -0.12  -0.39  -0.51   0.10
+12-08 regular  5c82    19463     12,238,069   0.24   0.35   0.47   0.44
+12-08 regular  other    5108      2,210,398   0.57  -0.43   2.42   2.00
+
+B. taker 画像（总名义额 $122,160,143）
+addr        share    n     median$  buy%   as_maker$     active_ET_hours
+0x5c82bbe3  91.8% 142625       572 50.0%    3,516,693  24
+0x66ebe880   1.5%   3760       302 50.6%   56,773,001  24
+0x21e21fc5   0.9%   1242       554 51.8%   17,084,831  23
+0xedd9ffeb   0.8%   1724       228 49.9%            0  21
+0x8c846bb7   0.6%    945       573 45.0%      454,485  22
+0x4aa98cb0   0.6%   1758       566 50.7%   15,730,868  24
+0x24739656   0.4%     87       585 26.7%      140,736  14
+0x8021c9c5   0.2%    581       550 43.9%            0  8
+
+C. 0x5c82 taker 订单 50738 个；lighter 成交 77842 笔。±1s 内同步账户（excess = 实际 − 平移 60s 对照）
+lighter_acct  hits   base   excess  opp%   lag_ms(lighter−arcus) p25/p50/p75
+768863        62475  28071   34404 45.6%  -466/-35/316
+702384        56790  39294   17496 50.7%  -449/23/425
+281474976710654  15185   8602    6583 55.5%  -420/-3/354
+281474976483193   7399   3659    3740 50.9%  -476/-30/283
+281474976499586   7058   3509    3549 53.5%  -428/-42/237
+281474976483190   7353   3817    3536 53.1%  -406/11/324
+281474976696055   6050   2575    3475 51.4%  -496/-55/366
+415333         5595   2272    3323 50.0%  -451/-27/346
+12.91s 373908KB
