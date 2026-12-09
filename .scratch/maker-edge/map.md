@@ -1,0 +1,49 @@
+# 有没有结构性优势：$10k、回撤 10%、日净利 ≥ $12
+
+Label: wayfinder:map
+
+## Destination
+
+一个 go 或 no-go 的决定，附证据：仓库里是否存在一个结构性优势，能在资本 ≤ $10,000、最大回撤 ≤ 10% 的约束下稳定贡献日均净利 ≥ $12，并明显高于 USDC 借贷收益加机房成本。no-go 也算成功交付。
+
+## Notes
+
+- 起点：[`assets/00-edge-hypotheses.md`](assets/00-edge-hypotheses.md)，即 H1/H2/H3 三个假设与各自的可证伪预测。
+- 已知事实（不重新推导）：ANT 是 lighter 领先、arcus 在 1s 内跟随，吃单价差回归在 lag 1 下没有优势；arcus 对 taker 有 speed bump，ALO 不受影响，撤单优先；SNDK 的前向利润来自事件；本机经过代理链，延迟数据不代表机房条件。
+- 数据纪律：只用一手数据，包括带序号的 L2 增量与成交、自己订单的全生命周期、链上成交与账户 ID、规则原文、标的参照价。1s/10s 快照和 bbo 推送只能粗筛，不能作结论。
+- 冻结纪律：验证标准与放弃条件以 02 提交的 commit 为准；参数冻结后不为「改善结果」重新拟合。每张票的结论都要写明未检查的范围。
+- 本机流量经计量节点（见 anomaly-spread-capture 04），所以 L2 录制放在 VPS 上。
+- 本图允许执行只读采集和离线分析；租机器、入金、实盘下单是 HITL 票，必须经用户批准。
+
+## Decisions so far
+
+- 2026-12-09 粗筛（1 天，非结论）：arcus ANT 日成交 $95M，taker 名义额 94% 来自同一地址，maker 30s markout 约 +0.4bp；lighter 半价差中位约 0.87bp → 每笔成交都去 lighter 吃单对冲在结构上不成立，H1 只剩库存轧平的变体。见 `assets/screen-arcus-ANT-20261208.txt`。
+
+## Tickets
+
+拓扑：`01 → 02 → 04 → 05 → {06, 07}`；`{02, 03, 06, 07} → 08`；`{02, 06, 07} → 09`；`02 → 10`；`11` 独立；`{02, 04, 07, 08|09} → 12`；`{11, 12} → 13`
+
+| 编号 | 工单 | 阻塞于 | 状态 |
+| --- | --- | --- | --- |
+| 01 | [规则原文](issues/01-venue-rules-primary.md) | 无 | open |
+| 02 | [冻结验证标准与放弃条件](issues/02-freeze-criteria.md)（HITL） | 01 | open |
+| 03 | [arcus 对手方分类](issues/03-arcus-counterparty.md) | 无 | open |
+| 04 | [东京 VPS 延迟实测](issues/04-tokyo-vps-latency.md)（HITL） | 02 | open |
+| 05 | [VPS 上补录 L2](issues/05-l2-recording.md) | 04 | open |
+| 06 | [价格发现 HY + IS](issues/06-price-discovery.md) | 05 | open |
+| 07 | [队列 + 延迟回放器](issues/07-replay-queue-latency.md) | 01, 05 | open |
+| 08 | [H1 判定](issues/08-h1-verdict.md) | 02, 03, 06, 07 | open |
+| 09 | [H2 判定](issues/09-h2-verdict.md) | 02, 06, 07 | open |
+| 10 | [H3 事件频率判定](issues/10-h3-event-frequency.md) | 02 | open |
+| 11 | [已试策略 DSR/PBO](issues/11-tried-strategies-dsr.md) | 无 | open |
+| 12 | [$40/腿实盘对账](issues/12-live-40-reconcile.md)（HITL） | 02, 04, 07, 08/09 | open |
+| 13 | [前向 SPRT → go/no-go](issues/13-forward-sprt.md)（HITL） | 11, 12 | open |
+
+## Not yet specified
+
+- 2026-12-09 用户已给值（对账 ±20% 成交率 / ±0.2bp markout、N = $2,000/腿、机房 ≤ $50/月），写在 02 的 Comments 里；SPRT 参数与借贷基准口径等 01 完成后再冻结。
+- H2 的标的实时参照价从哪来（不买付费数据）：等 01 查明预言机规则后再定。
+
+## Out of scope
+
+- 吃单延迟套利（被 speed bump 防御）、在 lighter 挂单并到 arcus 对冲、付费历史数据。
