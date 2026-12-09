@@ -8,4 +8,8 @@ Blocked by: 04
 
 在 VPS 上扩展 `tools/tickrec.py`：录 arcus `l2OrderbookUpdates`（带序号，断档时重新取快照）、trades（带地址）、oraclePrices，以及 lighter 的 order_book 增量、trades 和账户 ID。录 ANT，以及 01 查明有标的的 2–3 个美股永续。验收标准：每天的序号断档率、L2 重建出的 top 与 bbo 推送逐条一致率 ≥ 99.9%、流量与磁盘占用。本机流量要经过计量节点，所以不在本机录。
 
+## Comments
+
+- 2026-12-09 代码就绪：`tools/tickrec.py --arcus-l2` 录 `l2OrderbookUpdates`（100 档）。序号断档写入 `arcus.l2gaps.csv`；拉取能桥接断档的 REST 快照（最多重试 3 次），以 `rest_snapshot` 帧写进 raw 文件。离线重建与 bbo 核对见 `entropy_arb/cross/arcus_l2.py`。本机 3 分钟试录：bbo 核对 2,516/2,516 一致。等 VPS 就绪后部署。lighter 的录制沿用现有 `TickFeed`。
+
 ## Answer

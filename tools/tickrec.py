@@ -37,7 +37,7 @@ from websockets.asyncio.client import connect as ws_connect
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from entropy_arb.cross.venues import ARCUS_WS, HL_WS, WS_ARGS, LighterFeed, _forever, discover_hl, discover_lighter  # noqa: E402
+from entropy_arb.cross.venues import ARCUS_API, ARCUS_WS, HL_WS, WS_ARGS, LighterFeed, _forever, discover_hl, discover_lighter  # noqa: E402
 
 log = logging.getLogger("tickrec")
 ONDO_WS = "wss://api.ondoperps.xyz/ws"
@@ -210,22 +210,48 @@ class OndoFeed:
 
 
 class ArcusTick:
-    """Arcus bbo / trades / oraclePrices for a few markets on one socket (~25 frames/s for ANT).
-    shortcut: no l2OrderbookUpdates (~230 frames/s for ANT); add it when queue position matters."""
+    """Arcus bbo / trades / oraclePrices for a few markets on one socket (~25 frames/s for ANT),
+    plus, with `l2`, l2OrderbookUpdates at L2_LEVELS (~150 frames/s for ANT). Deltas carry absolute
+    level sizes and `lastSequenceId` steps by exactly 1; on a gap between consecutive frames (the
+    subscribe snapshot often lags) the gap goes to `arcus.l2gaps.csv` and a REST snapshot new
+    enough to bridge it (seq >= first delta after the gap - 1) is written into the raw file as a
+    `{"type":"rest_snapshot",...}` frame. The book is rebuilt offline from snapshots + later deltas."""
     CHANNELS = ("bbo", "trades", "oraclePrices")
+    L2_LEVELS = 100
 
-    def __init__(self, markets: Sequence[str], out: Path) -> None:
+    def __init__(self, markets: Sequence[str], out: Path, l2: bool = False) -> None:
         self.markets = list(markets)
+        self.l2 = l2
         self.raw = DayFile(out, "arcus.raw.tsv.gz")
+        self.gaps = DayFile(out, "arcus.l2gaps.csv", "wall_ms,market,expected,got")
         self.tops = {m: DayFile(out, f"arcus.{m.split('-')[0]}.csv", TOP_HEADER) for m in self.markets}
         self.last: dict[str, tuple] = {}
+        self.seq: dict[str, Optional[int]] = {}
 
-    def on_frame(self, raw: str | bytes) -> None:
+    def record_snapshot(self, market: str, contents: dict) -> None:
+        frame = json.dumps({"type": "rest_snapshot", "channel": "l2OrderbookUpdates", "id": market,
+                            "contents": contents}, separators=(",", ":"))
+        line, wall_ms = raw_line(frame)
+        self.raw.write(line, wall_ms)          # a baseline for the offline rebuild; live gap checks ignore it
+
+    def on_frame(self, raw: str | bytes) -> Optional[str]:
+        """Records the frame; returns the market whose L2 needs a resync, if any."""
         line, wall_ms = raw_line(raw)
         self.raw.write(line, wall_ms)
         msg = json.loads(raw)
+        if msg.get("channel") == "l2OrderbookUpdates":
+            mkt, got = msg.get("id"), (msg.get("contents") or {}).get("lastSequenceId")
+            if msg.get("type") == "subscribed" or not isinstance(got, int):
+                self.seq[mkt] = got
+                return None
+            want = self.seq.get(mkt)
+            self.seq[mkt] = got
+            if want is not None and got != want + 1:
+                self.gaps.write(f"{wall_ms},{mkt},{want + 1},{got}\n", wall_ms)
+                return mkt
+            return None
         if msg.get("channel") != "bbo" or msg.get("id") not in self.tops:
-            return
+            return None
         c = msg.get("contents") or {}
         bid, ask = c.get("bestBid") or {}, c.get("bestAsk") or {}
         top = tuple(None if v is None else float(v)
@@ -235,15 +261,37 @@ class ArcusTick:
             stamp = c.get("timestamp")                # engine time, us
             self.tops[msg["id"]].write(top_line(wall_ms, stamp // 1000 if isinstance(stamp, int) else None, top),
                                        wall_ms)
+        return None
+
+    async def _resync(self, session: aiohttp.ClientSession, market: str, first_after_gap: int) -> None:
+        url = f"{ARCUS_API}/l2OrderBook/{market}?nLevels={self.L2_LEVELS}"
+        for _ in range(3):
+            try:
+                async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as r:
+                    snap = await r.json()
+                self.record_snapshot(market, snap)
+                if (snap.get("lastSequenceId") or 0) >= first_after_gap - 1:
+                    return
+            except Exception as e:  # noqa: BLE001 - the gap row already marks the hole; the next gap retries
+                log.warning("arcus l2 resync %s: %r", market, e)
+            await asyncio.sleep(0.5)          # snapshot older than the stream: it cannot bridge the gap yet
+        log.warning("arcus l2 resync %s: no snapshot bridged seq %d", market, first_after_gap)
 
     async def stream(self) -> None:
-        async with ws_connect(ARCUS_WS, **WS_ARGS) as ws:
+        self.seq.clear()                              # no continuity across reconnects
+        pending: dict[str, asyncio.Task] = {}
+        async with aiohttp.ClientSession() as session, ws_connect(ARCUS_WS, **WS_ARGS) as ws:
             for m in self.markets:
-                for ch in self.CHANNELS:
-                    await ws.send(json.dumps({"type": "subscribe", "channel": ch, "id": m}))
+                for ch in self.CHANNELS + (("l2OrderbookUpdates",) if self.l2 else ()):
+                    sub = {"type": "subscribe", "channel": ch, "id": m}
+                    if ch == "l2OrderbookUpdates":
+                        sub["nLevels"] = self.L2_LEVELS
+                    await ws.send(json.dumps(sub))
                     await asyncio.sleep(0.1)          # subscribes share arcus' per-IP message limit
             async for raw in ws:
-                self.on_frame(raw)
+                mkt = self.on_frame(raw)
+                if mkt and (mkt not in pending or pending[mkt].done()):   # one REST snapshot in flight per market
+                    pending[mkt] = asyncio.create_task(self._resync(session, mkt, self.seq[mkt] or 0))
 
 
 class HLTick:
@@ -345,6 +393,7 @@ async def main() -> None:
     ap.add_argument("--symbols", default="SNDK", help="comma-separated Lighter tickers")
     ap.add_argument("--ondo-market", default="SNDK-USD.P", help="comma-separated Ondo markets, or '' to skip Ondo")
     ap.add_argument("--arcus-market", default="", help="comma-separated Arcus markets, e.g. ANT-USD; '' skips Arcus")
+    ap.add_argument("--arcus-l2", action="store_true", help="also record Arcus l2OrderbookUpdates (100 levels)")
     ap.add_argument("--hl-coins", default="", help="comma-separated Hyperliquid coins, e.g. io:SNDK,xyz:SNDK")
     ap.add_argument("--out", type=Path, default=ROOT / "logs" / "ticks")
     args = ap.parse_args()
@@ -361,10 +410,10 @@ async def main() -> None:
     lighter = TickFeed(args.venue, markets, args.out)
     ondo = OndoFeed(args.ondo_market, args.out) if args.ondo_market.strip() else None
     arcus_mkts = [m.strip() for m in args.arcus_market.split(",") if m.strip()]
-    arcus = ArcusTick(arcus_mkts, args.out) if arcus_mkts else None
+    arcus = ArcusTick(arcus_mkts, args.out, l2=args.arcus_l2) if arcus_mkts else None
     hl = HLTick(hl_coins, args.out) if hl_coins else None
     files = [lighter.raw, *lighter.tops.values()] + ([ondo.raw, *ondo.tops.values()] if ondo else []) \
-        + ([arcus.raw, *arcus.tops.values()] if arcus else []) \
+        + ([arcus.raw, arcus.gaps, *arcus.tops.values()] if arcus else []) \
         + ([*hl.raw.values(), *hl.tops.values()] if hl else [])
     log.info("recording %s on %s, ondo %s -> %s", sorted(want), args.venue, ondo.markets if ondo else [], args.out)
     def flush_all() -> None:

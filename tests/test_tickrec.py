@@ -134,3 +134,21 @@ def test_hl_tick_writes_raw_per_socket_and_fast_top_changes_only(tmp_path):
     assert len(gzip.open(tmp_path / day / "hl-deep.raw.tsv.gz", "rt").read().splitlines()) == 1
     tops = (tmp_path / day / "hl-io.SNDK.csv").read_text().splitlines()
     assert len(tops) == 2 and tops[1].split(",", 1)[1] == "1796700000123,95.1,2.0,95.2,3.5"
+
+
+def test_arcus_l2_gap_is_logged_and_flagged_for_resync(tmp_path):
+    from tools.tickrec import ArcusTick
+    feed = ArcusTick(["ANT-USD"], tmp_path, l2=True)
+    snap = ('{"type":"subscribed","channel":"l2OrderbookUpdates","id":"ANT-USD","contents":'
+            '{"bids":[["1.0","2"]],"asks":[["1.1","3"]],"lastSequenceId":10}}')
+    delta = '{"type":"channel_data","channel":"l2OrderbookUpdates","id":"ANT-USD","contents":{"bids":[],"asks":[["1.1","0"]],"lastSequenceId":%d}}'
+    assert feed.on_frame(snap) is None
+    assert feed.on_frame(delta % 11) is None                               # contiguous
+    assert feed.on_frame(delta % 13) == "ANT-USD"                          # gap: resync
+    feed.record_snapshot("ANT-USD", {"bids": [], "asks": [], "lastSequenceId": 20})
+    assert feed.on_frame(delta % 14) is None                               # gap checks follow the live deltas only
+    for f in (feed.raw, feed.gaps):
+        f.close()
+    (day,) = os.listdir(tmp_path)
+    gaps = (tmp_path / day / "arcus.l2gaps.csv").read_text().splitlines()
+    assert len(gaps) == 2 and gaps[1].split(",")[1:] == ["ANT-USD", "12", "13"]
