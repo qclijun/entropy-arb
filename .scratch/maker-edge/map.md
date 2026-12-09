@@ -13,6 +13,7 @@ Label: wayfinder:map
 - 数据纪律：只用一手数据，包括带序号的 L2 增量与成交、自己订单的全生命周期、链上成交与账户 ID、规则原文、标的参照价。1s/10s 快照和 bbo 推送只能粗筛，不能作结论。
 - 冻结纪律：验证标准与放弃条件以 02 提交的 commit 为准；参数冻结后不为「改善结果」重新拟合。每张票的结论都要写明未检查的范围。
 - 本机流量经计量节点（见 anomaly-spread-capture 04），所以 L2 录制放在 VPS 上。
+- 2026-12-09 14:45 CST 起 `entropy-tickrec-ant.service` 加录 arcus `l2OrderbookUpdates`（`--arcus-l2`，本机，约 2–3 GB/天代理流量）：只用于 07/08 的开发调试，不作为判定证据（判定只用 VPS 数据）。
 - 2026-12-09 起 `entropy-tickrec-f1.service` 录 F1 前向策略的 6 个标的（lighter + HL io/xyz），供 14 使用。
 - 本图允许执行只读采集和离线分析；租机器、入金、实盘下单是 HITL 票，必须经用户批准。
 
