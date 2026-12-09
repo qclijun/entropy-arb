@@ -54,6 +54,7 @@ class Sim:
     fills: List[SimFill] = field(default_factory=list)
     mids: Tuple[array, array] = field(default_factory=lambda: (array("q"), array("d")))
     done: int = 0                      # orders pruned after reaching a terminal state
+    record_mids: bool = True           # False when a runner shares one mid series across sims
     rejected: int = 0
     _trade_left: Dict[Tuple[str, float], float] = field(default_factory=dict)
 
@@ -124,7 +125,7 @@ class Sim:
                         self._fill(o, sz - take, now)
         elif ev.kind == "book":
             b, _, a, _ = rb.book.top()
-            if b is not None and a is not None:
+            if self.record_mids and b is not None and a is not None:
                 self.mids[0].append(now); self.mids[1].append((a + b) / 2)
             for o in self.orders:
                 if o.state != "resting":

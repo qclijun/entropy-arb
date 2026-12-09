@@ -21,12 +21,15 @@ Levels = Dict[float, float]
 class Book:
     bids: Levels = field(default_factory=dict)
     asks: Levels = field(default_factory=dict)
+    _top: Optional[tuple] = None                         # cached until the next load/apply
 
     def load(self, c: dict) -> None:
+        self._top = None
         self.bids = {float(p): float(q) for p, q in c.get("bids") or [] if float(q) > 0}
         self.asks = {float(p): float(q) for p, q in c.get("asks") or [] if float(q) > 0}
 
     def apply(self, c: dict) -> None:
+        self._top = None
         for side, levels in ((self.bids, c.get("bids") or []), (self.asks, c.get("asks") or [])):
             for p, q in levels:
                 px, qty = float(p), float(q)
@@ -36,9 +39,12 @@ class Book:
                     side.pop(px, None)
 
     def top(self) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float]]:
+        if self._top is not None:
+            return self._top  # type: ignore[return-value]
         b = max(self.bids) if self.bids else None
         a = min(self.asks) if self.asks else None
-        return b, (self.bids[b] if b is not None else None), a, (self.asks[a] if a is not None else None)
+        self._top = (b, (self.bids[b] if b is not None else None), a, (self.asks[a] if a is not None else None))
+        return self._top  # type: ignore[return-value]
 
 
 @dataclass
