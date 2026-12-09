@@ -16,4 +16,6 @@ Blocked by: 05（判定要用带序号 L2，并且需要 ≥ 5 个 ET 日）
 
 - 2026-12-09 暂定结果（粗筛）：[`assets/03/report-provisional-20261209.md`](../assets/03/report-provisional-20261209.md)。0x5c82 占 ANT taker 量 92%，程序化、整美元名义额下单、在 arcus 历史累计 −$398k；maker 侧 30s markout 盘中 +0.44 至 +0.85bp，盘外 −0.48 至 −1.06bp；与 lighter 账户没有发现关联。**冻结口径「盘中、盘外分别成立」照字面会因为盘外不成立而停掉整个 H1**，需要用户决定是否另立口径。
 
+- 2026-12-09 用户决定把 H1 限定在 arcus RTH（04:00–20:00 ET），见 [`assets/02b-addendum-h1-rth.md`](../assets/02b-addendum-h1-rth.md)：P1a 只在 RTH 内判定，N_trials 加 1。
+
 ## Answer
