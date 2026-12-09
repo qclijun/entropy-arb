@@ -1,7 +1,7 @@
 # 冻结验证标准与放弃条件（看结果前提交 commit）
 
 Type: HITL
-Status: open
+Status: done
 Blocked by: 01
 
 ## Question
@@ -14,4 +14,8 @@ Blocked by: 01
 
 - 2026-12-09 用户给值：对账阈值为成交率相对误差 ≤ 20%、1s/30s 平均 markout 差 ≤ 0.2bp，样本 ≥ 100 笔实盘成交；容量检验规模 N = $2,000/腿；机房月预算 ≤ $50（租机器仍须另行批准）。SPRT 参数和借贷基准口径等 01 完成后补上。
 
+- 2026-12-09 用户确认 SPRT：H0 μ=0 对 H1 μ=$12/天，α=β=0.05，最长 30 天。
+
 ## Answer
+
+已冻结：[`assets/02-frozen-criteria.md`](../assets/02-frozen-criteria.md)（以提交它的 commit 为准）。另外加了三条用户没有直接指定的口径：选择偏差门槛 DSR ≥ 0.95、PBO ≤ 0.25；回放判定按 60/40 时间切分、只看留出段；SPRT 的 σ 取 max(留出段日净利标准差, $12)。

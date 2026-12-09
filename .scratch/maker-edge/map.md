@@ -21,6 +21,8 @@ Label: wayfinder:map
 
 - [01 规则原文](issues/01-venue-rules-primary.md)：arcus 的 ALO、ALO 改单和撤单都不经过 speed bump 且优先处理；lighter Standard 吃单和撤单 300ms、Premium 吃单费 2.8bp → 排除 lighter 挂单方向，H1 只做库存轧平的变体；**ANT 已上市、两所都以 Pyth ANT/USD 为预言机** → H2 可在 ANT 上检验；起约束的是 $12/天（借贷 + 机房 ≤ $2.74/天）。
 
+- [02 冻结标准](issues/02-freeze-criteria.md)：`assets/02-frozen-criteria.md` 已提交，不得修改；机会成本 $1.07/天，SPRT 0 对 12、α=β=0.05、最长 30 天，判定只看 60/40 的留出段。
+
 ## Tickets
 
 拓扑：`01 → 02 → 04 → 05 → {06, 07}`；`{02, 03, 06, 07} → 08`；`{02, 06, 07} → 09`；`02 → 10`；`11` 独立；`{02, 04, 07, 08|09} → 12`；`{11, 12} → 13`
@@ -28,7 +30,7 @@ Label: wayfinder:map
 | 编号 | 工单 | 阻塞于 | 状态 |
 | --- | --- | --- | --- |
 | 01 | [规则原文](issues/01-venue-rules-primary.md) | 无 | done |
-| 02 | [冻结验证标准与放弃条件](issues/02-freeze-criteria.md)（HITL） | 01 | open |
+| 02 | [冻结验证标准与放弃条件](issues/02-freeze-criteria.md)（HITL） | 01 | done |
 | 03 | [arcus 对手方分类](issues/03-arcus-counterparty.md) | 无 | open |
 | 04 | [东京 VPS 延迟实测](issues/04-tokyo-vps-latency.md)（HITL） | 02 | open |
 | 05 | [VPS 上补录 L2](issues/05-l2-recording.md) | 04 | open |
@@ -43,7 +45,6 @@ Label: wayfinder:map
 
 ## Not yet specified
 
-- 2026-12-09 用户已给值（对账 ±20% 成交率 / ±0.2bp markout、N = $2,000/腿、机房 ≤ $50/月），写在 02 的 Comments 里；SPRT 参数与借贷基准口径等 01 完成后再冻结。
 - H2 的标的实时参照价：01 查明两所都用 Pyth；直连 Pyth 是否免费、延迟多少，在 06 定，备选是已录的 arcus `oraclePrices`。
 
 ## Out of scope
