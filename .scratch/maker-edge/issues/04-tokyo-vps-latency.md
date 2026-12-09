@@ -10,4 +10,8 @@ Blocked by: 02
 
 需用户：批准预算、开机器、放 API 密钥（只读密钥先行）。
 
+## Comments
+
+- 2026-12-09 用户批准 ≤ $50/月；机房选项与价格见 [`assets/04-vps-options.md`](../assets/04-vps-options.md)。
+
 ## Answer
