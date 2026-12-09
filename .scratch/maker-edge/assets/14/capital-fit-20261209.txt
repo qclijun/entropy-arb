@@ -1,0 +1,22 @@
+scale x1  fills 405
+峰值总名义额（各场所之和）$20,703
+峰值初始保证金：按最大杠杆 $1,954；按 5x $4,141
+各场所峰值名义额（不同时刻）: {'io': 10352, 'lighter': 5996, 'lighter-rh': 1306, 'tradexyz': 4324}
+各场所峰值 ÷5 之和（资金分散在 4 个场所时需要的保证金）$4,395
+scale x4  fills 405
+峰值总名义额（各场所之和）$82,813
+峰值初始保证金：按最大杠杆 $7,815；按 5x $16,563
+各场所峰值名义额（不同时刻）: {'io': 41407, 'lighter': 23985, 'lighter-rh': 5222, 'tradexyz': 17296}
+各场所峰值 ÷5 之和（资金分散在 4 个场所时需要的保证金）$17,582
+EWY-lighter 3.4981
+NBIS-lighter 6.4313
+SNDK-lighter-rh 4.0639
+DRAM-tradexyz 4.318
+EWY-tradexyz 2.5589
+NBIS-tradexyz 3.8004
+SNDK-tradexyz 4.4219
+DRAM-lighter 2.5157
+SNDK-lighter 3.4217
+PRL-lighter 38.0697
+XIAOMI-lighter 22.6607
+sum of per-pair max DD (x1): 95.7603
