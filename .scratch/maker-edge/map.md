@@ -27,6 +27,8 @@ Label: wayfinder:map
 
 - [02b 补充冻结](assets/02b-addendum-h1-rth.md)：H1 只在 arcus RTH（04:00–20:00 ET）挂单；P1a 只在 RTH 内判定；看过粗筛后才定，所以 N_trials 加 1。
 
+- [10 H3](issues/10-h3-event-frequency.md)：**停止 H3**，P3 = $7.51/天 < $12（粗筛，×4 乐观）；前向策略的收益不依赖事件，覆盖日 ×4 约 $18/天 → 开 14。
+
 ## Tickets
 
 拓扑：`01 → 02 → 04 → 05 → {06, 07}`；`{02, 03, 06, 07} → 08`；`{02, 06, 07} → 09`；`02 → 10`；`11` 独立；`{02, 04, 07, 08|09} → 12`；`{11, 12} → 13`
@@ -42,8 +44,9 @@ Label: wayfinder:map
 | 07 | [队列 + 延迟回放器](issues/07-replay-queue-latency.md) | 01, 05 | open |
 | 08 | [H1 判定](issues/08-h1-verdict.md) | 02, 03, 06, 07 | open |
 | 09 | [H2 判定](issues/09-h2-verdict.md) | 02, 06, 07 | open |
-| 10 | [H3 事件频率判定](issues/10-h3-event-frequency.md) | 02 | open |
+| 10 | [H3 事件频率判定](issues/10-h3-event-frequency.md) | 02 | done |
 | 11 | [已试策略 DSR/PBO](issues/11-tried-strategies-dsr.md) | 无 | open |
+| 14 | [H4 冻结前向策略是否真实](issues/14-forward-strategy-edge.md) | 02, 11 | open |
 | 12 | [$40/腿实盘对账](issues/12-live-40-reconcile.md)（HITL） | 02, 04, 07, 08/09 | open |
 | 13 | [前向 SPRT → go/no-go](issues/13-forward-sprt.md)（HITL） | 11, 12 | open |
 
