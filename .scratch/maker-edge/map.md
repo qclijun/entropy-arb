@@ -13,6 +13,7 @@ Label: wayfinder:map
 - 数据纪律：只用一手数据，包括带序号的 L2 增量与成交、自己订单的全生命周期、链上成交与账户 ID、规则原文、标的参照价。1s/10s 快照和 bbo 推送只能粗筛，不能作结论。
 - 冻结纪律：验证标准与放弃条件以 02 提交的 commit 为准；参数冻结后不为「改善结果」重新拟合。每张票的结论都要写明未检查的范围。
 - 本机流量经计量节点（见 anomaly-spread-capture 04），所以 L2 录制放在 VPS 上。
+- 2026-12-09 起 `entropy-tickrec-f1.service` 录 F1 前向策略的 6 个标的（lighter + HL io/xyz），供 14 使用。
 - 本图允许执行只读采集和离线分析；租机器、入金、实盘下单是 HITL 票，必须经用户批准。
 
 ## Decisions so far
@@ -48,7 +49,7 @@ Label: wayfinder:map
 | 09 | [H2 判定](issues/09-h2-verdict.md) | 02, 06, 07 | open |
 | 10 | [H3 事件频率判定](issues/10-h3-event-frequency.md) | 02 | done |
 | 11 | [已试策略 DSR/PBO](issues/11-tried-strategies-dsr.md) | 无 | done |
-| 14 | [H4 冻结前向策略是否真实](issues/14-forward-strategy-edge.md) | 02, 11 | open |
+| 14 | [H4 冻结前向策略是否真实](issues/14-forward-strategy-edge.md) | 02, 11 | 录制中 |
 | 12 | [$40/腿实盘对账](issues/12-live-40-reconcile.md)（HITL） | 02, 04, 07, 08/09 | open |
 | 13 | [前向 SPRT → go/no-go](issues/13-forward-sprt.md)（HITL） | 11, 12 | open |
 

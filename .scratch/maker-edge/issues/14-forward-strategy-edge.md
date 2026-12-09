@@ -1,7 +1,7 @@
 # H4：参数冻结的前向策略（logs/forward/20261022-0050）是不是真实的优势
 
 Type: task
-Status: open
+Status: claimed
 Blocked by: 02, 11
 
 ## Question
@@ -13,5 +13,10 @@ Blocked by: 02, 11
 1. 换成一手数据后还剩多少？在已有逐笔或 1s 盘口的时段（xbooks-1s 从 11-30 起、tickrec），用实际深度和延迟重放同样的冻结参数，看收益是否仍为正、是否 ≥ 分钟版的 50%。
 2. 资本是否放得下？11 个配对 × $2,000/腿 × 2 腿时，两所的保证金占用、杠杆和最大回撤能否满足 $10k 和 $1,000 的上限。
 3. 选择偏差：这个策略族在 11 统计的 N_trials 下，Deflated Sharpe 是否仍然显著。
+
+## Comments
+
+- 2026-12-09 14:00 CST 起 `entropy-tickrec-f1.service`（user systemd）录到 `logs/ticks-f1/`：lighter 的 DRAM、EWY、NBIS、PRL、SNDK、XIAOMI（order_book + trade）；Hyperliquid 的 io 与 xyz 两个市场（fast l2Book 5 档约 0.5s + trades 带买卖双方地址，另有默认 20 档 l2Book）。HL 只推整本快照（带 `time`），没有带序号的增量，这已经是 HL 公共数据的最细粒度。没有录 lighter-rh 的 SNDK（只影响 1 个配对）。HL 订阅时先推一批近期成交，分析时按 `tid` 去重。
+- 问题 1 的数据门槛：先攒 ≥ 7 个覆盖日，再按冻结参数用 L1/L5 实际深度重放，与同期分钟版对比。
 
 ## Answer

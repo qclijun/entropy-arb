@@ -113,3 +113,24 @@ def test_arcus_tick_writes_raw_frames_and_bbo_changes_only(tmp_path):
     assert [r.split("\t")[2] for r in raws] == [bbo, trade, bbo, other]
     tops = (tmp_path / day / "arcus.ANT.csv").read_text().splitlines()
     assert len(tops) == 2 and tops[1].split(",", 1)[1] == "1796647294181,121.71,87.0,121.72,15.1"
+
+
+def test_hl_tick_writes_raw_per_socket_and_fast_top_changes_only(tmp_path):
+    import gzip
+    from tools.tickrec import HLTick
+    feed = HLTick(["io:SNDK"], tmp_path)
+    book = ('{"channel":"l2Book","data":{"coin":"io:SNDK","time":1796700000123,"levels":'
+            '[[{"px":"95.1","sz":"2.0","n":1}],[{"px":"95.2","sz":"3.5","n":2}]]}}')
+    trade = '{"channel":"trades","data":[{"coin":"io:SNDK","px":"95.2","users":["0xa","0xb"]}]}'
+    other = book.replace("io:SNDK", "xyz:SNDK")                          # not subscribed: no top file
+    for raw in (book, trade, book, other):
+        feed.on_frame(raw, fast=True)
+    feed.on_frame(book, fast=False)                                      # deep socket: raw only
+    for f in feed.raw.values():
+        f.close()
+    (day,) = os.listdir(tmp_path)
+    fast = gzip.open(tmp_path / day / "hl-fast.raw.tsv.gz", "rt").read().splitlines()
+    assert [r.split("\t")[2] for r in fast] == [book, trade, book, other]
+    assert len(gzip.open(tmp_path / day / "hl-deep.raw.tsv.gz", "rt").read().splitlines()) == 1
+    tops = (tmp_path / day / "hl-io.SNDK.csv").read_text().splitlines()
+    assert len(tops) == 2 and tops[1].split(",", 1)[1] == "1796700000123,95.1,2.0,95.2,3.5"

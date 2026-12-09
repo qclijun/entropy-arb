@@ -3,7 +3,8 @@
 Per UTC day under `<out>/<YYYY-MM-DD>/`:
 - `<venue>.raw.tsv.gz`: every websocket frame, `wall_ms<TAB>mono_ns<TAB>frame` (Lighter
   order_book + trade channels, Ondo depthBooksPerps + tradesPerps, Arcus bbo + trades +
-  oraclePrices); exchange stamps stay inside the frame.
+  oraclePrices); `hl-fast.raw.tsv.gz` / `hl-deep.raw.tsv.gz` for Hyperliquid (fast l2Book +
+  trades / default l2Book); exchange stamps stay inside the frame.
 - `<venue>.<SYMBOL>.csv`: one row per top-of-book change, `recv_ms,srv_ms,bid,bid_sz,ask,ask_sz`
   (srv_ms = Lighter frame timestamp / Ondo book time / Arcus bbo engine time).
 - `clock.csv`: chrony tracking once a minute (offset of this clock against NTP).
@@ -13,6 +14,8 @@ Per UTC day under `<out>/<YYYY-MM-DD>/`:
 
     .venv/bin/python tools/tickrec.py --symbols SNDK --ondo-market SNDK-USD.P
     .venv/bin/python tools/tickrec.py --symbols ANT --ondo-market '' --arcus-market ANT-USD --out logs/ticks-ant
+    .venv/bin/python tools/tickrec.py --symbols DRAM,EWY,NBIS,PRL,SNDK,XIAOMI --ondo-market '' \
+        --hl-coins io:DRAM,io:EWY,io:NBIS,io:PRL,io:SNDK,io:XIAOMI,xyz:DRAM,xyz:EWY,xyz:NBIS,xyz:SNDK --out logs/ticks-f1
 """
 from __future__ import annotations
 
@@ -34,7 +37,7 @@ from websockets.asyncio.client import connect as ws_connect
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from entropy_arb.cross.venues import ARCUS_WS, WS_ARGS, LighterFeed, _forever, discover_lighter  # noqa: E402
+from entropy_arb.cross.venues import ARCUS_WS, HL_WS, WS_ARGS, LighterFeed, _forever, discover_hl, discover_lighter  # noqa: E402
 
 log = logging.getLogger("tickrec")
 ONDO_WS = "wss://api.ondoperps.xyz/ws"
@@ -243,6 +246,55 @@ class ArcusTick:
                 self.on_frame(raw)
 
 
+class HLTick:
+    """Hyperliquid coins (e.g. io:SNDK, xyz:SNDK) on two sockets, like HLFeed: `fast` l2Book
+    (5 levels, ~0.5 s) + trades (with buyer/seller addresses), and the default 20-level l2Book.
+    HL pushes whole-book snapshots stamped with `time` (ms); there are no sequenced diffs."""
+
+    def __init__(self, coins: Sequence[str], out: Path) -> None:
+        self.coins = list(coins)
+        self.raw = {fast: DayFile(out, f"hl-{'fast' if fast else 'deep'}.raw.tsv.gz") for fast in (True, False)}
+        self.tops = {c: DayFile(out, f"hl-{c.replace(':', '.')}.csv", TOP_HEADER) for c in self.coins}
+        self.last: dict[str, tuple] = {}
+
+    def on_frame(self, raw: str | bytes, fast: bool) -> None:
+        line, wall_ms = raw_line(raw)
+        self.raw[fast].write(line, wall_ms)
+        if not fast:
+            return
+        msg = json.loads(raw)
+        data = msg.get("data") or {}
+        if msg.get("channel") != "l2Book" or data.get("coin") not in self.tops:
+            return
+        bids, asks = data.get("levels") or ([], [])
+        top = (float(bids[0]["px"]) if bids else None, float(bids[0]["sz"]) if bids else None,
+               float(asks[0]["px"]) if asks else None, float(asks[0]["sz"]) if asks else None)
+        if top != self.last.get(data["coin"]):
+            self.last[data["coin"]] = top
+            self.tops[data["coin"]].write(top_line(wall_ms, data.get("time"), top), wall_ms)
+
+    async def stream(self, fast: bool) -> None:
+        async with ws_connect(HL_WS, **WS_ARGS) as ws:
+            for c in self.coins:
+                subs = [{"type": "l2Book", "coin": c, "fast": True}, {"type": "trades", "coin": c}] if fast \
+                    else [{"type": "l2Book", "coin": c}]
+                for sub in subs:
+                    await ws.send(json.dumps({"method": "subscribe", "subscription": sub}))
+                    await asyncio.sleep(0.1)          # HL caps messages per IP
+            pinger = asyncio.create_task(self._ping(ws))
+            try:
+                async for raw in ws:
+                    self.on_frame(raw, fast)
+            finally:
+                pinger.cancel()
+
+    @staticmethod
+    async def _ping(ws: Any) -> None:
+        while True:                                   # the server drops sockets that never speak
+            await asyncio.sleep(30)
+            await ws.send('{"method":"ping"}')
+
+
 async def _rtt(url: str, proxy: Optional[str]) -> tuple[Optional[float], Optional[float], str]:
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as s:
@@ -293,11 +345,16 @@ async def main() -> None:
     ap.add_argument("--symbols", default="SNDK", help="comma-separated Lighter tickers")
     ap.add_argument("--ondo-market", default="SNDK-USD.P", help="comma-separated Ondo markets, or '' to skip Ondo")
     ap.add_argument("--arcus-market", default="", help="comma-separated Arcus markets, e.g. ANT-USD; '' skips Arcus")
+    ap.add_argument("--hl-coins", default="", help="comma-separated Hyperliquid coins, e.g. io:SNDK,xyz:SNDK")
     ap.add_argument("--out", type=Path, default=ROOT / "logs" / "ticks")
     args = ap.parse_args()
     want = {s.strip().upper() for s in args.symbols.split(",") if s.strip()}
     async with aiohttp.ClientSession() as session:
         markets = [m for m in await discover_lighter(session, args.venue) if m.base in want]
+        hl_coins = [c.strip() for c in args.hl_coins.split(",") if c.strip()]
+        hl_missing = set(hl_coins) - {m.native for m in await discover_hl(session)} if hl_coins else set()
+    if hl_missing:
+        raise SystemExit(f"not listed on Hyperliquid: {sorted(hl_missing)}")
     missing = want - {m.base for m in markets}
     if missing:
         raise SystemExit(f"not active on {args.venue}: {sorted(missing)}")
@@ -305,8 +362,10 @@ async def main() -> None:
     ondo = OndoFeed(args.ondo_market, args.out) if args.ondo_market.strip() else None
     arcus_mkts = [m.strip() for m in args.arcus_market.split(",") if m.strip()]
     arcus = ArcusTick(arcus_mkts, args.out) if arcus_mkts else None
+    hl = HLTick(hl_coins, args.out) if hl_coins else None
     files = [lighter.raw, *lighter.tops.values()] + ([ondo.raw, *ondo.tops.values()] if ondo else []) \
-        + ([arcus.raw, *arcus.tops.values()] if arcus else [])
+        + ([arcus.raw, *arcus.tops.values()] if arcus else []) \
+        + ([*hl.raw.values(), *hl.tops.values()] if hl else [])
     log.info("recording %s on %s, ondo %s -> %s", sorted(want), args.venue, ondo.markets if ondo else [], args.out)
     def flush_all() -> None:
         for f in files:
@@ -317,6 +376,8 @@ async def main() -> None:
         jobs.append(_forever("ondo", ondo.stream))
     if arcus is not None:
         jobs.append(_forever("arcus", arcus.stream))
+    if hl is not None:
+        jobs += [_forever("hl-fast", lambda: hl.stream(True)), _forever("hl-deep", lambda: hl.stream(False))]
     task = asyncio.gather(*jobs)
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
