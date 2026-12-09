@@ -29,6 +29,8 @@ Label: wayfinder:map
 
 - [10 H3](issues/10-h3-event-frequency.md)：**停止 H3**，P3 = $7.51/天 < $12（粗筛，×4 乐观）；前向策略的收益不依赖事件，覆盖日 ×4 约 $18/天 → 开 14。
 
+- [11 选择偏差](issues/11-tried-strategies-dsr.md)：N_trials = 5,000；F1 前向策略的 DSR = 0.405，需要 32 个覆盖日（约 12-23）才可能 ≥ 0.95。
+
 ## Tickets
 
 拓扑：`01 → 02 → 04 → 05 → {06, 07}`；`{02, 03, 06, 07} → 08`；`{02, 06, 07} → 09`；`02 → 10`；`11` 独立；`{02, 04, 07, 08|09} → 12`；`{11, 12} → 13`
@@ -45,7 +47,7 @@ Label: wayfinder:map
 | 08 | [H1 判定](issues/08-h1-verdict.md) | 02, 03, 06, 07 | open |
 | 09 | [H2 判定](issues/09-h2-verdict.md) | 02, 06, 07 | open |
 | 10 | [H3 事件频率判定](issues/10-h3-event-frequency.md) | 02 | done |
-| 11 | [已试策略 DSR/PBO](issues/11-tried-strategies-dsr.md) | 无 | open |
+| 11 | [已试策略 DSR/PBO](issues/11-tried-strategies-dsr.md) | 无 | done |
 | 14 | [H4 冻结前向策略是否真实](issues/14-forward-strategy-edge.md) | 02, 11 | open |
 | 12 | [$40/腿实盘对账](issues/12-live-40-reconcile.md)（HITL） | 02, 04, 07, 08/09 | open |
 | 13 | [前向 SPRT → go/no-go](issues/13-forward-sprt.md)（HITL） | 11, 12 | open |
