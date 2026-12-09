@@ -1,0 +1,56 @@
+[
+ {
+  "project": "aave-v3",
+  "chain": "Ethereum",
+  "pool": "aa70268e-4b52-42bf-a116-608b370f9501",
+  "tvlUsd": 610652520,
+  "apyBase": 3.12182,
+  "apyMean30d": 3.60376,
+  "apyReward": null
+ },
+ {
+  "project": "compound-v3",
+  "chain": "Ethereum",
+  "pool": "7da72d09-56ca-4ec5-a45f-59114353e487",
+  "tvlUsd": 123486114,
+  "apyBase": 2.24034,
+  "apyMean30d": 3.10107,
+  "apyReward": 0
+ },
+ {
+  "project": "aave-v3",
+  "chain": "Ethereum",
+  "pool": "6f00d46b-8735-49ae-9ced-2a0fccc56ad0",
+  "tvlUsd": 50442214,
+  "apyBase": 3.12182,
+  "apyMean30d": 5.26041,
+  "apyReward": 2.04
+ },
+ {
+  "project": "aave-v3",
+  "chain": "Base",
+  "pool": "7e0661bf-8cf3-45e6-9424-31916d4c7b84",
+  "tvlUsd": 29956267,
+  "apyBase": 3.2374,
+  "apyMean30d": 4.72308,
+  "apyReward": null
+ },
+ {
+  "project": "aave-v3",
+  "chain": "Arbitrum",
+  "pool": "d9fa8e14-0447-4207-9ae8-7810199dfa1f",
+  "tvlUsd": 19349673,
+  "apyBase": 3.30046,
+  "apyMean30d": 4.51023,
+  "apyReward": null
+ },
+ {
+  "project": "compound-v3",
+  "chain": "Arbitrum",
+  "pool": "d9c395b9-00d0-4426-a6b3-572a6dd68e54",
+  "tvlUsd": 6621357,
+  "apyBase": 1.93182,
+  "apyMean30d": 2.81266,
+  "apyReward": 0
+ }
+]
