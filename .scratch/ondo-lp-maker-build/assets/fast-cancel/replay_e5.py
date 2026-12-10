@@ -12,6 +12,7 @@ import asyncio
 import copy
 import dataclasses
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -38,8 +39,15 @@ from entropy_arb.maker.tick_replay import (  # noqa: E402
 )
 
 HERE = Path(__file__).resolve().parent
-DAY = ROOT / "logs/ticks/2026-12-05"
-T0, T1 = 1796475804.5, 1796515195.0
+E5_DAY, E5_T0, E5_T1 = ROOT / "logs/ticks/2026-12-05", 1796475804.5, 1796515195.0
+# SEG=<name>: segment -> (tick day, t0, t1, size_usd, pos_cap_usd). The step-lag residual stays the
+# E5 fit, so any other segment is an out-of-sample check of the E5-calibrated model.
+SEGMENTS = {
+    "e5": (E5_DAY, E5_T0, E5_T1, 60.0, 240.0),
+    "s8": (ROOT / "logs/ticks/2026-12-06", 1796526753.0, 1796590742.0, 20.0, 60.0),  # 12-06 11:12:33 -> 12-07 04:59:02 CST
+}
+SEG = os.environ.get("SEG", "e5")
+DAY, T0, T1, SIZE_USD, CAP_USD = SEGMENTS[SEG]
 LIVE_DB = ROOT / "live/logs/maker-live.db"
 RTT = 133.0  # LatencyModel.ondo_rtt_ms, matches live cancel ack p50 ~140 ms
 # name -> (recorded receive times, LatencyModel overrides, cfg quote overrides, fast cancel, mech, clock_align)
@@ -81,8 +89,8 @@ STRIP = "-strip"  # suffix: remove the live run's own resting orders from the re
 
 def residual_lag_quantiles(v5_db: Path) -> tuple[float, ...]:
     """Non-negative quantile difference max(0, Q_live_all_guard - Q_v5_all_guard) on a 101-point grid."""
-    lt_ts, lt_m, med_b, t_g0 = load_e5_basis_timeline(DAY, T0, T1)
-    m_live = measure_guard_lag(LIVE_DB, lt_ts, lt_m, med_b, t_g0, T0, T1)
+    lt_ts, lt_m, med_b, t_g0 = load_e5_basis_timeline(E5_DAY, E5_T0, E5_T1)
+    m_live = measure_guard_lag(LIVE_DB, lt_ts, lt_m, med_b, t_g0, E5_T0, E5_T1)
     m_v5 = measure_guard_lag(v5_db, lt_ts, lt_m, med_b, t_g0, 0.0, 1e18)
     ql = quantile_grid(m_live["all_lags"], 101)  # type: ignore[arg-type]
     qv = quantile_grid(m_v5["all_lags"], 101)  # type: ignore[arg-type]
@@ -156,12 +164,12 @@ def run(name: str):
     recv, over, qover, fast, mech, clock_align = VARIANTS[name.removesuffix(STRIP)]
     cfg, h = load_maker_config(str(ROOT / "live/config-maker.yaml"))
     cfg = copy.deepcopy(cfg)
-    cfg["quote"]["size_usd"], cfg["quote"]["pos_cap_usd"] = 60.0, 240.0  # the E5 sizing
+    cfg["quote"]["size_usd"], cfg["quote"]["pos_cap_usd"] = SIZE_USD, CAP_USD  # the segment's live sizing
     cfg["quote"].update(qover)
     over = dict(over)
     init_ondo, init_lighter, alive_ts = 0.0, 0.0, None
     if mech:
-        ondo_rtt_q, lighter_place_q, init_ondo, init_lighter = extract_live_e5_quantiles(LIVE_DB, T0, T1)
+        ondo_rtt_q, lighter_place_q, init_ondo, init_lighter = extract_live_e5_quantiles(LIVE_DB, T0, T1)  # measured per segment
         over["ondo_rtt_quantiles_ms"] = ondo_rtt_q
         over["lighter_place_quantiles_ms"] = lighter_place_q
         alive_ts = load_lighter_alive_ts(DAY / "lighter.raw.tsv.gz", t_min=T0 - 60.0, t_max=T1 + 60.0)
@@ -170,13 +178,13 @@ def run(name: str):
     lat = dataclasses.replace(LatencyModel.for_cfg(cfg, urgent_wake=True, fast_cancel=fast), **over)
     books, trades = load_ondo_raw(DAY / "ondo.raw.tsv.gz", recv=recv)
     if clock_align:
-        d0_ms, slope_ms = fit_e5_ondo_clock_offset(LIVE_DB, T0, T1)
+        d0_ms, slope_ms = fit_e5_ondo_clock_offset(LIVE_DB, T0, T1)  # measured per segment
         books, trades = shift_ondo_clock(books, trades, T0, d0_ms, slope_ms)
     if strip:
         books = strip_own(books, live_orders())
     lt_recv = lat.lighter_ws_ms if (recv or clock_align) else None
     ticks = load_lighter_ticks(DAY / "lighter.SNDK.csv", recv_lag_ms=lt_recv)
-    path = HERE / f"replay-e5-{name}.db"
+    path = HERE / (f"replay-e5-{name}.db" if SEG == "e5" else f"replay-{SEG}-{name}.db")
     path.unlink(missing_ok=True)
     ledger = Ledger(str(path))
     rep = asyncio.run(run_tick_replay(
@@ -204,4 +212,4 @@ if __name__ == "__main__":
         results = list(ex.map(run, names))
     for name, path, line in results:
         print(f"== replay {name} ({_fmt_cfg(VARIANTS[name.removesuffix(STRIP)])})\n{line}\n{table(path, 0, 1e18)}")
-    print(f"== live E5 ledger\n{table(LIVE_DB, T0, T1)}")
+    print(f"== live {SEG} ledger\n{table(LIVE_DB, T0, T1)}")
