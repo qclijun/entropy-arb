@@ -128,6 +128,7 @@ class TickFeed(LighterFeed):
         self.last: dict[int, tuple] = {}
         self.tops = {i: DayFile(out, f"{venue}.{n}.csv", TOP_HEADER) for i, n in self.names.items()}
         self.raw = DayFile(out, f"{venue}.raw.tsv.gz")
+        self.gaps = DayFile(out, f"{venue}.l2gaps.csv", "wall_ms,market,expected,got")
 
     async def _stream(self, n: int) -> None:  # LighterFeed._stream plus the raw tap and trades
         ids = self.chunks[n]
@@ -152,8 +153,13 @@ class TickFeed(LighterFeed):
                             await ws.send(json.dumps({"type": verb, "channel": f"order_book/{lost}"}))
 
     def on_book(self, msg: dict, snapshot: bool) -> Optional[int]:
-        lost = super().on_book(msg, snapshot)
         market_id = int(msg["channel"].replace("/", ":").rpartition(":")[2])
+        if not snapshot:
+            prev, begin = self.nonce.get(market_id), (msg.get("order_book") or {}).get("begin_nonce")
+            if prev is not None and begin is not None and int(begin) > prev + 1:
+                now = int(time.time() * 1000)
+                self.gaps.write(f"{now},{market_id},{prev + 1},{begin}\n", now)
+        lost = super().on_book(msg, snapshot)
         book = self.books.get(market_id)
         if lost is None and book is not None and book.ready:
             bid, ask = book.best_bid(), book.best_ask()
@@ -412,7 +418,7 @@ async def main() -> None:
     arcus_mkts = [m.strip() for m in args.arcus_market.split(",") if m.strip()]
     arcus = ArcusTick(arcus_mkts, args.out, l2=args.arcus_l2) if arcus_mkts else None
     hl = HLTick(hl_coins, args.out) if hl_coins else None
-    files = [lighter.raw, *lighter.tops.values()] + ([ondo.raw, *ondo.tops.values()] if ondo else []) \
+    files = [lighter.raw, lighter.gaps, *lighter.tops.values()] + ([ondo.raw, *ondo.tops.values()] if ondo else []) \
         + ([arcus.raw, arcus.gaps, *arcus.tops.values()] if arcus else []) \
         + ([*hl.raw.values(), *hl.tops.values()] if hl else [])
     log.info("recording %s on %s, ondo %s -> %s", sorted(want), args.venue, ondo.markets if ondo else [], args.out)

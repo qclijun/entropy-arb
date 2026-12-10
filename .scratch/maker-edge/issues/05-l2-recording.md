@@ -13,3 +13,5 @@ Blocked by: 04
 - 2026-12-09 代码就绪：`tools/tickrec.py --arcus-l2` 录 `l2OrderbookUpdates`（100 档）。序号断档写入 `arcus.l2gaps.csv`；拉取能桥接断档的 REST 快照（最多重试 3 次），以 `rest_snapshot` 帧写进 raw 文件。离线重建与 bbo 核对见 `entropy_arb/cross/arcus_l2.py`。本机 3 分钟试录：bbo 核对 2,516/2,516 一致。等 VPS 就绪后部署。lighter 的录制沿用现有 `TickFeed`。
 
 ## Answer
+
+- 2026-12-10：VPS 部署完成，`entropy-tickrec-ant.service` 直连录制 ANT/NVDA/SNDK 的 Lighter order_book+trades 与 Arcus L2/bbo/trades/oracle；未配置交易密钥。新增 `tools/validate_tickrec.py` 做离线验收，输出 Arcus 序号断档、Lighter nonce 断档、L2 重建 top 与 bbo 一致率、文件体积；`tools/tickrec.py` 新增 `lighter.l2gaps.csv`。当前不到一天数据的三所 bbo 核对均为 100%，详细指标见 [`assets/05-vps-recording-acceptance-20261210.md`](../assets/05-vps-recording-acceptance-20261210.md)。待录满 24 小时后复跑验收再 done。
