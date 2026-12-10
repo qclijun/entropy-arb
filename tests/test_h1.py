@@ -42,3 +42,27 @@ def test_fill_then_hedge_and_split_sums(tmp_path):
     parts = ("spread", "adverse", "fees", "funding", "hedge", "inventory")
     assert abs(sum(s[k] for k in parts) - s["total"]) < 1e-9
     assert s["hedge"] < 0                                         # crossing Lighter costs half its spread
+
+
+def test_hedge_takes_only_lighter_top_size_per_frame(tmp_path):
+    lt_csv = tmp_path / "lighter.ANT.csv"
+    lt_csv.write_text("recv_ms,srv_ms,bid,bid_sz,ask,ask_sz\n"
+                      f"0,{T0 // 1000 - 1000},99.99,5,100.01,10\n"
+                      f"0,{T0 // 1000 + 450},99.98,50,100.01,10\n")       # new frame after the first hedge try
+    lt = LighterTops([str(lt_csv)])
+    rb = Rebuilder("ANT-USD")
+    evs = [book(rb, 1, T0, [("99.99", "1")], [("100.01", "1")]),
+           book(rb, 2, T0 + 1_000, [("99.99", "1")], [("100.01", "1")]),
+           trade(rb, T0 + 2_000, "SELL", 99.98, 100),
+           book(rb, 3, T0 + 400_000, [("99.99", "1")], [("100.01", "1")]),   # hedge due: only 5 at the top
+           book(rb, 4, T0 + 420_000, [("99.99", "1")], [("100.01", "1")]),   # same frame: nothing left
+           book(rb, 5, T0 + 500_000, [("99.99", "1")], [("100.01", "1")])]   # next frame: the rest
+    p = Params(latency_us=100, queue="averse", k=0.0, quote_usd=3000, limit_usd=2000, target_usd=1000)
+    runs, end = run_all(evs, [p], lt)
+    r = runs[0]
+    assert len(r.hedges) == 2
+    assert r.hedges[0][1:3] == (-5.0, 99.99)                      # capped at the 5 shown
+    assert r.hedges[1][1] < 0 and r.hedges[1][2] == 99.98         # rest on the next frame's bid
+    assert r.pos_l < -5 and not r.pending_hedge
+    s = r.split(end, lt)
+    assert s["max_backlog_usd"] > 0 and s["end_unhedged_usd"] == 0

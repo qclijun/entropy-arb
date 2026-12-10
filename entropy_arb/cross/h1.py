@@ -4,7 +4,8 @@ netted on Arcus and hedged on Lighter (taker, fixed delay) beyond a limit; six-w
 Fair value = Arcus microprice + k * (Lighter mid - Arcus mid - basis), basis = time-weighted EMA
 of (Lighter mid - Arcus mid) with time constant basis_tau_s (the two venues sit a few bp apart, so
 only Lighter's departure from that level is a lead). k = 0 ignores the leader; k = 1 leans fully on
-Lighter, which leads ANT by < 1 s. Bid = fair rounded down to the tick, ask =
+Lighter, which leads ANT by < 1 s. Hedges take at most the Lighter top size per
+Lighter frame (no deeper levels; the remainder waits for the next frame). Bid = fair rounded down to the tick, ask =
 fair rounded up, each kept one tick inside the opposite touch (ALO). Quotes are refreshed on
 every Arcus book event seen (engine time + feed delay).
 
@@ -43,16 +44,19 @@ class LighterTops:
 
     def __init__(self, paths: Iterable[str]) -> None:
         self.ts, self.bid, self.ask = array("q"), array("d"), array("d")
+        self.bid_sz, self.ask_sz = array("d"), array("d")
         for p in paths:
             with open(p) as f:
                 for r in csv.DictReader(f):
                     if r["bid"] and r["ask"] and r["srv_ms"]:
                         self.ts.append(int(r["srv_ms"]) * 1000)
                         self.bid.append(float(r["bid"])); self.ask.append(float(r["ask"]))
+                        self.bid_sz.append(float(r["bid_sz"] or 0)); self.ask_sz.append(float(r["ask_sz"] or 0))
 
-    def at(self, ts_us: int) -> Optional[Tuple[float, float]]:
+    def at(self, ts_us: int) -> Optional[Tuple[float, float, float, float, int]]:
+        """(bid, ask, bid size, ask size, frame index) of the last frame at or before ts_us."""
         i = bisect.bisect_right(self.ts, ts_us) - 1
-        return (self.bid[i], self.ask[i]) if i >= 0 else None
+        return (self.bid[i], self.ask[i], self.bid_sz[i], self.ask_sz[i], i) if i >= 0 else None
 
 
 @dataclass
@@ -87,6 +91,9 @@ class Run:
     basis_us: int = 0
     funding: float = 0.0
     last_fund_us: Optional[int] = None
+    l_idx: int = -1                    # Lighter frame whose top we last took from
+    l_left: List[float] = field(default_factory=lambda: [0.0, 0.0])   # its untaken [ask, bid] size
+    max_backlog_usd: float = 0.0       # largest due-but-unfilled hedge (top size too thin)
 
     def __post_init__(self) -> None:
         self.sim = Sim(self.p.latency_us, self.p.latency_us, self.p.latency_us, self.p.queue)
@@ -125,13 +132,25 @@ class Run:
         lq = lt.at(now)
         if mid is None or lq is None:
             return
+        if lq[4] != self.l_idx:                              # new Lighter frame: its top is available again
+            self.l_idx, self.l_left = lq[4], [lq[3], lq[2]]
         due = [h for h in self.pending_hedge if h[0] <= now]
         self.pending_hedge = [h for h in self.pending_hedge if h[0] > now]
-        for _, q in due:                                       # Lighter taker at the touch
+        backlog = 0.0
+        for d, q in due:              # Lighter taker, only up to the top size; the rest waits for the next frame
+            side = 0 if q > 0 else 1
+            take = math.copysign(min(abs(q), self.l_left[side]), q)
+            self.l_left[side] -= abs(take)
+            if abs(q - take) > 1e-12:
+                self.pending_hedge.append((d, q - take))
+                backlog += abs(q - take) * mid
+            if take == 0:
+                continue
             px = lq[1] if q > 0 else lq[0]
-            self.pos_l += q
-            self.cash -= q * px + abs(q) * px * self.p.lighter_fee_bps / 1e4
-            self.hedges.append((now, q, px, (lq[0] + lq[1]) / 2))
+            self.pos_l += take
+            self.cash -= take * px + abs(take) * px * self.p.lighter_fee_bps / 1e4
+            self.hedges.append((now, take, px, (lq[0] + lq[1]) / 2))
+        self.max_backlog_usd = max(self.max_backlog_usd, backlog)
         net = (self.pos_a + self.pos_l + sum(q for _, q in self.pending_hedge)) * mid
         if abs(net) > self.p.limit_usd or (not in_arcus_rth(now) and abs(net) > 1e-9):
             keep = math.copysign(self.p.target_usd, net) if in_arcus_rth(now) else 0.0
@@ -160,7 +179,9 @@ class Run:
         out["inventory"] = total - sum(v for k, v in out.items() if k != "total")
         out.update(fills=float(len(self.sim.fills)), maker_usd=sum(f.px * f.qty for f in self.sim.fills),
                    hedge_usd=sum(abs(q) * px for _, q, px, _ in self.hedges), rejected=float(self.sim.rejected),
-                   end_pos_a_usd=self.pos_a * mid_a, end_pos_l_usd=self.pos_l * mid_l)
+                   end_pos_a_usd=self.pos_a * mid_a, end_pos_l_usd=self.pos_l * mid_l,
+                   max_backlog_usd=self.max_backlog_usd,
+                   end_unhedged_usd=sum(q for _, q in self.pending_hedge) * mid_a)
         return out
 
 
