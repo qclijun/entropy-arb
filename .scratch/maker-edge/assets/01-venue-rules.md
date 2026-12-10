@@ -66,3 +66,10 @@
 - lighter 账户的实际档位（Standard 还是 Premium）没有在本票查；记得此前 cross-live 用的是 Standard（费 0），待 04/12 确认。
 - 粗筛中的 `0x5c82` 在两所文档里都没有出现（属于 03 的范围）。
 - DefiLlama 是聚合器，没有直接从 Aave 合约读取利率。
+
+## arcus 服务器位置（2026-12-09 核实）
+
+- 官方原文（`docs.arcus.xyz/guides/latency`，见 `01-sources/docs.arcus.xyz_llms-full.txt`）："The exchange is hosted in Asia … Running your trading systems in an Asian region gives the lowest and most stable round trips." 只说亚洲，没说城市。
+- `api.arcus.xyz`（REST 和 WS）在 Cloudflare 后面（104.18.12/13.22，`server: cloudflare`，`cf-cache-status: DYNAMIC`），DNS 和 IP 看不出源站在哪。
+- 旁证：用 Globalping 公共探针请求 `GET /v1/mids`（不走缓存，每次回源），看「TLS 握手完成 → 首字节」= CF 边缘到源站往返 + 处理时间（原始结果 `01-sources/globalping-arcus-mids-20261209.json`）：东京 20–24ms，首尔 46–47，台北 51，香港 65–73，新加坡 84–94，孟买 149，阿什本 170，法兰克福 246。东京最低；其他城市多出来的部分（首尔 +25、香港 +45、新加坡 +65、阿什本 +150ms）和这些城市到东京的往返时间一致。**结论：源站在东京（推断，置信度高）**；具体是哪家云、哪个可用区仍不知道，因为源站 IP 被 CF 隐藏。
+- 对 04 的含义：东京 VPS 是对的；到 arcus 的路径是 VPS → CF 东京节点（NRT）→ 源站，比 lighter（AWS apne1-az4 直连）多一跳 CF，预计几毫秒，以 VPS 实测为准。本机代理出口在美国西海岸（CF 节点为 SEA/LAX），所以本机到 arcus 要横跨太平洋两次，p50 274ms 的来源就是这个。
