@@ -1,0 +1,26 @@
+[
+  {
+    "side": "buy",
+    "mid": 39.525000000000006,
+    "touch": 39.52,
+    "target_rounded": 39.5,
+    "behind_touch": 39.51,
+    "candidate": 39.5,
+    "candidate_distance_bps": 6.325110689438503,
+    "behind_touch_distance_bps": 3.7950664136641805,
+    "d_cap_bps": 4.9,
+    "reason": "no_valid_price"
+  },
+  {
+    "side": "sell",
+    "mid": 39.525000000000006,
+    "touch": 39.53,
+    "target_rounded": 39.55,
+    "behind_touch": 39.54,
+    "candidate": 39.55,
+    "candidate_distance_bps": 6.325110689434907,
+    "behind_touch_distance_bps": 3.7950664136605847,
+    "d_cap_bps": 4.9,
+    "reason": "no_valid_price"
+  }
+]

@@ -1,0 +1,444 @@
+[
+  {
+    "mutation": "night previous-day boundary",
+    "old": "et_ts(previous, \"20:00\")",
+    "new": "et_ts(key, \"20:00\")",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_sessions_cover_four_et_workdays_with_explicit_overnight_boundaries"
+    ],
+    "failure_messages": [
+      "E       AssertionError: assert {'2026-12-07'...796950800.0)}} == {'2026-12-07'...796950800.0)}}",
+      "E",
+      "E         Differing items:",
+      "E         {'2026-12-07': {'night': (1796691600.0, 1796634000.0), 'pre': (1796634000.0, 1796653800.0), 'rth': (1796653800.0, 1796677200.0), 'after': (1796677200.0, 1796691600.0)}} != {'2026-12-07': {'night': (1796605200.0, 1796634000.0), 'pre': (1796634000.0, 1796653800.0), 'rth': (1796653800.0, 1796677200.0), 'after': (1796677200.0, 1796691600.0)}}",
+      "E         {'2026-12-09': {'night': (1796864400.0, 1796806800.0), 'pre': (1796806800.0, 1796826600.0), 'rth': (1796826600.0, 1796850000.0), 'after': (1796850000.0, 1796864400.0)}} != {'2026-12-09': {'night': (1796778000.0, 17968068...",
+      "E"
+    ]
+  },
+  {
+    "mutation": "last ET day included",
+    "old": "while day <= last_day:",
+    "new": "while day < last_day:",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_sessions_cover_four_et_workdays_with_explicit_overnight_boundaries",
+      "FAILED tests/test_ondo_forward_screen.py::test_each_workday_has_no_session_gaps_or_overlaps[2026-12-07]",
+      "FAILED tests/test_ondo_forward_screen.py::test_each_workday_has_no_session_gaps_or_overlaps[2026-12-10]"
+    ],
+    "failure_messages": [
+      "E       AssertionError: assert {'2026-12-07'...796864400.0)}} == {'2026-12-07'...796950800.0)}}",
+      "E",
+      "E         Omitting 3 identical items, use -vv to show",
+      "E         Right contains 1 more item:",
+      "E         {'2026-12-10': {'after': (1796936400.0, 1796950800.0),",
+      "E                         'night': (1796864400.0, 1796893200.0),"
+    ]
+  },
+  {
+    "mutation": "09:30 shared pre/RTH boundary",
+    "old": "\"09:30\"",
+    "new": "\"09:31\"",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_sessions_cover_four_et_workdays_with_explicit_overnight_boundaries"
+    ],
+    "failure_messages": [
+      "E       AssertionError: assert {'2026-12-07'...796950800.0)}} == {'2026-12-07'...796950800.0)}}",
+      "E",
+      "E         Differing items:",
+      "E         {'2026-12-09': {'night': (1796778000.0, 1796806800.0), 'pre': (1796806800.0, 1796826660.0), 'rth': (1796826660.0, 1796850000.0), 'after': (1796850000.0, 1796864400.0)}} != {'2026-12-09': {'night': (1796778000.0, 1796806800.0), 'pre': (1796806800.0, 1796826600.0), 'rth': (1796826600.0, 1796850000.0), 'after': (1796850000.0, 1796864400.0)}}",
+      "E         {'2026-12-08': {'night': (1796691600.0, 1796720400.0), 'pre': (1796720400.0, 1796740260.0), 'rth': (1796740260.0, 1796763600.0), 'after': (1796763600.0, 1796778000.0)}} != {'2026-12-08': {'night': (1796691600.0, 17967204...",
+      "E"
+    ]
+  },
+  {
+    "mutation": "two-side reward average",
+    "old": "share = (weighted[\"buy\"] + weighted[\"sell\"]) / 2",
+    "new": "share = weighted[\"buy\"] + weighted[\"sell\"]",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_reward_by_minute_matches_existing_scorer_and_exposes_concentration"
+    ],
+    "failure_messages": [
+      "E       assert ({60: 0.00439...51322752, 1.0) == ({60: 0.00219...1.0 \u00b1 1.0e-06)",
+      "E",
+      "E         At index 0 diff: {60: 0.004391947751322752, 120: 0.004391947751322752, 180: 0.0} != {60: 0.002195973875661376 \u00b1 2.2e-09, 120: 0.002195973875661376 \u00b1 2.2e-09, 180: 0.0}",
+      "E         Use -v to get more diff"
+    ]
+  },
+  {
+    "mutation": "largest ten minutes",
+    "old": "sorted(minute_rewards, reverse=True)",
+    "new": "sorted(minute_rewards)",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_aggregate_concentration_exactly_forty_percent_fails_without_breaking_daily_streak",
+      "FAILED tests/test_ondo_forward_screen.py::test_top10_ignores_zero_minutes_when_selecting_the_largest_contributions"
+    ],
+    "failure_messages": [
+      "E       assert (3, 0.0, True) == (3, 0.4 \u00b1 4.0e-07, False)",
+      "E",
+      "E         At index 1 diff: 0.0 != 0.4 \u00b1 4.0e-07",
+      "E         Use -v to get more diff",
+      "E       assert 0.0 == 1.0 \u00b1 1.0e-06",
+      "E"
+    ]
+  },
+  {
+    "mutation": "only ok rows pass daily",
+    "old": "if row[\"status\"] != \"ok\":",
+    "new": "if False:",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_invalid_data_is_not_zero_pnl_and_breaks_the_consecutive_streak[missing_input]",
+      "FAILED tests/test_ondo_forward_screen.py::test_invalid_data_is_not_zero_pnl_and_breaks_the_consecutive_streak[data_gap]"
+    ],
+    "failure_messages": [
+      "E       AssertionError: assert {'symbol': 'A...days': 3, ...} == {'symbol': 'A...days': 3, ...}",
+      "E",
+      "E         Omitting 11 identical items, use -vv to show",
+      "E         Differing items:",
+      "E         {'longest_pass_streak': 4} != {'longest_pass_streak': 2}",
+      "E         {'go': True} != {'go': False}"
+    ]
+  },
+  {
+    "mutation": "invalid rows excluded",
+    "old": "valid = [c for c in cells if c[\"status\"] in (\"ok\", \"no_quotes\")]",
+    "new": "valid = list(cells)",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_invalid_data_is_not_zero_pnl_and_breaks_the_consecutive_streak[missing_input]",
+      "FAILED tests/test_ondo_forward_screen.py::test_invalid_data_is_not_zero_pnl_and_breaks_the_consecutive_streak[data_gap]"
+    ],
+    "failure_messages": [
+      "E       AssertionError: assert {'symbol': 'A...days': 4, ...} == {'symbol': 'A...days': 3, ...}",
+      "E",
+      "E         Omitting 5 identical items, use -vv to show",
+      "E         Differing items:",
+      "E         {'reward': 1007.5} != {'reward': 7.5 \u00b1 7.5e-06}",
+      "E         {'top10_share': 0.24813895781637718} != {'top10_share': 0.08333333333333333 \u00b1 8.3e-08}"
+    ]
+  },
+  {
+    "mutation": "R/C 1.5 inclusive",
+    "old": "ratio >= 1.5",
+    "new": "ratio > 1.5",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_ratio_one_point_five_is_inclusive",
+      "FAILED tests/test_ondo_forward_screen.py::test_aggregate_concentration_exactly_forty_percent_fails_without_breaking_daily_streak",
+      "FAILED tests/test_ondo_forward_screen.py::test_thirty_fills_is_inclusive_but_twenty_nine_fails"
+    ],
+    "failure_messages": [
+      "E       assert False is True",
+      "E       assert (0, 0.4, False) == (3, 0.4 \u00b1 4.0e-07, False)",
+      "E",
+      "E         At index 0 diff: 0 != 3",
+      "E         Use -v to get more diff",
+      "E       assert (False, 27, False) == (True, 27, False)"
+    ]
+  },
+  {
+    "mutation": "aggregate top10 40% exclusive",
+    "old": "< 0.40",
+    "new": "<= 0.40",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_aggregate_concentration_exactly_forty_percent_fails_without_breaking_daily_streak"
+    ],
+    "failure_messages": [
+      "E       assert (3, 0.4, True) == (3, 0.4 \u00b1 4.0e-07, False)",
+      "E",
+      "E         At index 2 diff: True != False",
+      "E         Use -v to get more diff"
+    ]
+  },
+  {
+    "mutation": "three-day streak inclusive",
+    "old": "streak >= 3",
+    "new": "streak >= 4",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_ratio_one_point_five_is_inclusive",
+      "FAILED tests/test_ondo_forward_screen.py::test_thirty_fills_is_inclusive_but_twenty_nine_fails"
+    ],
+    "failure_messages": [
+      "E       assert False is True",
+      "E       assert (False, 27, False) == (True, 27, False)",
+      "E",
+      "E         At index 0 diff: False != True",
+      "E         Use -v to get more diff"
+    ]
+  },
+  {
+    "mutation": "30 fills inclusive",
+    "old": "fills >= 30",
+    "new": "fills > 30",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_ratio_one_point_five_is_inclusive",
+      "FAILED tests/test_ondo_forward_screen.py::test_thirty_fills_is_inclusive_but_twenty_nine_fails"
+    ],
+    "failure_messages": [
+      "E       assert False is True",
+      "E       assert (False, 27, False) == (True, 27, False)",
+      "E",
+      "E         At index 0 diff: False != True",
+      "E         Use -v to get more diff"
+    ]
+  },
+  {
+    "mutation": "duplicate-day guard",
+    "old": "        assert len({c[\"day\"] for c in cells}) == len(cells), f\"duplicate day for {symbol}/{session}\"\n",
+    "new": "",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_aggregate_rejects_duplicate_days_instead_of_double_counting"
+    ],
+    "failure_messages": [
+      "E       Failed: DID NOT RAISE AssertionError"
+    ]
+  },
+  {
+    "mutation": "x2.7 sensitivity",
+    "old": "adjusted_net27 = economics(reward, net, 2.7)[3]",
+    "new": "adjusted_net27 = economics(reward, net, 2.0)[3]",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_gate_accepts_four_repeatable_days_and_reports_both_cost_multipliers",
+      "FAILED tests/test_ondo_forward_screen.py::test_invalid_data_is_not_zero_pnl_and_breaks_the_consecutive_streak[missing_input]",
+      "FAILED tests/test_ondo_forward_screen.py::test_invalid_data_is_not_zero_pnl_and_breaks_the_consecutive_streak[data_gap]"
+    ],
+    "failure_messages": [
+      "E       AssertionError: assert {'symbol': 'A...days': 4, ...} == {'symbol': 'A...days': 4, ...}",
+      "E",
+      "E         Omitting 12 identical items, use -vv to show",
+      "E         Differing items:",
+      "E         {'adjusted_net27': 2.2} != {'adjusted_net27': 0.8 \u00b1 8.0e-07}",
+      "E         Use -v to get more diff"
+    ]
+  },
+  {
+    "mutation": "valid day count",
+    "old": "\"valid_days\": len(valid)",
+    "new": "\"valid_days\": 0",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_gate_accepts_four_repeatable_days_and_reports_both_cost_multipliers",
+      "FAILED tests/test_ondo_forward_screen.py::test_invalid_data_is_not_zero_pnl_and_breaks_the_consecutive_streak[missing_input]",
+      "FAILED tests/test_ondo_forward_screen.py::test_invalid_data_is_not_zero_pnl_and_breaks_the_consecutive_streak[data_gap]",
+      "FAILED tests/test_ondo_forward_screen.py::test_no_quotes_is_valid_but_not_a_pass_and_differs_from_zero_fills"
+    ],
+    "failure_messages": [
+      "E       AssertionError: assert {'symbol': 'A...days': 0, ...} == {'symbol': 'A...days': 4, ...}",
+      "E",
+      "E         Omitting 12 identical items, use -vv to show",
+      "E         Differing items:",
+      "E         {'valid_days': 0} != {'valid_days': 4}",
+      "E         Use -v to get more diff"
+    ]
+  },
+  {
+    "mutation": "aggregate fills sum",
+    "old": "fills = sum(c[\"fills\"] for c in valid)",
+    "new": "fills = 0",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_gate_accepts_four_repeatable_days_and_reports_both_cost_multipliers",
+      "FAILED tests/test_ondo_forward_screen.py::test_invalid_data_is_not_zero_pnl_and_breaks_the_consecutive_streak[missing_input]",
+      "FAILED tests/test_ondo_forward_screen.py::test_invalid_data_is_not_zero_pnl_and_breaks_the_consecutive_streak[data_gap]",
+      "FAILED tests/test_ondo_forward_screen.py::test_ratio_one_point_five_is_inclusive",
+      "FAILED tests/test_ondo_forward_screen.py::test_thirty_fills_is_inclusive_but_twenty_nine_fails",
+      "FAILED tests/test_ondo_forward_screen.py::test_concentration_is_an_aggregate_gate_not_an_extra_daily_gate"
+    ],
+    "failure_messages": [
+      "E       AssertionError: assert {'symbol': 'A...days': 4, ...} == {'symbol': 'A...days': 4, ...}",
+      "E",
+      "E         Omitting 11 identical items, use -vv to show",
+      "E         Differing items:",
+      "E         {'fills': 0} != {'fills': 40}",
+      "E         {'go': False} != {'go': True}"
+    ]
+  },
+  {
+    "mutation": "reward correction factor",
+    "old": "adjusted_reward = 0.62 * reward",
+    "new": "adjusted_reward = 0.0 * reward",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_gate_accepts_four_repeatable_days_and_reports_both_cost_multipliers",
+      "FAILED tests/test_ondo_forward_screen.py::test_invalid_data_is_not_zero_pnl_and_breaks_the_consecutive_streak[missing_input]",
+      "FAILED tests/test_ondo_forward_screen.py::test_invalid_data_is_not_zero_pnl_and_breaks_the_consecutive_streak[data_gap]",
+      "FAILED tests/test_ondo_forward_screen.py::test_no_quotes_is_valid_but_not_a_pass_and_differs_from_zero_fills",
+      "FAILED tests/test_ondo_forward_screen.py::test_ratio_one_point_five_is_inclusive",
+      "FAILED tests/test_ondo_forward_screen.py::test_aggregate_concentration_exactly_forty_percent_fails_without_breaking_daily_streak",
+      "FAILED tests/test_ondo_forward_screen.py::test_thirty_fills_is_inclusive_but_twenty_nine_fails",
+      "FAILED tests/test_ondo_forward_screen.py::test_written_cell_includes_adjusted_reward_and_net_per_hour",
+      "FAILED tests/test_ondo_forward_screen.py::test_concentration_is_an_aggregate_gate_not_an_extra_daily_gate"
+    ],
+    "failure_messages": [
+      "E       AssertionError: assert {'symbol': 'A...days': 4, ...} == {'symbol': 'A...days': 4, ...}",
+      "E",
+      "E         Omitting 8 identical items, use -vv to show",
+      "E         Differing items:",
+      "E         {'adjusted_net27': -5.4} != {'adjusted_net27': 0.8 \u00b1 8.0e-07}",
+      "E         {'adjusted_net2': -4.0} != {'adjusted_net2': 2.2 \u00b1 2.2e-06}"
+    ]
+  },
+  {
+    "mutation": "positive aggregate economics",
+    "old": "adjusted_net2 > 0",
+    "new": "adjusted_net2 < 0",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_gate_accepts_four_repeatable_days_and_reports_both_cost_multipliers",
+      "FAILED tests/test_ondo_forward_screen.py::test_ratio_one_point_five_is_inclusive",
+      "FAILED tests/test_ondo_forward_screen.py::test_thirty_fills_is_inclusive_but_twenty_nine_fails",
+      "FAILED tests/test_ondo_forward_screen.py::test_concentration_is_an_aggregate_gate_not_an_extra_daily_gate"
+    ],
+    "failure_messages": [
+      "E       AssertionError: assert {'symbol': 'A...days': 4, ...} == {'symbol': 'A...days': 4, ...}",
+      "E",
+      "E         Omitting 12 identical items, use -vv to show",
+      "E         Differing items:",
+      "E         {'go': False} != {'go': True}",
+      "E         Use -v to get more diff"
+    ]
+  },
+  {
+    "mutation": "no daily concentration gate",
+    "old": "return adjusted_net > 0 and ratio_ok",
+    "new": "return adjusted_net > 0 and ratio_ok and row[\"top10_share\"] < 0.40",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_aggregate_concentration_exactly_forty_percent_fails_without_breaking_daily_streak",
+      "FAILED tests/test_ondo_forward_screen.py::test_concentration_is_an_aggregate_gate_not_an_extra_daily_gate"
+    ],
+    "failure_messages": [
+      "E       assert (0, 0.4, False) == (3, 0.4 \u00b1 4.0e-07, False)",
+      "E",
+      "E         At index 0 diff: 0 != 3",
+      "E         Use -v to get more diff",
+      "E       assert (False, False) == (True, True)",
+      "E"
+    ]
+  },
+  {
+    "mutation": "x2 net per hour",
+    "old": "adjusted_net2_per_h=adjusted_net2 / row[\"hours\"]",
+    "new": "adjusted_net2_per_h=adjusted_net2",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_written_cell_includes_adjusted_reward_and_net_per_hour"
+    ],
+    "failure_messages": [
+      "E       assert (1.55, 0.55, ...e, True, True) == (1.55 \u00b1 1.5e-...e, True, True)",
+      "E",
+      "E         At index 1 diff: 0.55 != 0.08461538461538462 \u00b1 8.5e-08",
+      "E         Use -v to get more diff"
+    ]
+  },
+  {
+    "mutation": "x2.7 net per hour",
+    "old": "adjusted_net27_per_h=adjusted_net27 / row[\"hours\"]",
+    "new": "adjusted_net27_per_h=adjusted_net27",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_written_cell_includes_adjusted_reward_and_net_per_hour"
+    ],
+    "failure_messages": [
+      "E       assert (1.55, 0.0846...e, True, True) == (1.55 \u00b1 1.5e-...e, True, True)",
+      "E",
+      "E         At index 2 diff: 0.19999999999999996 != 0.03076923076923077 \u00b1 3.1e-08",
+      "E         Use -v to get more diff"
+    ]
+  },
+  {
+    "mutation": "daily pass recomputed on report regeneration",
+    "old": "    for row in rows:\n        row[\"daily_pass\"] = day_passes(row)",
+    "new": "    for row in rows:\n        row[\"daily_pass\"] = False",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_written_cell_includes_adjusted_reward_and_net_per_hour"
+    ],
+    "failure_messages": [
+      "E       assert (1.55, 0.0846...e, True, True) == (1.55 \u00b1 1.5e-...e, True, True)",
+      "E",
+      "E         At index 3 diff: False != True",
+      "E         Use -v to get more diff"
+    ]
+  },
+  {
+    "mutation": "real-data scorer consistency assertion",
+    "old": "reward = sum(by_minute.values())",
+    "new": "reward = 2 * sum(by_minute.values())",
+    "failed_tests": [
+      "SNDK 2026-12-07 after rewards() runtime assertion"
+    ],
+    "failure_messages": [
+      "AssertionError (baseline reward 0.10849209146606628; mutated run exit 1)"
+    ]
+  },
+  {
+    "mutation": "DRAM no_valid_price assertion",
+    "old": "d_cap_bps = 4.9",
+    "new": "d_cap_bps = 7.0",
+    "failed_tests": [
+      "diagnose_dram.py:34"
+    ],
+    "failure_messages": [
+      "AssertionError: assert quote is None and reason == \"no_valid_price\""
+    ]
+  },
+  {
+    "mutation": "DRAM selected candidate exceeds cap",
+    "old": "candidate = farther of rounded target and behind-touch",
+    "new": "candidate = behind-touch",
+    "failed_tests": [
+      "diagnose_dram.py:35"
+    ],
+    "failure_messages": [
+      "AssertionError: assert distance > cfg[\"quote\"][\"d_cap_bps\"]"
+    ]
+  },
+  {
+    "mutation": "DRAM one-tick alternative inside cap",
+    "old": "alternate = behind-touch",
+    "new": "alternate = original out-of-cap candidate",
+    "failed_tests": [
+      "diagnose_dram.py:36"
+    ],
+    "failure_messages": [
+      "AssertionError: assert 0 < alternate_distance <= cfg[\"quote\"][\"d_cap_bps\"]"
+    ]
+  },
+  {
+    "mutation": "coverage maximum raw receive gap",
+    "old": "max_wall_gap_ms <= 300_000",
+    "new": "max_wall_gap_ms <= 60_000",
+    "failed_tests": [
+      "coverage.py process"
+    ],
+    "failure_messages": [
+      "exit 1: known 2.2025-minute gap exceeds mutated 1-minute gate"
+    ]
+  },
+  {
+    "mutation": "coverage zero nonce gaps",
+    "old": "gap_events == 0",
+    "new": "gap_events > 0",
+    "failed_tests": [
+      "coverage.py process"
+    ],
+    "failure_messages": [
+      "exit 1: zero-gap inputs fail mutated gate"
+    ]
+  },
+  {
+    "mutation": "coverage full UTC day start",
+    "old": "first_wall_ms <= start + 1000",
+    "new": "first_wall_ms <= start - 1000",
+    "failed_tests": [
+      "coverage.py process"
+    ],
+    "failure_messages": [
+      "exit 1: full-day inputs fail mutated start gate"
+    ]
+  },
+  {
+    "mutation": "session gap assertion itself",
+    "old": "\"pre\": (et_ts(key, \"04:00\"), et_ts(key, \"09:30\"))",
+    "new": "\"pre\": (et_ts(key, \"04:01\"), et_ts(key, \"09:30\"))",
+    "failed_tests": [
+      "FAILED tests/test_ondo_forward_screen.py::test_each_workday_has_no_session_gaps_or_overlaps[2026-12-07]",
+      "FAILED tests/test_ondo_forward_screen.py::test_each_workday_has_no_session_gaps_or_overlaps[2026-12-10]"
+    ],
+    "failure_messages": [
+      "E       assert False",
+      "E        +  where False = all(<generator object test_each_workday_has_no_session_gaps_or_overlaps.<locals>.<genexpr> at 0x721a236cd8c0>)",
+      "E       assert False",
+      "E        +  where False = all(<generator object test_each_workday_has_no_session_gaps_or_overlaps.<locals>.<genexpr> at 0x721a236cc4a0>)"
+    ]
+  }
+]

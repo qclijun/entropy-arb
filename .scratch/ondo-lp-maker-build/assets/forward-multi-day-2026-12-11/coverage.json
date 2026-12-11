@@ -1,0 +1,282 @@
+[
+  {
+    "date": "2026-12-07",
+    "source": "ticks",
+    "symbol": "SNDK",
+    "ondo": {
+      "frames": 325902,
+      "first_wall_ms": 1796601600132,
+      "last_wall_ms": 1796687999731,
+      "max_wall_gap_ms": 12812
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-08",
+    "source": "ticks",
+    "symbol": "SNDK",
+    "ondo": {
+      "frames": 322438,
+      "first_wall_ms": 1796688000002,
+      "last_wall_ms": 1796774399784,
+      "max_wall_gap_ms": 131877
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-09",
+    "source": "ticks",
+    "symbol": "SNDK",
+    "ondo": {
+      "frames": 294282,
+      "first_wall_ms": 1796774400170,
+      "last_wall_ms": 1796860799865,
+      "max_wall_gap_ms": 49591
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-10",
+    "source": "ticks",
+    "symbol": "SNDK",
+    "ondo": {
+      "frames": 278131,
+      "first_wall_ms": 1796860800113,
+      "last_wall_ms": 1796947199863,
+      "max_wall_gap_ms": 81425
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-07",
+    "source": "ticks-candidates",
+    "symbol": "AMD",
+    "ondo": {
+      "frames": 325686,
+      "first_wall_ms": 1796601600091,
+      "last_wall_ms": 1796687999958,
+      "max_wall_gap_ms": 14836
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-07",
+    "source": "ticks-candidates",
+    "symbol": "XAG",
+    "ondo": {
+      "frames": 325686,
+      "first_wall_ms": 1796601600116,
+      "last_wall_ms": 1796687999978,
+      "max_wall_gap_ms": 14647
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-07",
+    "source": "ticks-candidates",
+    "symbol": "CRCL",
+    "ondo": {
+      "frames": 325686,
+      "first_wall_ms": 1796601600095,
+      "last_wall_ms": 1796687999962,
+      "max_wall_gap_ms": 15187
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-07",
+    "source": "ticks-candidates",
+    "symbol": "DRAM",
+    "ondo": {
+      "frames": 325685,
+      "first_wall_ms": 1796601600121,
+      "last_wall_ms": 1796687999981,
+      "max_wall_gap_ms": 14062
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-08",
+    "source": "ticks-candidates",
+    "symbol": "AMD",
+    "ondo": {
+      "frames": 318783,
+      "first_wall_ms": 1796688000774,
+      "last_wall_ms": 1796774399765,
+      "max_wall_gap_ms": 131888
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-08",
+    "source": "ticks-candidates",
+    "symbol": "XAG",
+    "ondo": {
+      "frames": 318762,
+      "first_wall_ms": 1796688000791,
+      "last_wall_ms": 1796774399792,
+      "max_wall_gap_ms": 131865
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-08",
+    "source": "ticks-candidates",
+    "symbol": "CRCL",
+    "ondo": {
+      "frames": 318776,
+      "first_wall_ms": 1796688000779,
+      "last_wall_ms": 1796774399770,
+      "max_wall_gap_ms": 131879
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-08",
+    "source": "ticks-candidates",
+    "symbol": "DRAM",
+    "ondo": {
+      "frames": 318756,
+      "first_wall_ms": 1796688000793,
+      "last_wall_ms": 1796774399797,
+      "max_wall_gap_ms": 132149
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-09",
+    "source": "ticks-candidates",
+    "symbol": "AMD",
+    "ondo": {
+      "frames": 289514,
+      "first_wall_ms": 1796774400169,
+      "last_wall_ms": 1796860799843,
+      "max_wall_gap_ms": 51987
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-09",
+    "source": "ticks-candidates",
+    "symbol": "XAG",
+    "ondo": {
+      "frames": 289490,
+      "first_wall_ms": 1796774400177,
+      "last_wall_ms": 1796860799868,
+      "max_wall_gap_ms": 51987
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-09",
+    "source": "ticks-candidates",
+    "symbol": "CRCL",
+    "ondo": {
+      "frames": 289503,
+      "first_wall_ms": 1796774400172,
+      "last_wall_ms": 1796860799847,
+      "max_wall_gap_ms": 51987
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-09",
+    "source": "ticks-candidates",
+    "symbol": "DRAM",
+    "ondo": {
+      "frames": 289481,
+      "first_wall_ms": 1796774400184,
+      "last_wall_ms": 1796860799873,
+      "max_wall_gap_ms": 52194
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-10",
+    "source": "ticks-candidates",
+    "symbol": "AMD",
+    "ondo": {
+      "frames": 276727,
+      "first_wall_ms": 1796860800099,
+      "last_wall_ms": 1796947199813,
+      "max_wall_gap_ms": 77317
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-10",
+    "source": "ticks-candidates",
+    "symbol": "XAG",
+    "ondo": {
+      "frames": 276714,
+      "first_wall_ms": 1796860800117,
+      "last_wall_ms": 1796947199837,
+      "max_wall_gap_ms": 76625
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-10",
+    "source": "ticks-candidates",
+    "symbol": "CRCL",
+    "ondo": {
+      "frames": 276726,
+      "first_wall_ms": 1796860800105,
+      "last_wall_ms": 1796947199816,
+      "max_wall_gap_ms": 76625
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  },
+  {
+    "date": "2026-12-10",
+    "source": "ticks-candidates",
+    "symbol": "DRAM",
+    "ondo": {
+      "frames": 276712,
+      "first_wall_ms": 1796860800121,
+      "last_wall_ms": 1796947199843,
+      "max_wall_gap_ms": 76447
+    },
+    "lighter_gaps": 0,
+    "lighter_missing_nonces": 0,
+    "pass": true
+  }
+]

@@ -1,0 +1,81 @@
+[
+  {
+    "day": "2026-12-07",
+    "session": "after",
+    "sample_minutes": 30,
+    "status": "sampled",
+    "fills": 0,
+    "places": 0,
+    "reasons": {
+      "no_fair": 684,
+      "no_valid_price": 15654
+    }
+  },
+  {
+    "day": "2026-12-07",
+    "session": "rth",
+    "sample_minutes": 30,
+    "status": "sampled",
+    "fills": 0,
+    "places": 0,
+    "reasons": {
+      "no_fair": 670,
+      "no_valid_price": 15948
+    }
+  },
+  {
+    "day": "2026-12-08",
+    "session": "after",
+    "sample_minutes": 30,
+    "status": "data_gap",
+    "error": "no usable Ondo/Lighter stream for DRAM 2026-12-08 after"
+  },
+  {
+    "day": "2026-12-08",
+    "session": "rth",
+    "sample_minutes": 30,
+    "status": "sampled",
+    "fills": 0,
+    "places": 0,
+    "reasons": {
+      "no_fair": 684,
+      "no_valid_price": 16046
+    }
+  },
+  {
+    "day": "2026-12-09",
+    "session": "night",
+    "sample_minutes": 30,
+    "status": "sampled",
+    "fills": 0,
+    "places": 0,
+    "reasons": {
+      "no_fair": 666,
+      "no_valid_price": 15388
+    }
+  },
+  {
+    "day": "2026-12-09",
+    "session": "pre",
+    "sample_minutes": 30,
+    "status": "sampled",
+    "fills": 0,
+    "places": 0,
+    "reasons": {
+      "no_fair": 648,
+      "no_valid_price": 14858
+    }
+  },
+  {
+    "day": "2026-12-10",
+    "session": "after",
+    "sample_minutes": 30,
+    "status": "sampled",
+    "fills": 0,
+    "places": 0,
+    "reasons": {
+      "no_fair": 624,
+      "no_valid_price": 13092
+    }
+  }
+]
