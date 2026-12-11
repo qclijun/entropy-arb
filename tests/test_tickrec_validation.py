@@ -39,7 +39,7 @@ def test_validate_day_reports_arcus_match_and_gap_rate(tmp_path):
     assert r["pass"]
     assert r["arcus"]["bbo_verify"]["rate"] == 1.0
     assert r["arcus"]["missing_sequences"] == 2
-    assert r["arcus"]["gap_rate"] == 2 / 3
+    assert r["arcus"]["l2_deltas"] is None
     assert r["lighter"]["gap_events"] == 1
     assert r["lighter"]["missing_nonces"] == 1
     assert r["total_bytes"] > 0
