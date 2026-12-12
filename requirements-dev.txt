@@ -1,3 +1,6 @@
 # checks and tests — not needed to run the bot (see requirements.txt)
 pytest>=8.0
 mypy>=1.10
+
+# ticket 06 offline research tooling (tools/price_discovery.py)
+numpy>=2.0

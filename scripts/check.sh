@@ -30,6 +30,6 @@ echo "== mypy"
     entropy_arb/maker \
     entropy_arb/cross/sim.py entropy_arb/cross/store.py entropy_arb/cross/symbols.py \
     entropy_arb/cross/quotes.py entropy_arb/cross/backtest.py entropy_arb/cross/live.py entropy_arb/cross/execute.py entropy_arb/cross/gate.py entropy_arb/cross/ops.py \
-    entropy_arb/cross/arcus_l2.py entropy_arb/cross/l2sim.py entropy_arb/cross/h1.py tools/h1screen.py tools/hl_growth_check.py \
+    entropy_arb/cross/arcus_l2.py entropy_arb/cross/l2sim.py entropy_arb/cross/h1.py entropy_arb/cross/discovery.py tools/h1screen.py tools/hl_growth_check.py tools/price_discovery.py \
     entropy_arb/xviz tools/xviz.py \
     tools/xbacktest.py tools/spy_depth_sampler.py tools/xlive.py tools/xgate.py
