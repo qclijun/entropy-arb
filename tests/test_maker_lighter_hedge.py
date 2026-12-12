@@ -1167,6 +1167,8 @@ def test_proxy_propagates_to_rest_signer_keepalive_and_ws_feeds(monkeypatch):
                      lighter_creds=LighterCreds(ACCOUNT, 1, "deadbeef"))
 
     class FakeResp:
+        status = 200
+
         def __init__(self, payload):
             self._payload = payload
 
@@ -1312,3 +1314,45 @@ def test_warm_http_pings_root_and_warms_signer():
     lv.warm_signer = fake_warm_signer
     asyncio.run(lv.warm_http())
     assert gets == ["/"] and len(warms) == 1
+
+
+def test_a_failed_rest_get_logs_status_edge_headers_and_body_before_raising(caplog):
+    # live 2026-12-13: bare "405 Not Allowed" with nothing to tell CloudFront from the origin
+    import aiohttp
+    from entropy_arb.config import LIGHTER_PROFILES, LighterCreds, VenueConf
+    from entropy_arb.venue_lighter import LighterVenue
+
+    class Resp:
+        status, reason = 405, "Not Allowed"
+        headers = {"Via": "1.1 x.cloudfront.net (CloudFront)", "X-Cache": "Error from cloudfront",
+                   "Server": "nginx"}
+        request_info, history = SimpleNamespace(real_url="u"), ()
+
+        async def text(self):
+            return "<html>405 Not Allowed</html>" + "x" * 500
+
+        def raise_for_status(self):
+            raise aiohttp.ClientResponseError(self.request_info, (), status=405,
+                                              message="Not Allowed")
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    class Session:
+        def get(self, url, **kw):
+            return Resp()
+
+    conf = VenueConf(key="hedge", kind="lighter", label="LIGHTER", symbol=MARKET,
+                     fee_bps=0.0, cap_usd=0.0, orders_per_min=60,
+                     lighter_profile=LIGHTER_PROFILES["lighter"],
+                     lighter_creds=LighterCreds(ACCOUNT, 4, "0x1"))
+    base = LighterVenue(conf, session=Session(), settle_timeout_sec=1.0)
+    caplog.set_level("WARNING", logger="lighter")
+    with pytest.raises(aiohttp.ClientResponseError):
+        asyncio.run(base._get("/api/v1/trades"))
+    msg = caplog.text
+    assert "/api/v1/trades -> 405 Not Allowed" in msg and "Error from cloudfront" in msg
+    assert "nginx" in msg and "x" * 200 not in msg            # body prefix only

@@ -52,6 +52,20 @@ def is_rate_limited(*, exc: Optional[BaseException] = None,
             or "too many requests" in lower)
 
 
+_DIAG_HEADERS = ("Server", "Via", "X-Cache", "X-Amz-Cf-Pop", "X-Amz-Cf-Id", "Retry-After",
+                 "Content-Type")
+
+
+async def _log_http_error(path: str, r: Any) -> None:
+    """Log status, edge headers and a body prefix of a failed REST call (never raises)."""
+    try:
+        body = (await r.text())[:200]
+    except Exception as e:  # diagnostics only
+        body = f"<unreadable: {e}>"
+    hdrs = {h: r.headers.get(h) for h in _DIAG_HEADERS if r.headers.get(h)}
+    log.warning("REST %s -> %s %s headers=%s body=%r", path, r.status, r.reason, hdrs, body)
+
+
 def _sec(ts: float) -> Optional[float]:
     return (ts / 1000.0 if ts > 1e12 else ts) if ts > 0 else None
 
@@ -293,6 +307,8 @@ class LighterVenue:
         if self.proxy is not None:
             kwargs["proxy"] = self.proxy
         async with self.session.get(self.profile.api_url + path, **kwargs) as r:
+            if r.status >= 400:  # live 2026-12-13: bare 405s; keep what tells edge from origin
+                await _log_http_error(path, r)
             r.raise_for_status()
             return await r.json()
 

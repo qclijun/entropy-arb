@@ -56,6 +56,10 @@ class Hedger:
         # catches outside trades; on a tight request budget it delayed every hedge (live 2026-12-05)
         self.idle_sync_sec = idle_sync_sec
         self._pulled_at = float("-inf")
+        # with pushes booking fills, the idle pull is only a backstop: a failing one (live
+        # 2026-12-13 Lighter 405 bursts) backs off 1x, 2x, 4x .. idle_sync_sec (cap 60 s)
+        self._idle_wait = idle_sync_sec
+        self._idle_fails = 0
         # only for a venue whose pushed trades are the REST trades (Lighter: same trade_id);
         # the ledger dedupes by fill_id, so the later REST copy is a no-op
         self.book_pushes = book_pushes
@@ -103,6 +107,21 @@ class Hedger:
         if cursor != self._cursor:
             self.ledger.save_cursor(self.clock(), self.venue.name, self.market, cursor)
             self._cursor = cursor
+
+    async def _idle_pull(self) -> None:
+        try:
+            await self._pull()
+        except (VenueError, RateLimited) as e:
+            if not self.book_pushes:
+                raise  # REST is the only fill source: the caller must see it
+            self._pulled_at = self.clock()
+            self._idle_fails += 1
+            self._idle_wait = min(max(self.idle_sync_sec, 1.0) * 2 ** (self._idle_fails - 1), 60.0)
+            self._log("venue_error", "", call="idle_sync", error=str(e)[:300],
+                      retry_in=self._idle_wait)
+            return
+        self._pulled_at = self.clock()
+        self._idle_fails, self._idle_wait = 0, self.idle_sync_sec
 
     def _book_pushed(self) -> None:
         pushed, self._pushed[:] = list(self._pushed), []
@@ -178,11 +197,12 @@ class Hedger:
         if self._in_flight:
             return
         self._book_pushed()
-        if sync and self._pending is None and (  # _settle pulls for a pending IOC itself
-                self._lost_reconcile_coid is not None
-                or self.clock() - self._pulled_at >= self.idle_sync_sec):
+        if sync and self._pending is None and self._lost_reconcile_coid is not None:
             await self._pull()
             self._pulled_at = self.clock()
+        elif sync and self._pending is None and (  # _settle pulls for a pending IOC itself
+                self.clock() - self._pulled_at >= self._idle_wait):
+            await self._idle_pull()
         if self._lost_reconcile_coid is not None and not await self._reconcile_after_lost():
             return
         if self._pending and not await self._settle():

@@ -287,6 +287,64 @@ def test_a_missing_push_falls_back_to_rest_after_the_grace():
     assert held(led) == 0.5 and len(sends(led)) == 1   # REST booked it; never resent
 
 
+def test_a_failing_idle_pull_backs_off_and_never_blocks_a_hedge_when_pushes_book_fills():
+    # live 2026-12-13: Lighter /trades answered 405 for ~1 min; the idle backstop pull raised,
+    # retried every step (draining the budget) and failed core.step until quotes were pulled
+    from entropy_arb.maker.venue import VenueError
+    sim, led, _ = setup()
+    h = Hedger(sim, led, "SNDK", "t1", clock=lambda: sim.now, slip_bps=5.0,
+               unknown_window_sec=10.0, idle_sync_sec=10.0, book_pushes=True)
+    calls = []
+    real = sim.fetch_fills
+    broken = [True]
+
+    async def flaky(market, cursor):
+        calls.append(sim.now)
+        if broken[0]:
+            raise VenueError("lighter REST /api/v1/trades: 405, message='Not Allowed'")
+        return await real(market, cursor)
+
+    sim.fetch_fills = flaky
+    run(h.step(0.0))                                   # fails, swallowed
+    run(h.step(0.0))
+    assert calls == [0.0]                              # not retried every step
+    assert [e for e in led.events("venue_error") if e.get("call") == "idle_sync"]
+    sim.now = 1.0
+    run(h.step(0.5))                                   # the hedge still goes out and settles by push
+    run(h.step(0.5))
+    assert held(led) == 0.5 and len(sends(led)) == 1 and not h.has_unknown
+    sim.now = 10.5
+    run(h.step(0.5))
+    assert calls == [0.0, 10.5]                        # first backoff = idle_sync_sec
+    sim.now = 25.0
+    run(h.step(0.5))
+    assert calls == [0.0, 10.5]                        # second failure doubles it (20 s)
+    broken[0] = False
+    sim.now = 30.5
+    run(h.step(0.5))
+    sim.now = 41.0
+    run(h.step(0.5))
+    assert calls == [0.0, 10.5, 30.5, 41.0]            # success resets to idle_sync_sec
+
+
+def test_a_failing_idle_pull_still_raises_without_pushes():
+    from entropy_arb.maker.venue import VenueError
+    sim, led, _ = setup()
+    h = Hedger(sim, led, "SNDK", "t1", clock=lambda: sim.now, slip_bps=5.0,
+               unknown_window_sec=10.0, idle_sync_sec=10.0)
+
+    async def broken(market, cursor):
+        raise VenueError("boom")
+
+    sim.fetch_fills = broken
+    try:
+        run(h.step(0.0))
+    except VenueError:
+        pass
+    else:
+        raise AssertionError("REST is the only fill source here: the error must surface")
+
+
 def test_band_holds_inside_threshold_hedges_full_diff_on_breach_and_force_bypasses():
     sim, led, _ = setup()
     h = Hedger(sim, led, "SNDK", "t1", clock=lambda: sim.now, slip_bps=5.0,
