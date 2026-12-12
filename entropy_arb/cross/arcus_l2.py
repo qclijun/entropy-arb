@@ -89,12 +89,24 @@ class Rebuilder:
             self.seq = d["lastSequenceId"]
         return True
 
-    def on_snapshot(self, c: dict) -> bool:
+    def on_snapshot(self, c: dict, *, reset: bool = False) -> bool:
         """Returns True if the book became (or stays) valid."""
+        snap_seq = c.get("lastSequenceId")
+        if reset:
+            if snap_seq is None:
+                return self.valid
+            if self.valid and self.seq is not None and snap_seq > self.seq + 1:
+                self.holes += 1
+            self.book = Book()
+            self.book.load(c)
+            self.seq = snap_seq
+            self.valid = True
+            self.buffer = []
+            return True
         if self.valid:
             return True                                    # already in sync: deltas are authoritative
         book, seq = self.book, self.seq
-        self.book = Book(); self.book.load(c); self.seq = c.get("lastSequenceId")
+        self.book = Book(); self.book.load(c); self.seq = snap_seq
         if self.seq is not None and self._roll_forward(self.seq):
             self.valid, self.buffer = True, []
             return True
@@ -104,10 +116,13 @@ class Rebuilder:
     def on_delta(self, c: dict) -> bool:
         """Returns True if the delta was applied to a valid book."""
         s = c.get("lastSequenceId")
-        if self.valid and self.seq is not None and s == self.seq + 1:
-            self.book.apply(c)
-            self.seq = s
-            return True
+        if self.valid and self.seq is not None:
+            if s == self.seq + 1:
+                self.book.apply(c)
+                self.seq = s
+                return True
+            if isinstance(s, int) and s <= self.seq:
+                return False                               # already reflected in current snapshot/book
         if self.valid:
             self.valid = False
             self.holes += 1
@@ -124,15 +139,19 @@ def events(paths: Iterable[str], market: str) -> Iterator[Tuple[Event, Rebuilder
             continue
         ch, c = m.get("channel"), m.get("contents") or {}
         if ch == "l2OrderbookUpdates":
-            if m.get("type") in ("subscribed", "rest_snapshot"):
-                was = rb.valid
-                if rb.on_snapshot(c) and not was:
+            typ = m.get("type")
+            if typ in ("subscribed", "rest_snapshot"):
+                was_valid, prev_seq, prev_holes = rb.valid, rb.seq, rb.holes
+                rb.on_snapshot(c, reset=(typ == "subscribed"))
+                if rb.holes > prev_holes:
+                    yield Event(wall, c.get("timestamp"), "hole", rb.seq, c), rb
+                if rb.valid and (not was_valid or rb.seq != prev_seq):
                     yield Event(wall, c.get("timestamp"), "book", rb.seq, c), rb
-            elif m.get("type") == "channel_data":
+            elif typ == "channel_data":
                 was = rb.valid
                 if rb.on_delta(c):
                     yield Event(wall, c.get("timestamp"), "book", rb.seq, c), rb
-                elif was:
+                elif was and not rb.valid:
                     yield Event(wall, c.get("timestamp"), "hole", c.get("lastSequenceId"), c), rb
         elif ch == "trades" and m.get("type") == "channel_data":
             ts = c[0].get("timestamp") if c else None

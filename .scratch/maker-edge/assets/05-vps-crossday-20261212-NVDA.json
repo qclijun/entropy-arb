@@ -1,0 +1,89 @@
+{
+  "dates": [
+    "2026-12-10",
+    "2026-12-11"
+  ],
+  "days": {
+    "2026-12-10": {
+      "arcus": {
+        "bbo_verify": {
+          "checked": 202068,
+          "match": 202068,
+          "mismatches": [],
+          "rate": 1.0,
+          "unverifiable": 47
+        },
+        "gap_events": 1,
+        "gap_rate": 1.0781380555780167e-06,
+        "holes": 1,
+        "l2_deltas": 927524,
+        "l2_snapshots": 2,
+        "missing_sequences": 1
+      },
+      "date": "2026-12-10",
+      "directory": "logs/ticks-ant-vps/2026-12-10",
+      "files": {
+        "arcus.ANT.csv": 19201109,
+        "arcus.NVDA.csv": 12915168,
+        "arcus.SNDK.csv": 17953691,
+        "arcus.l2gaps.csv": 242,
+        "arcus.raw.tsv.gz": 152054629,
+        "clock.csv": 18201,
+        "lighter.ANT.csv": 4283777,
+        "lighter.NVDA.csv": 3536257,
+        "lighter.SNDK.csv": 2924842,
+        "lighter.raw.tsv.gz": 30705338,
+        "rtt.csv": 55194
+      },
+      "lighter": {
+        "skipped": true
+      },
+      "market": "NVDA-USD",
+      "min_bbo_rate": 0.999,
+      "pass": true,
+      "total_bytes": 243648448
+    },
+    "2026-12-11": {
+      "arcus": {
+        "bbo_verify": {
+          "checked": 2877523,
+          "match": 2877523,
+          "mismatches": [],
+          "rate": 1.0,
+          "unverifiable": 834
+        },
+        "gap_events": 8,
+        "gap_rate": 2.894233609352105e-06,
+        "holes": 16,
+        "l2_deltas": 12438490,
+        "l2_snapshots": 19,
+        "missing_sequences": 36
+      },
+      "date": "2026-12-11",
+      "directory": "logs/ticks-ant-vps/2026-12-11",
+      "files": {
+        "arcus.ANT.csv": 184654375,
+        "arcus.NVDA.csv": 183989856,
+        "arcus.SNDK.csv": 304698259,
+        "arcus.l2gaps.csv": 1152,
+        "arcus.raw.tsv.gz": 1809011663,
+        "clock.csv": 135406,
+        "lighter.ANT.csv": 35404436,
+        "lighter.NVDA.csv": 36512173,
+        "lighter.SNDK.csv": 38022113,
+        "lighter.raw.tsv.gz": 309932704,
+        "rtt.csv": 410980
+      },
+      "lighter": {
+        "skipped": true
+      },
+      "market": "NVDA-USD",
+      "min_bbo_rate": 0.999,
+      "pass": true,
+      "total_bytes": 2902773117
+    }
+  },
+  "market": "NVDA-USD",
+  "min_bbo_rate": 0.999,
+  "pass": true
+}

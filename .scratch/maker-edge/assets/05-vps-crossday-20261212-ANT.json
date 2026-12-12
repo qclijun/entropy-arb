@@ -1,0 +1,200 @@
+{
+  "dates": [
+    "2026-12-10",
+    "2026-12-11"
+  ],
+  "days": {
+    "2026-12-10": {
+      "arcus": {
+        "bbo_verify": {
+          "checked": 312926,
+          "match": 312926,
+          "mismatches": [],
+          "rate": 1.0,
+          "unverifiable": 79
+        },
+        "gap_events": 3,
+        "gap_rate": 3.242913627571676e-05,
+        "holes": 5,
+        "l2_deltas": 3299395,
+        "l2_snapshots": 6,
+        "missing_sequences": 107
+      },
+      "date": "2026-12-10",
+      "directory": "logs/ticks-ant-vps/2026-12-10",
+      "files": {
+        "arcus.ANT.csv": 19201109,
+        "arcus.NVDA.csv": 12915168,
+        "arcus.SNDK.csv": 17953691,
+        "arcus.l2gaps.csv": 242,
+        "arcus.raw.tsv.gz": 152054629,
+        "clock.csv": 18201,
+        "lighter.ANT.csv": 4283777,
+        "lighter.NVDA.csv": 3536257,
+        "lighter.SNDK.csv": 2924842,
+        "lighter.raw.tsv.gz": 30705338,
+        "rtt.csv": 55194
+      },
+      "lighter": {
+        "first_wall_ms": 1796935664395,
+        "frames": {
+          "non_book": 15399,
+          "subscribed/order_book": 4,
+          "update/order_book": 359626
+        },
+        "gap_events": 0,
+        "gap_rate": 0.0,
+        "last_wall_ms": 1796947199994,
+        "missing_nonces": 0,
+        "updates": 359626
+      },
+      "market": "ANT-USD",
+      "min_bbo_rate": 0.999,
+      "pass": true,
+      "total_bytes": 243648448
+    },
+    "2026-12-11": {
+      "arcus": {
+        "bbo_verify": {
+          "checked": 3040105,
+          "match": 3040099,
+          "mismatches": [
+            [
+              394299776,
+              [
+                122.568,
+                1.768077,
+                122.6,
+                0.046
+              ],
+              [
+                122.568,
+                1.768077,
+                122.708,
+                1.951823
+              ]
+            ],
+            [
+              394300036,
+              [
+                122.64,
+                1.965761,
+                122.7,
+                0.046
+              ],
+              [
+                122.64,
+                1.965761,
+                122.712,
+                145.29279
+              ]
+            ],
+            [
+              394300056,
+              [
+                122.649,
+                5.1,
+                122.7,
+                0.046
+              ],
+              [
+                122.649,
+                5.1,
+                122.712,
+                145.29279
+              ]
+            ],
+            [
+              394300083,
+              [
+                122.649,
+                258.577395,
+                122.8,
+                0.046
+              ],
+              [
+                122.649,
+                258.577395,
+                122.9,
+                0.046
+              ]
+            ],
+            [
+              394300092,
+              [
+                122.649,
+                253.477395,
+                122.8,
+                0.046
+              ],
+              [
+                122.649,
+                253.477395,
+                122.9,
+                0.046
+              ]
+            ],
+            [
+              394300097,
+              [
+                122.659,
+                244.988956,
+                122.8,
+                0.046
+              ],
+              [
+                122.659,
+                244.988956,
+                122.9,
+                0.046
+              ]
+            ]
+          ],
+          "rate": 0.9999980263839572,
+          "unverifiable": 567
+        },
+        "gap_events": 10,
+        "gap_rate": 3.990690122107693e-05,
+        "holes": 18,
+        "l2_deltas": 32323946,
+        "l2_snapshots": 21,
+        "missing_sequences": 1290
+      },
+      "date": "2026-12-11",
+      "directory": "logs/ticks-ant-vps/2026-12-11",
+      "files": {
+        "arcus.ANT.csv": 184654375,
+        "arcus.NVDA.csv": 183989856,
+        "arcus.SNDK.csv": 304698259,
+        "arcus.l2gaps.csv": 1152,
+        "arcus.raw.tsv.gz": 1809011663,
+        "clock.csv": 135406,
+        "lighter.ANT.csv": 35404436,
+        "lighter.NVDA.csv": 36512173,
+        "lighter.SNDK.csv": 38022113,
+        "lighter.raw.tsv.gz": 309932704,
+        "rtt.csv": 410980
+      },
+      "lighter": {
+        "first_wall_ms": 1796947200058,
+        "frames": {
+          "non_book": 118475,
+          "subscribed/order_book": 9,
+          "update/order_book": 3483986
+        },
+        "gap_events": 0,
+        "gap_rate": 0.0,
+        "last_wall_ms": 1797033599884,
+        "missing_nonces": 0,
+        "updates": 3483986
+      },
+      "market": "ANT-USD",
+      "min_bbo_rate": 0.999,
+      "pass": true,
+      "total_bytes": 2902773117
+    }
+  },
+  "market": "ANT-USD",
+  "min_bbo_rate": 0.999,
+  "pass": true
+}
