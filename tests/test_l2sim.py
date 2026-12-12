@@ -5,7 +5,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from entropy_arb.cross.arcus_l2 import Event, Rebuilder  # noqa: E402
-from entropy_arb.cross.l2sim import Sim, markouts  # noqa: E402
+from entropy_arb.cross.l2sim import Sim, lognormal_sampler, markouts  # noqa: E402
 
 
 def book(rb, seq, ts, bids=(), asks=()):
@@ -34,6 +34,54 @@ def test_joins_back_of_level_and_fills_after_queue_ahead_trades():
     assert sim.live("buy").ahead == 2 and not sim.fills
     sim.on_event(trade(400, "SELL", 1.00, 3), rb)
     assert [(f.qty, f.px) for f in sim.fills] == [(1.0, 1.00)]
+
+
+def test_sampler_delays_entry_beyond_fixed_default():
+    rb = Rebuilder("ANT-USD")
+    delays = {"feed": 0, "entry": 1000, "cancel": 5000}
+    sim = Sim(feed_us=0, entry_us=100, cancel_us=50, sampler=lambda kind: delays[kind])
+    sim.on_event(book(rb, 1, 0, [("1.00", "5")], [("1.01", "5")]), rb)
+    sim.requote(0, "buy", (1.00, 2))
+    sim.on_event(book(rb, 2, 200, asks=[("1.01", "6")]), rb)
+    assert sim.live("buy") is not None and sim.live("buy").state == "pending"   # arrives at 1000, not 100
+    sim.on_event(book(rb, 3, 2000, asks=[("1.01", "7")]), rb)
+    assert sim.live("buy").state == "resting"
+
+
+def test_sampler_feed_shifts_strategy_clock():
+    rb = Rebuilder("ANT-USD")
+    sim = Sim(feed_us=10, entry_us=100, cancel_us=50, sampler=lambda kind: 250 if kind == "feed" else 0)
+    seen = []
+    sim.on_event(book(rb, 1, 1000, [("1.00", "5")], [("1.01", "5")]), rb,
+                 strategy=lambda now, r, s: seen.append(now))
+    assert seen == [1250]
+
+
+def test_lognormal_sampler_is_deterministic_per_seed():
+    a = lognormal_sampler(42, {"entry": 10_000})
+    b = lognormal_sampler(42, {"entry": 10_000})
+    assert [a("entry") for _ in range(5)] == [b("entry") for _ in range(5)]
+    draws = [a("entry") for _ in range(2000)]
+    assert all(v > 0 for v in draws)
+    assert len(set(draws)) > 100                                   # actually random, not constant
+    assert 5_000 < sorted(draws)[1000] < 20_000                    # median near the 10ms parameter
+
+
+def test_sampler_cancel_delays_cancellation():
+    rb = Rebuilder("ANT-USD")
+    delays = {"feed": 0, "entry": 0, "cancel": 5000}
+    sim = Sim(feed_us=0, entry_us=100, cancel_us=50, sampler=lambda kind: delays[kind])
+    sim.on_event(book(rb, 1, 0, [("1.00", "5")], [("1.01", "5")]), rb)
+    sim.requote(0, "buy", (1.00, 2))
+    sim.on_event(book(rb, 2, 10, asks=[("1.01", "6")]), rb)      # arrives (entry sampled 0) and rests
+    assert sim.live("buy").state == "resting"
+    sim.requote(100, "buy", (1.01, 1))                            # price change: cancel old at 100+5000
+    old = sim.orders[0]
+    assert old.cancel_at_us == 5100
+    sim.on_event(book(rb, 3, 200, asks=[("1.02", "6")]), rb)
+    assert old.state == "resting"                                  # sampled cancel has not landed yet
+    sim.on_event(book(rb, 4, 6000, asks=[("1.02", "6")]), rb)
+    assert old.state == "canceled"
 
 
 def test_alo_that_would_cross_on_arrival_is_rejected():

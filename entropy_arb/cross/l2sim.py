@@ -14,6 +14,8 @@ Trades through our price (worse for the maker than our level) fill the remainder
 from __future__ import annotations
 
 import bisect
+import math
+import random
 from array import array
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
@@ -50,6 +52,7 @@ class Sim:
     entry_us: int
     cancel_us: int
     queue: str = "averse"
+    sampler: Optional[Callable[[str], int]] = None   # per-kind delay draws (µs); None = fixed delays above
     orders: List[Order] = field(default_factory=list)
     fills: List[SimFill] = field(default_factory=list)
     mids: Tuple[array, array] = field(default_factory=lambda: (array("q"), array("d")))
@@ -64,15 +67,18 @@ class Sim:
                 return o
         return None
 
+    def _delay(self, kind: str, fixed_us: int) -> int:
+        return self.sampler(kind) if self.sampler is not None else fixed_us
+
     def requote(self, now_us: int, side: str, want: Optional[Quote]) -> None:
         """Strategy intent seen at engine time now_us (already including feed delay)."""
         cur = self.live(side)
         if cur is not None and want is not None and abs(cur.px - want[0]) < 1e-12 and cur.qty - cur.filled > 0:
             return
         if cur is not None:
-            cur.cancel_at_us = now_us + self.cancel_us
+            cur.cancel_at_us = now_us + self._delay("cancel", self.cancel_us)
         if want is not None and want[1] > 0:
-            self.orders.append(Order(side, want[0], want[1], now_us + self.entry_us))
+            self.orders.append(Order(side, want[0], want[1], now_us + self._delay("entry", self.entry_us)))
 
     def _level(self, rb: Rebuilder, side: str, px: float) -> float:
         return (rb.book.bids if side == "buy" else rb.book.asks).get(px, 0.0)
@@ -140,7 +146,7 @@ class Sim:
                 o.ahead = max(0.0, min(o.ahead or 0.0, lvl))
                 o.last_lvl = lvl
             if strategy is not None:
-                strategy(now + self.feed_us, rb, self)
+                strategy(now + self._delay("feed", self.feed_us), rb, self)
         if len(self.orders) > 64:                       # keep the per-event loops O(live orders)
             live = [o for o in self.orders if o.state in ("pending", "resting")]
             self.done += len(self.orders) - len(live)
@@ -149,6 +155,18 @@ class Sim:
     def mid_at(self, ts_us: int) -> Optional[float]:
         i = bisect.bisect_right(self.mids[0], ts_us) - 1
         return self.mids[1][i] if i >= 0 else None
+
+
+def lognormal_sampler(seed: int, medians_us: Dict[str, float], sigma_log: float = 0.5) -> Callable[[str], int]:
+    """Deterministic per-kind lognormal delay draws (µs) from a seed.
+
+    Fit to measured quantiles offline: sigma_log from ln(p99/p50)/2.326, e.g. the
+    2026-12-12 Tokyo VPS REST RTTs (Lighter p50 4.8ms/p99 20.2ms -> sigma ~0.62;
+    Arcus p50 12.3ms/p99 26.8ms -> sigma ~0.33). Feed delays measured on WS
+    recv-srv are tighter (Arcus p50 10ms); the caller picks medians per kind.
+    """
+    rng = random.Random(seed)
+    return lambda kind: max(1, int(math.exp(rng.gauss(math.log(medians_us[kind]), sigma_log))))
 
 
 def markouts(sim: Sim, horizons_s: Iterable[float] = (0.1, 1, 5, 30), maker_fee_bps: float = 0.0) -> Dict[str, float]:

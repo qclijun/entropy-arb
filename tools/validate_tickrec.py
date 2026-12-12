@@ -148,7 +148,7 @@ def verify_arcus_days(
                     rb.on_delta(c)
                 if rb.holes > prev_holes:
                     st["holes"] += rb.holes - prev_holes
-                if rb.valid and rb.seq is not None:
+                if rb.top_reliable and rb.seq is not None:
                     tops[rb.seq] = rb.book.top()
                     top_order.append(rb.seq)
                     if pending:

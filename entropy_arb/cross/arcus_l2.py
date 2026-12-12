@@ -6,6 +6,13 @@ any gap — including subscribe snapshot → first delta — is a missed update.
 snapshot (the `subscribed` frame or a recorded `rest_snapshot`) plus every later delta in order;
 deltas seen while invalid are buffered so a REST snapshot that arrives after them can be rolled
 forward. Events are only emitted while the book is valid; holes are reported, never papered over.
+
+Snapshot depth: snapshots carry a limited number of levels per side (100 recorded), so levels
+beyond the snapshot extremes are unknown until a delta touches them. Coverage (the price range
+fully known from the snapshot, extended one tick at a time by deltas) tracks that boundary:
+while the best bid/ask sits inside coverage the top is reliable; outside it, a pre-existing
+level the stream never announced could be the true top (the 2026-12-11 dust-level case), so
+the rebuilder reports a hole instead of a wrong top.
 """
 from __future__ import annotations
 
@@ -77,6 +84,44 @@ class Rebuilder:
         self.seq: Optional[int] = None
         self.buffer: List[dict] = []
         self.holes = 0
+        self.cov_ask_max: Optional[float] = None       # highest ask price known completely below
+        self.cov_bid_min: Optional[float] = None       # lowest bid price known completely above
+        self.tick_ask: Optional[float] = None
+        self.tick_bid: Optional[float] = None
+
+    @property
+    def top_reliable(self) -> bool:
+        """True when valid and the best bid/ask lie inside snapshot-covered range."""
+        if not self.valid:
+            return False
+        b, _, a, _ = self.book.top()
+        if a is not None and self.cov_ask_max is not None and a > self.cov_ask_max + 1e-9:
+            return False
+        if b is not None and self.cov_bid_min is not None and b < self.cov_bid_min - 1e-9:
+            return False
+        return True
+
+    def _set_coverage(self) -> None:
+        asks = sorted(self.book.asks)
+        bids = sorted(self.book.bids)
+        self.cov_ask_max = asks[-1] if asks else None
+        self.cov_bid_min = bids[0] if bids else None
+        self.tick_ask = min((y - x for x, y in zip(asks, asks[1:])), default=None)
+        self.tick_bid = min((y - x for x, y in zip(bids, bids[1:])), default=None)
+
+    def _apply(self, c: dict) -> None:
+        """Apply a delta and extend coverage when a level lands exactly one tick out."""
+        self.book.apply(c)
+        for p, _q in c.get("asks") or []:
+            px = float(p)
+            if (self.cov_ask_max is not None and px > self.cov_ask_max and self.tick_ask
+                    and abs(px - (self.cov_ask_max + self.tick_ask)) < 1e-9):
+                self.cov_ask_max = px
+        for p, _q in c.get("bids") or []:
+            px = float(p)
+            if (self.cov_bid_min is not None and px < self.cov_bid_min and self.tick_bid
+                    and abs(px - (self.cov_bid_min - self.tick_bid)) < 1e-9):
+                self.cov_bid_min = px
 
     def _roll_forward(self, snap_seq: int) -> bool:
         later = [d for d in self.buffer if d["lastSequenceId"] > snap_seq]
@@ -85,7 +130,7 @@ class Rebuilder:
         for d in later:
             if self.seq is not None and d["lastSequenceId"] != self.seq + 1:
                 return False
-            self.book.apply(d)
+            self._apply(d)
             self.seq = d["lastSequenceId"]
         return True
 
@@ -99,6 +144,7 @@ class Rebuilder:
                 self.holes += 1
             self.book = Book()
             self.book.load(c)
+            self._set_coverage()
             self.seq = snap_seq
             self.valid = True
             self.buffer = []
@@ -106,11 +152,13 @@ class Rebuilder:
         if self.valid:
             return True                                    # already in sync: deltas are authoritative
         book, seq = self.book, self.seq
-        self.book = Book(); self.book.load(c); self.seq = snap_seq
+        cov = (self.cov_ask_max, self.cov_bid_min, self.tick_ask, self.tick_bid)
+        self.book = Book(); self.book.load(c); self._set_coverage(); self.seq = snap_seq
         if self.seq is not None and self._roll_forward(self.seq):
             self.valid, self.buffer = True, []
             return True
         self.book, self.seq = book, seq                    # keep waiting for a newer snapshot
+        self.cov_ask_max, self.cov_bid_min, self.tick_ask, self.tick_bid = cov
         return False
 
     def on_delta(self, c: dict) -> bool:
@@ -118,7 +166,7 @@ class Rebuilder:
         s = c.get("lastSequenceId")
         if self.valid and self.seq is not None:
             if s == self.seq + 1:
-                self.book.apply(c)
+                self._apply(c)
                 self.seq = s
                 return True
             if isinstance(s, int) and s <= self.seq:
@@ -134,6 +182,7 @@ class Rebuilder:
 
 def events(paths: Iterable[str], market: str) -> Iterator[Tuple[Event, Rebuilder]]:
     rb = Rebuilder(market)
+    was_reliable = False
     for wall, m in frames(paths):
         if m.get("id") != market:
             continue
@@ -145,14 +194,19 @@ def events(paths: Iterable[str], market: str) -> Iterator[Tuple[Event, Rebuilder
                 rb.on_snapshot(c, reset=(typ == "subscribed"))
                 if rb.holes > prev_holes:
                     yield Event(wall, c.get("timestamp"), "hole", rb.seq, c), rb
-                if rb.valid and (not was_valid or rb.seq != prev_seq):
+                if rb.top_reliable and (not was_valid or rb.seq != prev_seq):
                     yield Event(wall, c.get("timestamp"), "book", rb.seq, c), rb
+                was_reliable = rb.top_reliable
             elif typ == "channel_data":
                 was = rb.valid
                 if rb.on_delta(c):
-                    yield Event(wall, c.get("timestamp"), "book", rb.seq, c), rb
+                    if rb.top_reliable:
+                        yield Event(wall, c.get("timestamp"), "book", rb.seq, c), rb
+                    elif was_reliable:
+                        yield Event(wall, c.get("timestamp"), "hole", rb.seq, c), rb
                 elif was and not rb.valid:
                     yield Event(wall, c.get("timestamp"), "hole", c.get("lastSequenceId"), c), rb
+                was_reliable = rb.top_reliable
         elif ch == "trades" and m.get("type") == "channel_data":
             ts = c[0].get("timestamp") if c else None
             yield Event(wall, ts, "trade", c[0].get("sequenceNumber") if c else None, c), rb

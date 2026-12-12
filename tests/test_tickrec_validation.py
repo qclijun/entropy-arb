@@ -104,3 +104,27 @@ def test_validate_days_carries_book_and_lighter_nonce_across_midnight(tmp_path):
     r_gap = validate_days(tmp_path, ["2026-12-10", "2026-12-11"], "ANT-USD", 0.999)
     assert r_gap["days"]["2026-12-11"]["lighter"]["gap_events"] == 1
     assert r_gap["days"]["2026-12-11"]["lighter"]["missing_nonces"] == 1
+
+
+def test_bbo_beyond_snapshot_coverage_is_unverifiable_not_mismatch(tmp_path):
+    # Ticket 07: rebuilt top outside snapshot-covered range must not count as
+    # a mismatch (05's dust-level case) — it is unverifiable.
+    day = tmp_path / "2026-12-10"
+    day.mkdir()
+    snap = {"type": "subscribed", "channel": "l2OrderbookUpdates", "id": "ANT-USD",
+            "contents": {"bids": [["1", "2"]], "asks": [["1.1", "3"], ["1.2", "3"]], "lastSequenceId": 10}}
+    delta = {"type": "channel_data", "channel": "l2OrderbookUpdates", "id": "ANT-USD",
+             "contents": {"bids": [], "asks": [["1.1", "0"], ["1.2", "0"], ["1.5", "1"]], "lastSequenceId": 11}}
+    bbo = {"type": "channel_data", "channel": "bbo", "id": "ANT-USD", "contents": {
+        "bestBid": {"price": "1", "size": "2"}, "bestAsk": {"price": "1.4", "size": "1"},
+        "lastSequenceId": 11}}
+    write_raw(day / "arcus.raw.tsv.gz", [(1, snap), (2, delta), (3, bbo)])
+    (day / "arcus.l2gaps.csv").write_text("wall_ms,market,expected,got\n")
+    write_raw(day / "lighter.raw.tsv.gz", [
+        (1, {"type": "subscribed/order_book", "channel": "order_book:1", "order_book": {"nonce": 10}}),
+        (2, {"type": "update/order_book", "channel": "order_book:1",
+             "order_book": {"begin_nonce": 11, "nonce": 11}}),
+    ])
+    r = validate_day(tmp_path, "2026-12-10", "ANT-USD", 0.999)
+    v = r["arcus"]["bbo_verify"]
+    assert v["checked"] == 0 and v["unverifiable"] == 1 and v["mismatches"] == []

@@ -100,3 +100,59 @@ def test_stale_delta_at_or_below_seq_does_not_invalidate_valid_book(tmp_path):
             f.write(f"0\t0\t{json.dumps(m)}\n")
     emitted = [(ev.kind, ev.seq) for ev, _ in events([str(path)], "ANT-USD")]
     assert emitted == [("book", 20), ("book", 21)]
+
+
+def test_beyond_snapshot_depth_top_is_unreliable_until_price_returns():
+    # Snapshot asks only cover up to 1.3; a pre-existing dust level at 2.0 that
+    # no delta ever added becomes top only in the server book (ticket 05 finding).
+    rb = Rebuilder("ANT-USD")
+    assert rb.on_snapshot(d(10, [("1.0", "2")], [("1.1", "3"), ("1.2", "3"), ("1.3", "3")]))
+    assert rb.top_reliable and rb.book.top()[2] == 1.1
+    # top walks to the snapshot's deepest ask without any delta touching 1.3: still reliable
+    assert rb.on_delta(d(11, asks=[("1.1", "0"), ("1.2", "0")]))
+    assert rb.top_reliable and rb.book.top()[2] == 1.3
+    assert rb.on_delta(d(12, asks=[("1.3", "0"), ("2.0", "1")]))
+    assert rb.valid and rb.book.top()[2] == 2.0 and not rb.top_reliable
+    assert rb.on_delta(d(13, asks=[("1.15", "5")]))
+    assert rb.top_reliable and rb.book.top()[2] == 1.15
+
+
+def test_coverage_extends_one_tick_at_a_time():
+    rb = Rebuilder("ANT-USD")
+    assert rb.on_snapshot(d(10, [("1.0", "2")], [("1.1", "3"), ("1.2", "3"), ("1.3", "3")]))
+    # removing the whole covered side and adding exactly cov+tick (0.1 grid) extends coverage
+    assert rb.on_delta(d(11, asks=[("1.1", "0"), ("1.2", "0"), ("1.3", "0"), ("1.4", "2")]))
+    assert rb.top_reliable and rb.book.top()[2] == 1.4
+    # jumping two ticks leaves an unknown level between: unreliable
+    assert rb.on_delta(d(12, asks=[("1.4", "0"), ("1.6", "2")]))
+    assert not rb.top_reliable
+
+
+def test_bid_side_coverage_mirror():
+    rb = Rebuilder("ANT-USD")
+    assert rb.on_snapshot(d(10, [("1.0", "2"), ("0.9", "2"), ("0.8", "2")], [("1.5", "3")]))
+    assert rb.top_reliable and rb.book.top()[0] == 1.0
+    assert rb.on_delta(d(11, bids=[("1.0", "0")]))
+    assert rb.top_reliable and rb.book.top()[0] == 0.9
+    assert rb.on_delta(d(12, bids=[("0.9", "0"), ("0.8", "0"), ("0.5", "1")]))
+    assert rb.valid and rb.book.top()[0] == 0.5 and not rb.top_reliable
+    assert rb.on_delta(d(13, bids=[("0.85", "1")]))
+    assert rb.top_reliable and rb.book.top()[0] == 0.85
+
+
+def test_events_emit_hole_when_coverage_lost_and_book_when_regained(tmp_path):
+    def frame(m):
+        return f"0\t0\t{json.dumps(m)}\n"
+    path = tmp_path / "arcus.raw.tsv.gz"
+    with gzip.open(path, "wt") as f:
+        for m in (
+            {"type": "subscribed", "channel": "l2OrderbookUpdates", "id": "ANT-USD",
+             "contents": d(10, [("1.0", "2")], [("1.1", "3"), ("1.2", "3")])},
+            {"type": "channel_data", "channel": "l2OrderbookUpdates", "id": "ANT-USD",
+             "contents": d(11, asks=[("1.1", "0"), ("1.2", "0"), ("1.5", "1")])},
+            {"type": "channel_data", "channel": "l2OrderbookUpdates", "id": "ANT-USD",
+             "contents": d(12, asks=[("1.05", "4")])},
+        ):
+            f.write(frame(m))
+    emitted = [(ev.kind, ev.seq) for ev, _ in events([str(path)], "ANT-USD")]
+    assert emitted == [("book", 10), ("hole", 11), ("book", 12)]

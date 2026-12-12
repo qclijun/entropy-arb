@@ -29,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from entropy_arb.cross.arcus_l2 import Event, Rebuilder
-from entropy_arb.cross.l2sim import Sim
+from entropy_arb.cross.l2sim import Sim, lognormal_sampler
 
 ET = timezone(timedelta(hours=-5))   # shortcut: EST only (Dec–Mar); use zoneinfo once runs span DST
 
@@ -75,6 +75,8 @@ class Params:
     arcus_maker_fee_bps: float = 0.0
     arcus_funding_h: float = 0.0      # hourly rate, longs pay when positive
     lighter_funding_h: float = 0.0
+    sample_seed: Optional[int] = None   # when set, feed/entry/cancel delays are lognormal draws (median = latency_us)
+    sample_sigma: float = 0.33          # Arcus REST RTT fit (07); fixed delays when sample_seed is None
 
 
 @dataclass
@@ -96,7 +98,12 @@ class Run:
     max_backlog_usd: float = 0.0       # largest due-but-unfilled hedge (top size too thin)
 
     def __post_init__(self) -> None:
-        self.sim = Sim(self.p.latency_us, self.p.latency_us, self.p.latency_us, self.p.queue)
+        sampler = None
+        if self.p.sample_seed is not None:
+            med = {k: float(self.p.latency_us) for k in ("feed", "entry", "cancel")}
+            sampler = lognormal_sampler(self.p.sample_seed * 100_000 + self.p.latency_us,
+                                        med, self.p.sample_sigma)
+        self.sim = Sim(self.p.latency_us, self.p.latency_us, self.p.latency_us, self.p.queue, sampler=sampler)
 
     def strategy(self, now: int, rb: Rebuilder, sim: Sim, lt: LighterTops) -> None:
         b, bs, a, as_ = rb.book.top()

@@ -22,10 +22,11 @@ from entropy_arb.cross.h1 import LighterTops, Params, run_all  # noqa: E402
 ARCUS_FUNDING_H = 5.1e-6      # ANT fundingRate, GET /v1/markets 2026-12-09 (01-sources)
 
 
-def one(day: str, latency_ms: float, queues: list, ks: list) -> list:
+def one(day: str, latency_ms: float, queues: list, ks: list, sample_seed=None) -> list:
     lt = LighterTops([f"{day}/lighter.ANT.csv"])
     params = [Params(latency_us=int(latency_ms * 1000), queue=q, k=k,
-                     arcus_funding_h=ARCUS_FUNDING_H, lighter_funding_h=ARCUS_FUNDING_H)
+                     arcus_funding_h=ARCUS_FUNDING_H, lighter_funding_h=ARCUS_FUNDING_H,
+                     sample_seed=sample_seed)
               for q in queues for k in ks]   # shortcut: Lighter funding assumed = Arcus; read it from Lighter once it matters
     runs, end = run_all(events([f"{day}/arcus.raw.tsv.gz"], "ANT-USD"), params, lt)
     return [{"day": Path(day).name, "latency_ms": latency_ms, "queue": r.p.queue, "k": r.p.k,
@@ -39,12 +40,15 @@ def main() -> None:
     ap.add_argument("--queues", default="averse,prop")
     ap.add_argument("--k", default="0,1")
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--sampled-seed", type=int, default=None,
+                    help="draw feed/entry/cancel delays lognormally around each latency (07)")
     a = ap.parse_args()
     lats = [float(x) for x in a.latency_ms.split(",")]
     queues, ks = a.queues.split(","), [float(x) for x in a.k.split(",")]
     jobs = [(d, l) for d in a.days for l in lats]
     with ProcessPoolExecutor(max_workers=min(len(jobs), 5)) as pool:
-        rows = [r for res in pool.map(one, *zip(*jobs), [queues] * len(jobs), [ks] * len(jobs)) for r in res]
+        rows = [r for res in pool.map(one, *zip(*jobs), [queues] * len(jobs), [ks] * len(jobs),
+                                      [a.sampled_seed] * len(jobs)) for r in res]
     for r in rows:
         print(json.dumps(r, ensure_ascii=False))
     if a.out:

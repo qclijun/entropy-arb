@@ -66,3 +66,15 @@ def test_hedge_takes_only_lighter_top_size_per_frame(tmp_path):
     assert r.pos_l < -5 and not r.pending_hedge
     s = r.split(end, lt)
     assert s["max_backlog_usd"] > 0 and s["end_unhedged_usd"] == 0
+
+
+def test_params_sample_seed_wires_sampler_into_sim():
+    from entropy_arb.cross.h1 import Run
+    p = Params(latency_us=10_000, queue="averse", k=0.0, sample_seed=7)
+    r1, r2 = Run(p), Run(p)
+    assert r1.sim.sampler is not None
+    d1 = [r1.sim.sampler("entry") for _ in range(5)]
+    d2 = [r2.sim.sampler("entry") for _ in range(5)]
+    assert d1 == d2 and all(v > 0 for v in d1)          # deterministic per seed
+    assert any(v != 10_000 for v in d1)                 # actually sampled, not fixed
+    assert Run(Params(latency_us=10_000, queue="averse", k=0.0)).sim.sampler is None
