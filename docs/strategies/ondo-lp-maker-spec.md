@@ -265,3 +265,32 @@ L3 平仓目标量：两所都能交易时为 0；Lighter 不可用时取 −(Li
 - **每周例行流程**：每周二公告后合格市场与预算变化时如何重新选标的、调参；规则文本变化的人工检查。
 - **交易量池、持仓池**：作为挂单副产品，是否需要显式纳入挂单或持仓决策。
 - **Ondo 合规答复原文**：尚未存档到工单 11。
+
+## 10. 实盘复盘
+
+重算 ONDO × Lighter 成交、对冲成本、挂单覆盖或 mid 偏移时，从下面的实盘数据入口开始。
+
+| 证据 | 默认位置和用途 |
+| --- | --- |
+| 私有成交和订单事件 | `live/logs/maker-live.db`。SQLite 只读。按成交 ID 去重，按订单受理和结束事件还原挂单区间。 |
+| Ondo 逐笔盘口与公开成交 | `logs/ticks/<UTC 日期>/ondo.raw.tsv.gz`。用盘口接收时间和挂单区间计算偏移。可用 `logs/ondo-trades-SNDK.csv` 补公开成交，以公开成交 ID 去重。 |
+| Lighter 逐笔盘口 | `logs/ticks/<UTC 日期>/lighter.SNDK.csv`。按交易所时间取严格早于成交的盘口 mid，用于估算执行成本。 |
+| 服务日志 | `journalctl --user-unit=ondo-maker.service --since ... --until ...`。核对开窗、重启、报警和撤单原因。 |
+| 资金费 | Ondo 私有 `GET /v1/perps/funding_fees` 和 Lighter 私有 `GET /api/v1/positionFunding`。费用方向以实际结算流水为准。 |
+| 历史证据 | `.scratch/ondo-lp-maker-build/assets/`。历史报告和输入快照按各自的统计截止时间复查。 |
+
+从仓库根目录运行。时间用带时区的 ISO 8601，窗口为左闭右开。下面的账本水位固定在本次历史复盘，用相同数据源和水位可以复算。
+
+```bash
+.venv/bin/python -m tools.ondo_live_report \
+  --start 2026-12-12T00:00:00+08:00 --end 2026-12-13T07:59:00+08:00 \
+  --active-start 2026-12-12T09:05:00.038386+08:00 --ledger-max-seq 479389 \
+  --trades-csv logs/ondo-trades-SNDK.csv \
+  --trades-csv .scratch/ondo-lp-maker-build/assets/live-weekend-2026-12-12/ondo-public-tail.csv \
+  --api-input .scratch/ondo-lp-maker-build/assets/live-weekend-2026-12-12/api-inputs-verified.json
+```
+
+- `--market`、`--hedge-market`、`--ledger`、`--ticks` 可用于选取其他记录；`--active-start` 默认取窗口内首个周开窗锚点，缺少锚点时使用统计起点。输出的 `ledger_max_seq` 可传给下一次运行。保存报告时同时保存所用资金费快照及公开成交补充 CSV。
+- 默认离线。用 `--fetch-ondo-funding` 显式启用认证 GET，`--save-api-input <新路径>` 保存只读流水供离线复算。Ondo 已认证且覆盖完整区间的流水标为 `settled`，公开费率计算标为 `estimated`，缺失标为 `unknown`。Lighter 快照仅汇总已观察的结算行，保留抓取时间。
+- 新全撤事件保存请求时间和成功回执时间，覆盖计算使用回执时间。旧账本只有事件时间时使用估算终点，计入 `cancel_all_legacy_estimate`。撤单回执仍是本地收到的时点。
+- 两侧挂单分别累计秒数，mid 默认最多沿用 5 秒。另输出至少一侧覆盖时长和开窗内 0–5 bps 覆盖。挂单和成交偏移分别取录档 mid 和成交推送 mid。FIFO 载入窗口前未抵销的成交数量，以窗口内发生的抵销计成本，并在终点列出剩余数量。

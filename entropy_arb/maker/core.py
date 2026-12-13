@@ -487,8 +487,10 @@ class Core:
                                cleared=[e["trigger"] for e in latched])
         # shortcut: assumes cancel_all is final on return; a real adapter must
         # confirm terminal states before quoting (ticket 12)
+        requested_ts = self.clock()
         await self.venue.cancel_all(self.market)
-        self.ledger.append("cancel_all", ts=self.clock(), market=self.market, venue=self.venue.name)
+        self.ledger.book_cancel_all(market=self.market, venue=self.venue.name,
+                                    requested_ts=requested_ts, ack_ts=self.clock())
         await self._pull_fills()
         await self.hedger.sync_fills()
         try:
@@ -667,8 +669,8 @@ class Core:
             self.ledger.append("venue_error", ts=now, market=self.market, venue=self.venue.name,
                                call="manual_cancel_all", error=str(e))
             return False
-        self.ledger.append("cancel_all", ts=now, market=self.market, venue=self.venue.name,
-                           manual=True, reason=reason)
+        self.ledger.book_cancel_all(market=self.market, venue=self.venue.name,
+                                    requested_ts=now, ack_ts=self.clock(), manual=True, reason=reason)
         return True
 
     def _restore_window(self, wk: Weekend) -> None:
@@ -702,13 +704,15 @@ class Core:
 
     async def _cancel_all(self, now: float, **data: Any) -> bool:
         """Account-wide cancel; False (retried next step) if it did not go out."""
+        requested_ts = self.clock()
         try:
             await self.venue.cancel_all(self.market)
         except VenueError as e:  # per-order cancels still run in apply()
             self.ledger.append("venue_error", ts=now, market=self.market, venue=self.venue.name,
                                call="cancel_all", error=str(e))
             return False
-        self.ledger.append("cancel_all", ts=now, market=self.market, venue=self.venue.name, **data)
+        self.ledger.book_cancel_all(market=self.market, venue=self.venue.name,
+                                    requested_ts=requested_ts, ack_ts=self.clock(), **data)
         return True
 
     def _in_window(self, now: float) -> bool:

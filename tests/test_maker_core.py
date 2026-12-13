@@ -268,6 +268,19 @@ def test_failed_account_cancel_is_retried_next_step():
 BIG = {**CFG, "quote": {**CFG["quote"], "size_usd": 1500.0, "pos_cap_usd": 5000.0}}
 
 
+def test_account_cancel_uses_ack_clock_for_the_ledger_event():
+    w = World()
+    w.ondo.now = 30
+
+    async def cancel_all(market):
+        w.ondo.now = 32
+
+    w.ondo.cancel_all = cancel_all
+    asyncio.run(w.core._cancel_all(29, reason="window_close"))
+    event = w.ledger.events("cancel_all")[-1]
+    assert (event["requested_ts"], event["ack_ts"], event["ts"]) == (30, 32, 32)
+
+
 def unwinds(w):
     return [e for e in w.ledger.events("intent") if e.get("reduce_only")]
 

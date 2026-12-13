@@ -303,12 +303,14 @@ async def run_process(cfg: Dict[str, Any], cfg_hash: str, ondo: Venue, lighter: 
 async def _cancel_all(venue: Venue, market: str, ledger: Ledger,
                       clock: Callable[[], float], reason: str) -> None:
     """A stopped or degraded process must not leave quotes that nothing is hedging."""
+    requested_ts = clock()
     try:
         await venue.cancel_all(market)
     except Exception as exc:  # noqa: BLE001 - shutdown is best effort; the dead man backs it up
         log.warning("%s cancel_all failed (the dead-man switch still covers it): %s", reason, exc)
         return
-    ledger.append("cancel_all", ts=clock(), market=market, venue=venue.name, reason=reason)
+    ledger.book_cancel_all(market=market, venue=venue.name,
+                           requested_ts=requested_ts, ack_ts=clock(), reason=reason)
 
 
 def main(argv: Optional[List[str]] = None) -> int:

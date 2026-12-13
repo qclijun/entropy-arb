@@ -261,6 +261,15 @@ class OndoRest:
     async def positions(self) -> List[Dict[str, Any]]:
         return await self._request("GET", "/v1/perps/positions")
 
+    async def funding_fees(self, market: str, start_ms: int, end_ms: int,
+                           *, cursor: Optional[str] = None) -> Dict[str, Any]:
+        query = {"market": market, "startTime": str(start_ms), "endTime": str(end_ms),
+                 "limit": "1000"}
+        if cursor:
+            query["cursor"] = cursor
+        return await self._request("GET", "/v1/perps/funding_fees?" + urllib.parse.urlencode(query),
+                                   raw=True)
+
     async def balance(self) -> Dict[str, Any]:
         return await self._request("GET", "/v1/perps/balance")
 

@@ -42,6 +42,12 @@ class Ledger:
     def close(self) -> None:
         self._db.close()
 
+    def book_cancel_all(self, *, market: str, venue: str, requested_ts: float,
+                        ack_ts: float, **data: Any) -> None:
+        """Record receipt of a successful cancel-all response with its request time."""
+        self.append("cancel_all", ts=ack_ts, market=market, venue=venue,
+                    requested_ts=requested_ts, ack_ts=ack_ts, **data)
+
     def append(self, kind: str, *, ts: float, market: Optional[str] = None,
                venue: Optional[str] = None, coid: Optional[str] = None,
                fill_id: Optional[str] = None, **data: Any) -> bool:
