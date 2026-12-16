@@ -5,5 +5,6 @@ venues    public discovery + live books per venue
 store     the on-disk format shared by collector and backtest
 sim       spread-reversion replay (pure)
 quotes    quote-layer Parquet cache + pre-start center warmup
+dividend_events dividend event merge/visibility, leg rules, contract admission (ticket 02)
 backtest  shared single-pair and symbol-batch replay helpers
 """
