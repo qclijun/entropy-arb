@@ -48,9 +48,10 @@ class Tail:
     def read(self) -> list[Row]:
         try:
             with self.path.open("rb") as f:
-                ino = os.fstat(f.fileno()).st_ino
-                if ino != self.inode:
-                    self.inode, self.offset = ino, 0
+                stat = os.fstat(f.fileno())
+                if stat.st_ino != self.inode or stat.st_size < self.offset:
+                    # new inode, or same inode reused by a shorter replacement file
+                    self.inode, self.offset = stat.st_ino, 0
                 f.seek(self.offset)
                 data = f.read()
         except FileNotFoundError:

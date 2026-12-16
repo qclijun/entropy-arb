@@ -62,6 +62,17 @@ def test_tail_skips_torn_line_until_completed_and_follows_inode(tmp_path):
     assert [r[0] for r in tail.read()] == [40]
 
 
+def test_tail_resets_when_same_inode_file_shrinks_below_offset(tmp_path):
+    # Inode reuse after unlink/recreate can keep the old inode with a shorter file;
+    # write_text truncates in place (same inode), which reproduces that deterministically.
+    path = tmp_path / "m.csv"
+    path.write_text(store.HEADER + "10,1,1:1,2:1\n20,1,1:1,2:1\n")
+    tail = Tail(path)
+    assert [r[0] for r in tail.read()] == [10, 20]
+    path.write_text(store.HEADER + "40,1,1:1,2:1\n")
+    assert [r[0] for r in tail.read()] == [40]
+
+
 def test_rescan_waits_for_the_late_leg_and_stall(tmp_path):
     _manifest(tmp_path, D2, [HL, AR])
     for t in range(S2, S2 + 600, 10):
