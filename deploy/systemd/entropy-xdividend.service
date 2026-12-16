@@ -1,0 +1,23 @@
+[Unit]
+Description=entropy-arb dividend-arbitrage monitor — read-only scanner/alerts, never sends orders (example only)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/workspace/GitHub/entropy-arb
+# Ticket 06 example unit. It is provided as a file only: do not install/enable/start
+# it as part of the ticket. The monitor writes exclusively under its own --out
+# directory (JSONL + state.json + symbols.txt); to record books for the watched
+# symbols, run a SEPARATE xcollect with its own --out consuming symbols.txt:
+#   .venv/bin/python tools/xcollect.py --symbols logs/xdividend/symbols.txt \
+#       --venues hl,binance --record-venues hl,binance --out logs/xbooks-dividend
+ExecStart=%h/workspace/GitHub/entropy-arb/.venv/bin/python tools/xdividend.py --out logs/xdividend --venues hl,binance --symbols EWY
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=entropy-xdividend
+
+[Install]
+WantedBy=default.target
+# 安装（手动）: cp deploy/systemd/entropy-xdividend.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now entropy-xdividend

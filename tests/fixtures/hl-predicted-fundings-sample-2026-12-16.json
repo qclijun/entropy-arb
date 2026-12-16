@@ -1,0 +1,13 @@
+{
+  "_source": "POST https://api.hyperliquid.xyz/info {\"type\":\"predictedFundings\"} fetched live 2026-12-16; rows trimmed to the BTC row verbatim (235 rows total, EWY builder-dex coins absent from the main-dex list)",
+  "rows": [
+    [
+      "BTC",
+      [
+        ["BinPerp", {"fundingRate": "0.00002233", "nextFundingTime": 1797436800000, "fundingIntervalHours": 8}],
+        ["HlPerp", {"fundingRate": "0.0000092194", "nextFundingTime": 1797411600000, "fundingIntervalHours": 1}],
+        ["BybitPerp", {"fundingRate": "-0.00002261", "nextFundingTime": 1797436800000, "fundingIntervalHours": 8}]
+      ]
+    ]
+  ]
+}

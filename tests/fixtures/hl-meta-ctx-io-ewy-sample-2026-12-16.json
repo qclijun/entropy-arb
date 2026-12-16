@@ -1,0 +1,7 @@
+{
+  "_source": "POST https://api.hyperliquid.xyz/info {\"type\":\"metaAndAssetCtxs\",\"dex\":\"io\"} fetched live 2026-12-16; payload is [{\"universe\":[io:EWY entry]}, [io:EWY ctx]] trimmed to the single EWY entry verbatim",
+  "payload": [
+    {"universe": [{"name": "io:EWY", "szDecimals": 4, "maxLeverage": 25}]},
+    [{"funding": "0.0000095709", "openInterest": "13232.56", "prevDayPx": "120.49", "dayNtlVlm": "1833953.1903000001", "premium": "0.0008807126", "oraclePx": "120.13", "markPx": "120.2", "midPx": "120.225", "impactPxs": ["120.19", "120.2816"], "dayBaseVlm": "15330.11"}]
+  ]
+}
