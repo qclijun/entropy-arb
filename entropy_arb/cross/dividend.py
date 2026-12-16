@@ -116,7 +116,10 @@ class DividendView:
     quotes: tuple[LegQuote, ...] = ()
     scenarios: tuple[PairScenario, ...] = ()
     reference_prices: Mapping[str, float] = field(default_factory=dict)
-    gate_strategies: tuple[str, ...] = ("maker-spy",)
+    # Optional per-symbol receive seq for reference prices (review P2-4):
+    # a price whose seq is beyond the cursor is invisible (UNKNOWN allocation).
+    reference_price_seqs: Mapping[str, int] = field(default_factory=dict)
+    gate_strategies: tuple[str, ...] = ()   # caller-supplied (§3); empty = no gate windows
     recording_plan: Optional[RecordingPlan] = None
 
 
@@ -230,24 +233,37 @@ def _latest_scenario(view: DividendView, event_id: str, long_id: str,
     return max(cand, key=lambda s: s.received_seq)
 
 
+def _visible_admissions(view: DividendView) -> tuple[AdmissionEvidence, ...]:
+    return tuple(a for a in view.admissions if a.received_seq <= view.cursor_seq)
+
+
+def _visible_clocks(view: DividendView) -> tuple[LegClock, ...]:
+    return tuple(c for c in view.clocks if c.received_seq <= view.cursor_seq)
+
+
 def _latest_clock(view: DividendView, event_id: str,
                   market_id: str) -> Optional[LegClock]:
-    for c in view.clocks:
+    for c in _visible_clocks(view):
         if c.event_id == event_id and c.market_id == market_id:
             return c
     return None
 
 
-def _stage_and_amount(event: DividendEvent) -> tuple[str, Optional[float], Optional[int]]:
-    """(stage, per-share amount for cashflow, final-arrival ts or None)."""
+def _stage_and_amount(event: DividendEvent) -> tuple[str, Optional[float], Optional[int], tuple[tuple[str, Optional[float]], ...]]:
+    """(stage, total amount, final-arrival ts, per-kind amounts).
+
+    Per-kind amounts feed per-component-kind compensation downstream
+    (review P1-3): kinds are never collapsed before leg rules apply.
+    """
     if event.status == "CANCELLED" or not event.components:
-        return STAGE_OBSERVE, None, None
+        return STAGE_OBSERVE, None, None, ()
     by_kind: dict[str, list] = {}
     for c in event.components:
         by_kind.setdefault(c.kind, []).append(c)
     total = 0.0
     all_final = True
     final_ts: Optional[int] = None
+    kind_amounts: list[tuple[str, Optional[float]]] = []
     for kind in sorted(by_kind):
         states = by_kind[kind]
         if all(s.status == "CANCELLED" for s in states):
@@ -255,23 +271,27 @@ def _stage_and_amount(event: DividendEvent) -> tuple[str, Optional[float], Optio
         finals = [s for s in states if s.status == "FINAL" and s.point_amount is not None]
         zeros = [s for s in states if s.status == "ZERO_CONFIRMED"]
         if finals:
+            kind_amounts.append((kind, finals[0].point_amount))
             total += finals[0].point_amount  # type: ignore[operator]
             fin_ts = max(s.received_ts for s in states if s.status == "FINAL")
             final_ts = fin_ts if final_ts is None else max(final_ts, fin_ts)
             continue
         if zeros and len(zeros) == len(states):
+            kind_amounts.append((kind, 0.0))
             total += 0.0
             continue
         all_final = False
         lows = [s.amount_low for s in states if s.amount_low is not None]
         if not lows:
-            return (STAGE_ESTIMATE if not all_final else STAGE_FINAL), None, final_ts
+            kind_amounts.append((kind, None))
+            return (STAGE_ESTIMATE if not all_final else STAGE_FINAL), None, final_ts, tuple(kind_amounts)
+        kind_amounts.append((kind, min(lows)))
         total += min(lows)
     if all(s.status in ("FINAL", "ZERO_CONFIRMED", "CANCELLED") for s in event.components):
         all_final = True
     if event.status == "ZERO_CONFIRMED":
-        return STAGE_FINAL, 0.0, final_ts
-    return (STAGE_FINAL if all_final else STAGE_ESTIMATE), total, final_ts
+        return STAGE_FINAL, 0.0, final_ts, tuple(kind_amounts)
+    return (STAGE_FINAL if all_final else STAGE_ESTIMATE), total, final_ts, tuple(kind_amounts)
 
 
 def _deadline(view: DividendView, event: DividendEvent, long_id: str, short_id: str,
@@ -301,7 +321,7 @@ def _gate_windows(view: DividendView, events: Sequence[EventListRecord],
         if not rec.gate_applicable:
             continue
         event = merged.get(rec.event_id)
-        clocks = [c for c in view.clocks if c.event_id == rec.event_id]
+        clocks = [c for c in _visible_clocks(view) if c.event_id == rec.event_id]
         intervals = [w for c in clocks
                      for w in c.eligible + c.increase_banned + c.halted]
         if intervals:
@@ -353,9 +373,12 @@ def evaluate(now_ts: int, view: DividendView, cfg: Optional[DividendConfig] = No
     cursor = view.cursor_seq
     revisions = _visible_revisions(view, now_ts)
     rules = _visible_rules(view, now_ts)
-    events = event_list(revisions, rules, view.admissions, as_of_ts=now_ts,
+    admissions = _visible_admissions(view)
+    visible_prices = {k: v for k, v in view.reference_prices.items()
+                      if view.reference_price_seqs.get(k, 0) <= cursor}
+    events = event_list(revisions, rules, admissions, as_of_ts=now_ts,
                         up_to_seq=cursor, cfg=config,
-                        reference_prices=dict(view.reference_prices))
+                        reference_prices=visible_prices)
     merged = {e.event_id: e for e in merge_events(
         revisions, as_of_ts=now_ts, up_to_seq=cursor)}
 
@@ -363,8 +386,8 @@ def evaluate(now_ts: int, view: DividendView, cfg: Optional[DividendConfig] = No
     missing_markets: set[str] = set()
     for rec in events:
         event = merged[rec.event_id]
-        stage, amount, final_ts = _stage_and_amount(event)
-        pool = [a for a in view.admissions
+        stage, amount, final_ts, kind_amounts = _stage_and_amount(event)
+        pool = [a for a in admissions
                 if (a.security_id or "").strip().upper() == rec.security_id]
         for long_adm in pool:
             for short_adm in pool:
@@ -417,6 +440,9 @@ def evaluate(now_ts: int, view: DividendView, cfg: Optional[DividendConfig] = No
                         or cap.reason in ("DEPTH_UNKNOWN", None) and cap.matched_qty == 0.0)
                     if cap.touch_band_risk:
                         reasons.append("touch_band_risk")
+                    if cap.hl_fast_undeclared:
+                        reasons.extend(r for r in cap.reasons
+                                       if "hl_fast_levels_undeclared" in r)
 
                     breakdown: Optional[ScoreBreakdown] = None
                     if (long_rule is not None and short_rule is not None
@@ -437,6 +463,7 @@ def evaluate(now_ts: int, view: DividendView, cfg: Optional[DividendConfig] = No
                             short_exit_fee=scen.short_exit_fee,
                             other_incremental_costs=scen.other_incremental_costs,
                             distribution_amount_per_share=amount,
+                            component_amounts=kind_amounts,
                             long_rule=long_rule, short_rule=short_rule,
                             as_of_ts=now_ts,
                             long_specials=scen.long_specials,
@@ -557,7 +584,7 @@ def evaluate(now_ts: int, view: DividendView, cfg: Optional[DividendConfig] = No
 
 
 def pool_for(view: DividendView, rec: EventListRecord) -> tuple[AdmissionEvidence, ...]:
-    return tuple(a for a in view.admissions
+    return tuple(a for a in _visible_admissions(view)
                  if (a.security_id or "").strip().upper() == rec.security_id)
 
 
@@ -803,3 +830,38 @@ def replay_report(results: Sequence[EvaluationResult]) -> ReplaySummary:
         rejection_reasons=tuple(sorted(reasons.items())),
         undecidable_ts=tuple(undecidable), first_evaluation_ts=first_ts,
         lead_time_sec=lead)
+
+
+# --- human-readable summary (spec §1 面向人工的摘要) ----------------------------------
+
+def _fmt(value: Optional[float]) -> str:
+    return UNKNOWN if value is None else f"{value:.6g}"
+
+
+def format_human_summary(result: EvaluationResult) -> str:
+    """Pure one-line-per-score rendering of an evaluation for a human reader.
+
+    Each score leads with symbol, long/short venues, tier, matched quantity
+    and both leg notionals, base/stress yields, the effective deadline with
+    seconds left, and the top reasons — every machine record stays available
+    on the EvaluationResult itself. UNKNOWN yields/deadlines stay explicit.
+    """
+    lines = [f"evaluated_ts={result.evaluated_ts} cursor_seq={result.cursor_seq} "
+             f"config={result.config_version[:12]} health={result.health.status}"]
+    for s in result.scores:
+        cap = s.capacity
+        long_notional = (cap.matched_qty * cap.long_vwap
+                         if cap.long_vwap is not None else None)
+        short_notional = (cap.matched_qty * cap.short_vwap
+                          if cap.short_vwap is not None else None)
+        deadline_ts = s.deadline.effective_deadline_ts if s.deadline else None
+        top = ";".join(s.reasons[:3]) if s.reasons else "-"
+        lines.append(
+            f"{s.security_id} long={s.long_market_id} short={s.short_market_id} "
+            f"tier_usd={_fmt(s.tier_usd)} matched_qty={_fmt(cap.matched_qty)} "
+            f"long_notional={_fmt(long_notional)} short_notional={_fmt(short_notional)} "
+            f"base_yield={_fmt(s.base_yield)} stress_yield={_fmt(s.stress_yield)} "
+            f"effective_deadline={UNKNOWN if deadline_ts is None else deadline_ts} "
+            f"seconds_left={s.seconds_left} stage={s.stage} revision={s.revision_id} "
+            f"evidence={s.evidence_level} reasons={top}")
+    return "\n".join(lines) + "\n"

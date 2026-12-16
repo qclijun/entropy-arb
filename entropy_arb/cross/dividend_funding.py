@@ -100,46 +100,6 @@ class FundingPoint:
 
 
 @dataclass(frozen=True)
-class PredictedRate:
-    """Latest predicted funding for one leg: rate, next point, cadence, limits."""
-    venue: str
-    market_id: str
-    rate: Optional[float]
-    mark_price: Optional[float]
-    next_settlement_ts: Optional[int] = None
-    interval_sec: Optional[int] = None       # None = irregular; use settlement_ts
-    settlement_ts: tuple[int, ...] = ()      # explicit predicted points (variable freq)
-    currency: str = "USD"
-    fx_to_quote: Optional[float] = None
-    rate_limit: Optional[float] = None
-    source_ref: str = ""
-    observed_ts: Optional[int] = None
-
-
-def project_points(pred: PredictedRate, *, side: int, start_ts: int, end_ts: int,
-                   settlement_ids: Sequence[str] = ()) -> tuple[FundingPoint, ...]:
-    """Enumerate predicted REGULAR points in [start_ts, end_ts) for one leg."""
-    stamps: list[int] = [t for t in pred.settlement_ts if start_ts <= t < end_ts]
-    if not stamps and pred.next_settlement_ts is not None and pred.interval_sec:
-        t = pred.next_settlement_ts
-        if t < start_ts:  # advance whole intervals to the first in-window point
-            steps = -(-(start_ts - t) // pred.interval_sec)
-            t += steps * pred.interval_sec
-        while t < end_ts:
-            stamps.append(t)
-            t += pred.interval_sec
-    out = []
-    for i, ts in enumerate(sorted(set(stamps))):
-        out.append(FundingPoint(
-            venue=pred.venue, market_id=pred.market_id, settlement_ts=ts, side=side,
-            rate=pred.rate, mark_price=pred.mark_price, kind=KIND_REGULAR,
-            settlement_id=settlement_ids[i] if i < len(settlement_ids) else "",
-            currency=pred.currency, fx_to_quote=pred.fx_to_quote,
-            source_ref=pred.source_ref, rate_limit=pred.rate_limit))
-    return tuple(out)
-
-
-@dataclass(frozen=True)
 class SpecialFundingEntry:
     """One special-funding cash row for one leg; amount signed per share.
 
@@ -320,6 +280,10 @@ class RoundTripInputs:
     exit_evidence: Optional[ExitEvidence] = None
     tier_usd: Optional[float] = None
     matched_qty: Optional[float] = None
+    # Per-component-kind amounts ((kind, amount_per_share), ...). When given,
+    # net compensation is computed per kind (LegRule.component_kinds applies)
+    # and summed; empty keeps the legacy single-amount path.
+    component_amounts: tuple[tuple[str, Optional[float]], ...] = ()
     quote_currency: str = "USD"
     stress: StressAssumptions = StressAssumptions()
     margin_inputs: tuple[MarginPressureInput, ...] = ()
@@ -393,12 +357,30 @@ def round_trip_breakdown(inp: RoundTripInputs, *,
         open_spread = inp.short_entry_vwap - inp.long_entry_vwap \
             - inp.long_open_fee - inp.short_open_fee
 
-    rule_net = net_compensation(inp.long_rule, inp.short_rule,
-                                inp.distribution_amount_per_share,
-                                as_of_ts=inp.as_of_ts)
-    rule_amount = rule_net.amount if rule_net.known else None
-    if not rule_net.known:
-        reasons.append(f"net_compensation_unknown:{rule_net.reason}")
+    if inp.component_amounts:
+        # Per-kind leg rules first, then sum: a rule covering only some kinds
+        # leaves the other kinds UNKNOWN (blocking), never silently full-sum.
+        kind_total = 0.0
+        kind_unknowns: list[str] = []
+        for kind, kind_amount in inp.component_amounts:
+            part = net_compensation(inp.long_rule, inp.short_rule, kind_amount,
+                                    as_of_ts=inp.as_of_ts, component_kind=kind)
+            if part.known and part.amount is not None:
+                kind_total += part.amount
+            else:
+                kind_unknowns.append(part.reason)
+        if kind_unknowns:
+            rule_amount = None
+            reasons.append(f"net_compensation_unknown:{'+'.join(kind_unknowns)}")
+        else:
+            rule_amount = kind_total
+    else:
+        rule_net = net_compensation(inp.long_rule, inp.short_rule,
+                                    inp.distribution_amount_per_share,
+                                    as_of_ts=inp.as_of_ts)
+        rule_amount = rule_net.amount if rule_net.known else None
+        if not rule_net.known:
+            reasons.append(f"net_compensation_unknown:{rule_net.reason}")
     long_special = _special_net(inp.long_specials)
     short_special = _special_net(inp.short_specials)
     special_net: Optional[float] = None
@@ -476,6 +458,14 @@ def round_trip_breakdown(inp: RoundTripInputs, *,
                                       exit_ts, inp.delayed_exit_ts, inp.quote_currency)
         reasons.extend(f"delayed:{r}" for r in extra.reasons)
         add_scenario(SCENARIO_DELAYED_UNLOCK, extra.amount_per_share)
+    else:
+        # Spec §5: stress must cover delayed-unlock crossing the next funding
+        # point. Unquantified (delta=None) blocks combined stress/upgradeable
+        # via the all-deltas-known rule below — never silently omitted.
+        reasons.append("delayed_unlock_unknown:missing_delayed_exit_ts"
+                       if inp.delayed_exit_ts is None else
+                       "delayed_unlock_unknown:missing_expected_exit_ts")
+        add_scenario(SCENARIO_DELAYED_UNLOCK, None)
     add_scenario(SCENARIO_EXIT_WORSENING,
                  -s.exit_spread_worsening_per_share
                  if s.exit_spread_worsening_per_share is not None else None)

@@ -135,6 +135,7 @@ class LegClock:
     index_switch_ts: Optional[int] = None
     observed_unlock_ts: Optional[int] = None
     source_ref: str = ""
+    received_seq: int = 0   # cursor visibility (review P2-4); 0 = always visible
 
     def increase_allowed_at(self, ts: int) -> bool:
         return not any(w.contains(ts) for w in self.increase_banned + self.halted)
@@ -448,6 +449,27 @@ def subscription_refcount_at(plan: RecordingPlan, market_id: str, ts: int) -> in
     """Live needs for one market at `ts`; >0 until the LAST need ends."""
     return sum(1 for n in plan.needs
                if n.market_id == market_id and n.start_ts <= ts < n.end_ts)
+
+
+def recording_plan_symbols_text(plan: RecordingPlan,
+                                aliases: Optional[Mapping[str, str]] = None) -> str:
+    """Serialise a plan to the xcollect `--symbols` file format (spec §1/§3).
+
+    One canonical symbol per line (tools/xcollect.load_symbols-compatible:
+    uppercase names, `#` comments/blanks ignored by the loader). Canonical
+    names come from `symbols.canon` over each planned market's venue/base;
+    this is a pure serialisation — no service control, no live polling.
+    """
+    from entropy_arb.cross.symbols import canon
+    table = aliases or {}
+    names: set[str] = set()
+    market_ids = {n.market_id for n in plan.needs} | {s.market_id for s in plan.subscriptions}
+    for market_id in market_ids:
+        venue, dot, base = market_id.partition(".")
+        if not dot:
+            venue, base = "", market_id
+        names.add(canon(venue, base, dict(table)).upper())
+    return "\n".join(sorted(names)) + ("\n" if names else "")
 
 
 # --- versioned handoff acknowledgement --------------------------------------------

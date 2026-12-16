@@ -319,3 +319,24 @@ def test_t04_timeout_gap_when_unlock_never_observed():
         discovered_market_ids=("binance.EWY",), required_market_ids=("binance.EWY",),
         now_ts=now, cfg=cfg)
     assert [g for g in ok.gaps if g.kind == "TIMEOUT_UNLOCK"] == []
+
+
+# --- Review P2-7: recording plan -> xcollect --symbols text (spec §1/§3) -------
+
+def test_review_recording_plan_symbols_text_loadable_by_xcollect(tmp_path):
+    import sys as _sys
+    _sys.path.insert(0, "tools")
+    from xcollect import load_symbols  # noqa: E402
+    from entropy_arb.cross.dividend_recording import recording_plan_symbols_text
+    plan = build_recording_plan(
+        [req("binance.EWY", "binance", ts(2, 0, day=18)),
+         req("hl-io.EWY", "hl-io", ts(2, 0, day=18)),
+         req("hl-xyz.EWY", "hl-xyz", ts(2, 0, day=18)),
+         req("binance.SNDQ", "binance", ts(2, 0, day=18))],
+        discovered_market_ids=REQUIRED + ("binance.SNDQ",),
+        required_market_ids=REQUIRED, now_ts=ts(day=14))
+    text = recording_plan_symbols_text(plan)
+    assert text == "EWY\nSNDQ\n"  # one canonical symbol per line, deduped, sorted
+    p = tmp_path / "symbols.txt"
+    p.write_text(text)
+    assert load_symbols(p) == {"EWY", "SNDQ"}

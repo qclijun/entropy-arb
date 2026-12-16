@@ -203,3 +203,42 @@ def test_exit_walk_swaps_sides():
     assert w.passed is True
     assert w.long_vwap == 139.0   # long exits by selling into bids
     assert w.short_vwap == 130.0  # short exits by buying asks
+
+
+# --- Review P1-1: HL undeclared fast depth (spec §4) ---------------------------
+
+def test_review_hl_undeclared_fast_levels_capped_at_five_and_flagged():
+    # HL leg declares no fast_levels: deeper levels may be slow-stream, so
+    # confirmed capacity must stop at the first 5 levels and say so.
+    bids = [(129.0 - i, 2.0) for i in range(8)]  # 8 levels x 2 shares
+    short_q = quote(SHORT, bids, [(130.0, 10.0)])  # fast_levels=None
+    (c,) = caps(short_q=short_q, tiers=(5000.0,))
+    assert c.matched_qty == 10.0            # capped: 5 levels x 2, NOT 16
+    assert c.degraded_matched_qty == 16.0   # degraded estimate sees all levels
+    assert c.hl_fast_undeclared is True
+    assert any("hl_fast_levels_undeclared" in r for r in c.reasons)
+    assert c.passed is False and c.reason == "DEPTH_INSUFFICIENT"
+    # Within the first five levels a small tier still passes, still flagged.
+    (small,) = caps(short_q=short_q, tiers=(500.0,))
+    assert small.passed is True and small.hl_fast_undeclared is True
+    assert any("hl_fast_levels_undeclared" in r for r in small.reasons)
+
+
+def test_review_non_hl_undeclared_levels_unchanged_all_confirmed():
+    bids = [(129.0 - i, 2.0) for i in range(8)]
+    okx = "okx.EWY"
+    short_q = quote(okx, bids, [(130.0, 10.0)])  # fast_levels=None, non-HL
+    (c,) = caps(short_q=short_q, short_adm=evd(okx), tiers=(5000.0,))
+    assert c.matched_qty == 16.0   # single-stream book: every level confirmed
+    assert c.hl_fast_undeclared is False
+    assert not any("hl_fast_levels_undeclared" in r for r in c.reasons)
+
+
+def test_review_hl_undeclared_exit_walk_also_capped():
+    hl_long = quote(SHORT, [(129.0 - i, 2.0) for i in range(8)], [(130.0, 10.0)])
+    w = exit_walk(hl_long, deep_short(), evd(SHORT), evd(SHORT.replace("hl-io", "binance")),
+                  qty=15.0, evaluated_ts=2000, cfg=CFG, previous_seqs={})
+    # long exits into bids: only first 5 HL levels confirmed (10 shares)
+    assert w.matched_qty == 10.0 and w.passed is False
+    assert w.hl_fast_undeclared is True
+    assert any("hl_fast_levels_undeclared" in r for r in w.reasons)

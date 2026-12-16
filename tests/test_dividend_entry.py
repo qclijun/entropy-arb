@@ -91,7 +91,7 @@ def scenario(seq=4, **kw):
         event_id=EVENT_ID, long_market_id=LONG, short_market_id=SHORT,
         received_seq=seq, long_open_fee=0.01, short_open_fee=0.01,
         long_exit_fee=0.01, short_exit_fee=0.01, other_incremental_costs=0.0,
-        expected_exit_ts=9_000,
+        expected_exit_ts=9_000, delayed_exit_ts=9_500,
         exit_evidence=ExitEvidence(expected_exit_ts=9_000,
                                    basis="SAME_SCALE_EXIT_BOOK", reliable=True,
                                    source_ref="book:exit"),
@@ -393,3 +393,66 @@ def test_t11_future_quote_beyond_cursor_never_selected():
                                          short_quote(11, 1000))), CFG)
     fwd = [s for s in r.scores if s.long_market_id == LONG][0]
     assert fwd.received_seqs == (10, 11)  # seq 999 is beyond cursor 100
+
+
+# --- Review P2-4/P2-5: cursor discipline + caller-supplied gate strategies ----
+
+def test_review_gate_strategies_default_empty_caller_must_supply():
+    v = DividendView(cursor_seq=100, revisions=(revision(),),
+                     leg_rules=(rule(LONG, 2, "binance"), rule(SHORT, 3, "hl-io")),
+                     admissions=(admission(LONG), admission(SHORT)),
+                     clocks=(clock(LONG, "binance"), clock(SHORT, "hl-io")),
+                     quotes=(long_quote(10, 1000), short_quote(11, 1000)),
+                     scenarios=(scenario(),))
+    assert v.gate_strategies == ()
+    r = evaluate(1000, v, CFG)
+    assert r.gate_windows == ()  # no hardcoded protected strategy
+
+
+def test_review_future_admission_and_clock_beyond_cursor_invisible():
+    future_adm = AdmissionEvidence(
+        market_id="okx.EWY", security_id="EWY01", issuer="iShares",
+        share_class="common", leverage_direction="NONE", leverage_multiple=1.0,
+        split_version="v3", native_symbol="EWY", economic_multiplier=1.0,
+        qty_step=0.01, min_notional=5.0, verified_ts=50,
+        evidence_expires_ts=20_000, source_ref="spec:EWY", received_seq=9999)
+    # A future clock that would end eligibility at 900 (already past at eval)
+    # sits FIRST in the pool: if the cursor filter drops, the deadline dies.
+    future_clock = clock(LONG, "binance", end=900)
+    future_clock = dataclasses.replace(future_clock, received_seq=9999)
+    v = view(100, admissions=(admission(LONG), admission(SHORT), future_adm),
+             clocks=(future_clock, clock(LONG, "binance"), clock(SHORT, "hl-io")),
+             quotes=(long_quote(10, 1000), short_quote(11, 1000)))
+    r = evaluate(1000, v, CFG)
+    assert "okx.EWY" not in {s.long_market_id for s in r.scores}
+    assert "okx.EWY" not in {s.short_market_id for s in r.scores}
+    fwd = [s for s in r.scores if s.tier_usd == 500.0
+           and s.long_market_id == LONG and s.short_market_id == SHORT][0]
+    assert fwd.deadline is not None and fwd.deadline.openable is True
+
+
+def test_review_future_reference_price_beyond_cursor_is_unknown():
+    est = revision(status="ESTIMATED", amount=14.0)
+    base = dict(cursor_seq=100, revisions=(est,), gate_strategies=("maker-spy",))
+    hidden = DividendView(reference_prices={"EWY01": 100.0},
+                          reference_price_seqs={"EWY01": 9999}, **base)
+    assert evaluate(1000, hidden, CFG).events[0].allocation_pct is None
+    visible = DividendView(reference_prices={"EWY01": 100.0},
+                           reference_price_seqs={"EWY01": 5}, **base)
+    assert evaluate(1000, visible, CFG).events[0].allocation_pct == 14.0
+
+
+# --- Review P2-6: human-readable summary (spec §1) -----------------------------
+
+def test_review_human_summary_renders_top_score_fields():
+    from entropy_arb.cross.dividend import format_human_summary
+    r = evaluate(1000, step(1000, 1000, 10).view, CFG)
+    text = format_human_summary(r)
+    assert "EWY01" in text
+    assert LONG in text and SHORT in text
+    assert "matched_qty=" in text
+    assert "500" in text            # tier notional
+    assert "9000" in text           # seconds left to the 10000 deadline at t=1000
+    assert "base_yield=" in text and "stress_yield=" in text
+    assert "effective_deadline=" in text
+    assert "rev1" in text           # compensation/revision version traceability

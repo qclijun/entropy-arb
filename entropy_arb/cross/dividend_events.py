@@ -421,6 +421,7 @@ class AdmissionEvidence:
     verified_ts: Optional[int] = None
     evidence_expires_ts: Optional[int] = None
     source_ref: str = ""
+    received_seq: int = 0   # cursor visibility (review P2-4); 0 = always visible
 
 
 def admission_from_market(market: Market, *, security_id: Optional[str],
@@ -430,7 +431,8 @@ def admission_from_market(market: Market, *, security_id: Optional[str],
                           min_notional: Optional[float], verified_ts: Optional[int],
                           evidence_expires_ts: Optional[int] = None,
                           source_ref: str = "",
-                          economic_multiplier: Optional[float] = None) -> AdmissionEvidence:
+                          economic_multiplier: Optional[float] = None,
+                          received_seq: int = 0) -> AdmissionEvidence:
     """Build evidence from a discovered Market; multiplier defaults to Market.ct."""
     return AdmissionEvidence(
         market_id=market.id, native_symbol=market.base, security_id=security_id,
@@ -439,7 +441,8 @@ def admission_from_market(market: Market, *, security_id: Optional[str],
         split_version=split_version,
         economic_multiplier=market.ct if economic_multiplier is None else economic_multiplier,
         qty_step=qty_step, min_notional=min_notional, verified_ts=verified_ts,
-        evidence_expires_ts=evidence_expires_ts, source_ref=source_ref)
+        evidence_expires_ts=evidence_expires_ts, source_ref=source_ref,
+        received_seq=received_seq)
 
 
 @dataclass(frozen=True)
