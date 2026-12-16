@@ -1,6 +1,6 @@
 # 06 · xdividend 薄 CLI 与数据源适配器（可挂跑）
 
-**Status:** todo
+**Status:** done
 
 Status: ready-for-agent
 
@@ -36,3 +36,35 @@ Status: ready-for-agent
 - [ ] 重启恢复：`--out/state.json` 往返后连续性不丢；损坏状态文件 → 从头确认且告警，不崩溃。
 - [ ] 变异证明按 CODING_STANDARDS.md：每个新增门/不变量/adapter 契约一行变异打红并记录于本票 Answer。
 - [ ] `scripts/check.sh` 全绿，新模块（含 `tools/xdividend.py` 与 adapter 模块）进 mypy 枚举；运行证据（配置摘要、样本输入版本、测试结果、未覆盖项）存本图 `assets/`，EWY 仍只作时序/算术样例。
+
+## Answer
+
+Delivered on `feat/dividend-06-cli`: `tools/xdividend.py` thin read-only CLI
+(--once/--duration/--out, venue+symbol selection, cadence loop, per-tick
+JSONL + human summary, alert transitions once, state.json restore with
+corrupt-state restart, config digest on every record, recording plan →
+`symbols.txt` verified against `xcollect.load_symbols`, import-surface
+read-only test) and `entropy_arb/cross/dividend_sources.py` adapters
+(CalendarPoller 21d/rate-limit/backoff/expiry, Arcus→EventRevision,
+announcement→LegRule EXPLICIT_NONE-only-when-explicit, feeds→LegQuote with
+HL provenance fast_levels, HL/Binance predicted funding→FundingPoint with
+UNKNOWN fallback, settled special rows). Example systemd unit in
+`deploy/systemd/` (file only). Evidence:
+[../assets/t06-evidence.md](../assets/t06-evidence.md) incl. per-source
+honesty status (verified-live-shape / fixture-only / UNKNOWN-fallback).
+
+Mutation proofs (one line each, red then reverted; details in evidence):
+missing-coin HL rate None→0.0; HL ctx settlement reason dropped; HL
+provenance 5→None; absent compensation default→EXPLICIT_NONE; issuer
+reasons→(); special amount None→0.0; predicted→point rate None→0.0;
+poller rate-limit disabled; poller backoff now+backoff→now (single-point
+check is next_retry_ts equality — the 3600s rate limit also suppresses the
++30s retry, noted per CODING_STANDARDS); poller EXPIRED→OK; corrupt-state
+fresh-return→raise; adding `from entropy_arb.cross import execute`;
+symbols.txt write→""; --tiers ignored. All 14 went red with the expected
+assertions.
+
+Verification: `scripts/check.sh` exit 0 — 1051 passed, 4 skipped, mypy
+clean in 66 files. Live `--once` smoke discovered binance.EWY/hl-io.EWY/
+hl-xyz.EWY; live admissions/rules/scenarios remain unconfigured
+(UNKNOWN by design, visible in logs/records) — see evidence 未覆盖项.

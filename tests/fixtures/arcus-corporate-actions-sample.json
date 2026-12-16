@@ -1,0 +1,8 @@
+{
+  "_source": "Shape per entropy_arb/maker/corporate.py parse_actions (verified by tests/test_spy_corporate.py:74-86 against Arcus /v1/corporateActions/{market}); values constructed for EWY-USD fixture use, not a live capture (spy_recorded_responses.json arcus_corporate_actions is an empty list)",
+  "payload": {
+    "corporateActions": [
+      {"id": "CA-EWY-DIV", "marketDisplayName": "EWY-USD", "type": "CASH_DIVIDEND", "status": "ANNOUNCED", "version": 1, "exDate": "2026-12-24", "effectiveTime": "2026-12-16T00:00:00Z"}
+    ]
+  }
+}
