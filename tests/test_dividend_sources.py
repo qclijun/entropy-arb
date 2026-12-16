@@ -17,8 +17,14 @@ import pytest  # noqa: E402
 
 from entropy_arb.cross.dividend_books import LegQuote  # noqa: E402
 from entropy_arb.cross.dividend_events import leg_amount  # noqa: E402
-from entropy_arb.cross.dividend_funding import dedupe_special  # noqa: E402
-from entropy_arb.cross.dividend_recording import first_path_required_market_ids  # noqa: E402
+from entropy_arb.cross.dividend_funding import (  # noqa: E402
+    dedupe_special,
+    regular_funding_net,
+)
+from entropy_arb.cross.dividend_recording import (  # noqa: E402
+    check_required_markets,
+    first_path_required_market_ids,
+)
 from entropy_arb.cross.dividend_sources import (  # noqa: E402
     CalendarPoller,
     binance_predicted_funding,
@@ -27,12 +33,10 @@ from entropy_arb.cross.dividend_sources import (  # noqa: E402
     hl_predicted_funding,
     leg_quote_from_snapshot,
     leg_rule_from_announcement,
-    missing_required_markets,
     parse_arcus_actions,
     parse_issuer_calendar,
     provenance_fast_levels,
     special_entries_from_settled_rows,
-    within_calendar_window,
 )
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures")
@@ -76,6 +80,16 @@ def test_hl_ctx_funding_has_rate_and_mark_but_no_settlement_time():
     assert pred.mark_price == pytest.approx(120.2)
     assert pred.settlement_ts is None  # ctxs carries no nextFundingTime
     assert any("no_next_funding_time" in r for r in pred.reasons)
+    # Fix 3: no fabricated epoch-0 settlement; the UNKNOWN instant makes
+    # regular funding UNKNOWN (never a silent zero), reason on source_ref.
+    pt = funding_point_from_predicted(pred, venue="hl-io",
+                                      market_id="hl-io.EWY", side=-1)
+    assert pt.settlement_ts is None
+    assert pt.rate == pytest.approx(0.0000095709)
+    assert "hl_ctx_no_next_funding_time" in pt.source_ref
+    net = regular_funding_net((), (pt,), entry_ts=1000, exit_ts=2000)
+    assert net.amount_per_share is None
+    assert any("funding_unknown" in r for r in net.reasons)
 
 
 def test_binance_premium_index_parses_verified_shape():
@@ -152,16 +166,6 @@ def test_issuer_calendar_unverified_shape_is_explicit_unknown():
     assert any("unverified" in r.lower() or "UNKNOWN" in r for r in reasons)
 
 
-def test_within_21d_window():
-    now = int(dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc).timestamp())
-    near = dt.date(2026, 12, 24)
-    far = dt.date(2027, 3, 1)
-    past = dt.date(2026, 12, 1)
-    assert within_calendar_window(near, now) is True
-    assert within_calendar_window(far, now) is False
-    assert within_calendar_window(past, now) is False
-
-
 # --- announcements -> LegRule ---------------------------------------------------
 
 def _announcement(**kw):
@@ -192,6 +196,22 @@ def test_leg_rule_explicit_none_only_when_explicit():
     assert vague.compensation == "UNKNOWN"
 
 
+def test_leg_rule_partial_requires_fraction_in_open_unit_interval():
+    missing = leg_rule_from_announcement({"compensation": "PARTIAL"},
+                                         **_announcement())
+    assert missing.compensation == "UNKNOWN"
+    assert missing.compensation_fraction is None
+    out_of_range = leg_rule_from_announcement(
+        {"compensation": "PARTIAL", "compensation_fraction": 1.5},
+        **_announcement())
+    assert out_of_range.compensation == "UNKNOWN"
+    valid = leg_rule_from_announcement(
+        {"compensation": "PARTIAL", "compensation_fraction": 0.5},
+        **_announcement())
+    assert valid.compensation == "PARTIAL"
+    assert valid.compensation_fraction == pytest.approx(0.5)
+
+
 # --- settled special funding rows ------------------------------------------------
 
 def test_special_entries_need_id_and_dedupe_by_key():
@@ -211,10 +231,10 @@ def test_special_entries_need_id_and_dedupe_by_key():
 
 # --- required venues health ------------------------------------------------------
 
-def test_missing_required_markets_lists_hl_legs_when_cex_only():
+def test_check_required_markets_lists_hl_legs_when_cex_only():
     required = first_path_required_market_ids("EWY")
     assert set(required) == {"binance.EWY", "hl-io.EWY", "hl-xyz.EWY"}
-    assert missing_required_markets(("binance.EWY",), required) == (
+    assert check_required_markets(("binance.EWY",), required) == (
         "hl-io.EWY", "hl-xyz.EWY")
 
 
@@ -285,3 +305,71 @@ def test_poller_retains_far_events_beyond_21d_refresh():
     assert {r.revision_id for r in r1.revisions} == {"r-far", "r-near"}
     r2 = poller.refresh(now + 86400, next_seq=r1.next_seq)
     assert "r-far" in {r.revision_id for r in r2.revisions}  # far event retained
+
+
+# --- poller scheduling (review P2-4): poll after success, backoff after failure ---
+
+def test_poller_backoff_governs_immediately_after_failure_not_poll():
+    calls = {"n": 0}
+
+    def fetch():
+        calls["n"] += 1
+        raise RuntimeError("boom")
+
+    poller = CalendarPoller("fake-cal", fetch, lambda p: (),
+                            min_interval_sec=3600, max_age_sec=10**9,
+                            backoff_base_sec=60, backoff_max_sec=3600)
+    t0 = 1_700_000_000
+    r1 = poller.refresh(t0, next_seq=1)
+    assert calls["n"] == 1
+    assert r1.health.next_retry_ts == t0 + 60  # single-point backoff check
+    r2 = poller.refresh(t0 + 30, next_seq=1)  # inside backoff: no fetch
+    assert calls["n"] == 1
+    r3 = poller.refresh(t0 + 60, next_seq=1)  # backoff elapsed, poll NOT elapsed
+    assert calls["n"] == 2  # retry governed by backoff, not the 3600s poll gap
+    assert r3.health.next_retry_ts == t0 + 60 + 120  # exponential: 2nd failure
+    assert r3.health.consecutive_failures == 2
+
+
+def test_poller_poll_governs_after_success():
+    calls = {"n": 0}
+
+    def fetch():
+        calls["n"] += 1
+        return {"ok": True}
+
+    poller = CalendarPoller("fake-cal", fetch, lambda p: (),
+                            min_interval_sec=3600, max_age_sec=10**9,
+                            backoff_base_sec=60, backoff_max_sec=3600)
+    t0 = 1_700_000_000
+    poller.refresh(t0, next_seq=1)
+    assert calls["n"] == 1
+    poller.refresh(t0 + 3599, next_seq=1)  # inside poll gap: no fetch
+    assert calls["n"] == 1
+    poller.refresh(t0 + 3600, next_seq=1)  # poll gap elapsed: fetch again
+    assert calls["n"] == 2
+
+
+def test_poller_seq_monotonic_and_refetch_does_not_churn():
+    now = int(dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc).timestamp())
+    payloads = [
+        (_rev("r-a", dt.date(2026, 12, 24)),),
+        (_rev("r-a", dt.date(2026, 12, 24)), _rev("r-b", dt.date(2026, 12, 25))),
+        (_rev("r-a", dt.date(2026, 12, 24)), _rev("r-b", dt.date(2026, 12, 25))),
+    ]
+
+    def fetch():
+        return payloads.pop(0)
+
+    poller = CalendarPoller("fake-cal", fetch, lambda p: p,
+                            min_interval_sec=0, max_age_sec=10**9)
+    r1 = poller.refresh(now, next_seq=10)
+    assert [r.received_seq for r in r1.revisions] == [10]
+    assert r1.next_seq == 11
+    r2 = poller.refresh(now + 60, next_seq=r1.next_seq)
+    seqs = {r.revision_id: r.received_seq for r in r2.revisions}
+    assert seqs == {"r-a": 10, "r-b": 11}  # r-a not churned, r-b monotonic
+    assert r2.next_seq == 12
+    r3 = poller.refresh(now + 120, next_seq=r2.next_seq)
+    assert r3.next_seq == 12  # pure refetch: no seq consumed
+    assert [r.received_seq for r in r3.revisions] == [10, 11]

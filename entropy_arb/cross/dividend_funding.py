@@ -66,7 +66,7 @@ class FundingPoint:
     """
     venue: str
     market_id: str
-    settlement_ts: int
+    settlement_ts: Optional[int]  # None == UNKNOWN instant (never a fake 0)
     side: int                       # +1 long leg, -1 short leg
     rate: Optional[float]
     mark_price: Optional[float]
@@ -160,6 +160,11 @@ def _sum_points(points: Sequence[FundingPoint], quote_currency: str,
     total = 0.0
     reasons: list[str] = []
     for p in points:
+        if p.settlement_ts is None:
+            # Unknown instant cannot be placed in (or out of) the window:
+            # funding is UNKNOWN, never a silent zero / skipped point.
+            reasons.append(f"funding_unknown:{p.market_id}@UNKNOWN")
+            continue
         if not (lo <= p.settlement_ts < hi):
             continue
         cash = p.cash_per_share(quote_currency)

@@ -7,8 +7,10 @@ ticket 01-05 library (`evaluate` / `AlertTracker` / recording plan).
         --venues hl,binance --symbols EWY
 
 Each tick builds a DividendView (live: discovered hl+binance books via the
-venues feeds, Arcus calendar poller, best-effort predicted-funding probes;
-in tests: an injected provider), runs evaluate+alerts at the configured
+venues feeds, Arcus calendar poller, predicted funding per in-scope
+market via the dividend_sources adapters -> PairScenario funding points,
+unknown_leg_rule per in-scope event; in tests: an injected provider),
+runs evaluate+alerts at the configured
 cadence, appends one JSON record to <out>/dividend.jsonl, prints the
 human summary + any new alert transitions to stdout, refreshes
 <out>/symbols.txt from the recording plan (xcollect --symbols format;
@@ -18,9 +20,10 @@ alert state to <out>/state.json. Corrupt state restarts confirmation
 from scratch with a visible warning instead of crashing.
 
 Read-only boundary (spec §1): this module imports no order/execution
-path, sends nothing, and writes only under --out. Live admissions, leg
-rules and scenarios are not configured by default, so live scores stay
-UNKNOWN/degraded with reasons visible rather than fabricated.
+path, sends nothing, and writes only under --out. Live admissions, clocks,
+fees and exit evidence are not configured by default, so live scores stay
+UNKNOWN/degraded with reasons visible rather than fabricated; leg rules
+are explicit UNKNOWN and funding UNKNOWNs ride scenario source_refs.
 """
 from __future__ import annotations
 
@@ -41,24 +44,32 @@ from entropy_arb.cross.dividend import (  # noqa: E402
     AlertTransition,
     DividendView,
     EvaluationResult,
+    PairScenario,
     evaluate_with_alerts,
     format_human_summary,
+    make_key_state,
 )
 from entropy_arb.cross.dividend_events import DividendConfig  # noqa: E402
 from entropy_arb.cross.dividend_recording import (  # noqa: E402
+    RecordingConfig,
     build_recording_plan,
     first_path_required_market_ids,
     recording_plan_symbols_text,
 )
 from entropy_arb.cross.dividend_sources import (  # noqa: E402
     CalendarPoller,
+    PredictedFunding,
     binance_predicted_funding,
     fetch_binance_premium_index,
+    fetch_hl_meta_and_asset_ctxs,
     fetch_hl_predicted_fundings,
+    funding_point_from_predicted,
+    hl_ctx_predicted_funding,
     hl_predicted_funding,
     leg_quote_from_snapshot,
     parse_arcus_actions,
     provenance_fast_levels,
+    unknown_leg_rule,
 )
 
 ViewProvider = Callable[[int, int], DividendView]
@@ -91,6 +102,18 @@ def parse_args(argv: Optional[list] = None) -> argparse.Namespace:
                    help="minimum base round-trip yield to upgrade")
     p.add_argument("--tiers", default=None,
                    help="comma list of scan tier notionals in USD")
+    p.add_argument("--source-poll-sec", type=int, default=None,
+                   help="calendar source poll gap after success (default: DividendConfig.source_poll_sec)")
+    p.add_argument("--source-backoff-base-sec", type=int, default=None,
+                   help="first failure retry backoff (default: DividendConfig.source_backoff_base_sec)")
+    p.add_argument("--source-backoff-max-sec", type=int, default=None,
+                   help="maximum failure retry backoff (default: DividendConfig.source_backoff_max_sec)")
+    p.add_argument("--source-max-age-sec", type=int, default=None,
+                   help="cached source evidence expiry (default: DividendConfig.source_max_age_sec)")
+    p.add_argument("--pre-record-sec", type=int, default=None,
+                   help="recording lead before an event instant (default: RecordingConfig.pre_record_sec)")
+    p.add_argument("--unlock-timeout-sec", type=int, default=None,
+                   help="recording unlock timeout (default: RecordingConfig.unlock_timeout_sec)")
     return p.parse_args(argv)
 
 
@@ -109,22 +132,52 @@ def build_config(ns: argparse.Namespace) -> DividendConfig:
     if ns.tiers:
         changes["scan_tiers_usd"] = tuple(
             float(t) for t in ns.tiers.split(",") if t.strip())
+    if ns.source_poll_sec is not None:
+        changes["source_poll_sec"] = ns.source_poll_sec
+    if ns.source_backoff_base_sec is not None:
+        changes["source_backoff_base_sec"] = ns.source_backoff_base_sec
+    if ns.source_backoff_max_sec is not None:
+        changes["source_backoff_max_sec"] = ns.source_backoff_max_sec
+    if ns.source_max_age_sec is not None:
+        changes["source_max_age_sec"] = ns.source_max_age_sec
     if changes:
         cfg = dataclasses.replace(cfg, **changes)
     return cfg
 
 
+def build_recording_config(ns: argparse.Namespace) -> RecordingConfig:
+    """CLI args -> RecordingConfig; absent args keep the dataclass defaults."""
+    rcfg = RecordingConfig()
+    changes: dict[str, Any] = {}
+    if ns.pre_record_sec is not None:
+        changes["pre_record_sec"] = ns.pre_record_sec
+    if ns.unlock_timeout_sec is not None:
+        changes["unlock_timeout_sec"] = ns.unlock_timeout_sec
+    if changes:
+        rcfg = dataclasses.replace(rcfg, **changes)
+    return rcfg
+
+
 def startup_lines(ns: argparse.Namespace, cfg: DividendConfig) -> list:
+    rcfg = build_recording_config(ns)
     return [
         f"config_version={cfg.version}",
         f"config alert_cadence_sec={cfg.alert_cadence_sec} "
         f"alert_confirm_samples={cfg.alert_confirm_samples} "
         f"safety_margin_sec={cfg.safety_margin_sec} "
-        f"min_base_yield={cfg.min_base_yield} tiers_usd={list(cfg.scan_tiers_usd)}",
+        f"min_base_yield={cfg.min_base_yield} tiers_usd={list(cfg.scan_tiers_usd)} "
+        f"source_poll_sec={cfg.source_poll_sec} "
+        f"source_backoff_base_sec={cfg.source_backoff_base_sec} "
+        f"source_backoff_max_sec={cfg.source_backoff_max_sec} "
+        f"source_max_age_sec={cfg.source_max_age_sec} "
+        f"recording_pre_record_sec={rcfg.pre_record_sec} "
+        f"recording_unlock_timeout_sec={rcfg.unlock_timeout_sec} "
+        f"recording_config_version={rcfg.version}",
         f"mode={'once' if ns.once else 'loop'} duration={ns.duration} "
         f"out={ns.out} venues={ns.venues} symbols={ns.symbols or 'ALL'}",
-        "sources live_admissions/rules/scenarios=UNCONFIGURED "
-        "(UNKNOWN by design; see dividend_sources honesty notes)",
+        "sources live_admissions/clocks/fees/exit_evidence=UNCONFIGURED "
+        "(UNKNOWN by design; leg rules UNKNOWN, predicted funding via "
+        "dividend_sources adapters - see honesty notes)",
     ]
 
 
@@ -155,7 +208,7 @@ def _state_to_json(state: Any) -> dict:
 
 
 def _state_from_json(data: Any) -> Any:
-    from entropy_arb.cross.dividend import AlertState, _KeyState  # noqa: PLC0415
+    from entropy_arb.cross.dividend import AlertState  # noqa: PLC0415
     if not isinstance(data, dict) or not isinstance(data.get("entries"), list) \
             or not isinstance(data.get("seen_evals"), list):
         raise ValueError("state shape invalid")
@@ -168,7 +221,7 @@ def _state_from_json(data: Any) -> Any:
         fp = st_raw.get("fingerprint")
         fingerprint = (tuple(int(x) for x in fp[0]), fp[1]) if fp else None
         last_seqs = st_raw.get("last_seqs")
-        entries.append((key, _KeyState(
+        entries.append((key, make_key_state(
             count=int(st_raw["count"]),
             last_valid_ts=st_raw["last_valid_ts"],
             last_seqs=(tuple(int(x) for x in last_seqs[:2])  # type: ignore[arg-type]
@@ -188,12 +241,26 @@ def save_state(out_dir: Path, tracker: AlertTracker, cfg: DividendConfig) -> Non
 
 
 def load_tracker(out_dir: Path, cfg: DividendConfig, log: Callable[[str], None]) -> AlertTracker:
-    """Restore continuity from state.json; corrupt state -> fresh tracker."""
+    """Restore continuity from state.json; corrupt/config-changed -> fresh."""
     path = out_dir / STATE_NAME
     if not path.exists():
         return AlertTracker(cfg)
     try:
-        state = _state_from_json(json.loads(path.read_text()))
+        raw = json.loads(path.read_text())
+    except Exception as exc:  # corrupt/foreign state must never crash the monitor
+        log(f"WARN state_corrupt_restart_from_scratch path={path} error={exc!r} "
+            "(alert continuity re-confirms from zero samples)")
+        return AlertTracker(cfg)
+    # Continuity evidence recorded under a different config must not carry
+    # silently across the change (spec \u00a76): fresh tracker, visible warning.
+    stored_version = raw.get("config_version") if isinstance(raw, dict) else None
+    if stored_version != cfg.version:
+        log(f"WARN state_config_mismatch_restart_from_scratch path={path} "
+            f"stored_config_version={stored_version!r} current_config_version={cfg.version} "
+            "(alert continuity re-confirms from zero samples)")
+        return AlertTracker(cfg)
+    try:
+        state = _state_from_json(raw)
     except Exception as exc:  # corrupt/foreign state must never crash the monitor
         log(f"WARN state_corrupt_restart_from_scratch path={path} error={exc!r} "
             "(alert continuity re-confirms from zero samples)")
@@ -267,6 +334,17 @@ def emit_tick(now_ts: int, view: DividendView, cfg: DividendConfig,
     return result
 
 
+def duration_reached(start: float, now: float, duration: Optional[float],
+                     cadence_sec: float) -> bool:
+    """Shared --duration guard for both loops: stop once elapsed reaches the
+    limit, or when the next tick would start at/after it (never sleep into
+    a tick past the limit)."""
+    if duration is None:
+        return False
+    elapsed = now - start
+    return elapsed >= duration or elapsed + cadence_sec >= duration
+
+
 def run_loop(provider: ViewProvider, cfg: DividendConfig, tracker: AlertTracker,
              out_dir: Path, *, once: bool, duration: Optional[float],
              now_fn: Callable[[], float], sleep_fn: Callable[[float], None],
@@ -280,15 +358,171 @@ def run_loop(provider: ViewProvider, cfg: DividendConfig, tracker: AlertTracker,
         tick += 1
         if once:
             break
-        if duration is not None and now_fn() - start >= duration:
+        if duration_reached(start, now_fn(), duration, cfg.alert_cadence_sec):
             break
-        if duration is not None and now_fn() - start + cfg.alert_cadence_sec >= duration:
-            break  # next tick would start at/after the limit; don't sleep into it
         sleep_fn(float(cfg.alert_cadence_sec))
     return 0
 
 
 # --- live provider: explicit venues, feed snapshots, Arcus calendar -------------------
+
+# --- live tick builder: one testable seam for _live_main and the tests ------
+
+def required_markets_for(markets: Any, scoped_symbols: Optional[Any] = None) -> tuple:
+    """Required first-path markets for the in-scope bases.
+
+    With no explicit scope (--symbols empty, the default live path) the
+    bases come from discovery itself, so missing legs are reported on the
+    default run too instead of only when the operator scoped symbols.
+    """
+    bases = ({str(s).upper() for s in scoped_symbols} if scoped_symbols
+             else {m.base.upper() for m in markets})
+    required: set = set()
+    for base in bases:
+        required.update(first_path_required_market_ids(base))
+    return tuple(sorted(required))
+
+
+def _unknown_predicted(source_ref: str, reason: str) -> PredictedFunding:
+    return PredictedFunding(rate=None, mark_price=None, settlement_ts=None,
+                            source_ref=source_ref,
+                            reasons=(f"UNKNOWN:{reason}",))
+
+
+def build_live_view(*, now_ts: int, markets: Any, quotes: Any, revisions: Any,
+                    next_seq_box: list,
+                    binance_premium_fetcher: Optional[Callable] = None,
+                    hl_predicted_fetcher: Optional[Callable] = None,
+                    hl_ctx_fetcher: Optional[Callable] = None,
+                    recording_cfg: Optional[RecordingConfig] = None,
+                    recording_requests: Any = (),
+                    scoped_symbols: Optional[Any] = None,
+                    admissions: Any = (), clocks: Any = (),
+                    reference_prices: Optional[dict] = None,
+                    ) -> tuple:
+    """Build one live DividendView from discovered markets + injected fetchers.
+
+    Per in-scope market the predicted funding is fetched through the
+    dividend_sources adapters (Binance premiumIndex; HL predictedFundings
+    with HL ctxs fallback, builder-dex absence staying UNKNOWN with its
+    reason preserved) and turned into FundingPoints on each ordered pair's
+    PairScenario. Every in-scope event gets an explicit unknown_leg_rule
+    per market: live rules are UNKNOWN by design until a verified
+    announcement shape exists, never silently FULL/EXPLICIT_NONE.
+    Returns (view, sources) where sources records every fetch outcome
+    (rate/settlement/reasons) for the JSONL tick record. Fees, exit
+    evidence and the rest of each scenario stay UNKNOWN (None).
+    """
+    markets = list(markets)
+    discovered = tuple(sorted(m.id for m in markets))
+    required = required_markets_for(markets, scoped_symbols)
+    plan = build_recording_plan(tuple(recording_requests),
+                                discovered_market_ids=discovered,
+                                required_market_ids=required,
+                                now_ts=now_ts, cfg=recording_cfg)
+    sources: dict[str, Any] = {
+        "required_market_ids": list(required),
+        "missing_market_ids": list(plan.missing_market_ids),
+    }
+    pred_cache: dict[str, PredictedFunding] = {}
+
+    def predicted_for(market: Any) -> PredictedFunding:
+        if market.id in pred_cache:
+            return pred_cache[market.id]
+        venue = str(market.venue)
+        pred: Optional[PredictedFunding] = None
+        attempts: list[str] = []
+        try:
+            if venue == "binance":
+                if binance_premium_fetcher is None:
+                    pred = _unknown_predicted(
+                        f"binance:{market.id}", "fetcher_unconfigured")
+                else:
+                    pred = binance_predicted_funding(
+                        binance_premium_fetcher(f"{market.base}USDT"))
+            elif venue == "hl" or venue.startswith("hl-"):
+                dex = venue[3:] if venue.startswith("hl-") else ""
+                coin = f"{dex}:{market.base}" if dex else str(market.base)
+                pred_main: Optional[PredictedFunding] = None
+                pred_ctx: Optional[PredictedFunding] = None
+                if hl_predicted_fetcher is not None:
+                    pred_main = hl_predicted_funding(
+                        hl_predicted_fetcher(dex), coin)
+                    attempts.extend(pred_main.reasons)
+                if pred_main is None or pred_main.rate is None \
+                        or pred_main.settlement_ts is None:
+                    if hl_ctx_fetcher is not None:
+                        pred_ctx = hl_ctx_predicted_funding(
+                            hl_ctx_fetcher(dex), coin)
+                        attempts.extend(pred_ctx.reasons)
+                if pred_main is not None and pred_main.settlement_ts is not None:
+                    pred = pred_main
+                elif pred_ctx is not None and pred_ctx.rate is not None:
+                    pred = pred_ctx
+                elif pred_main is not None:
+                    pred = pred_main
+                elif pred_ctx is not None:
+                    pred = pred_ctx
+                else:
+                    pred = _unknown_predicted(
+                        f"hl:{market.id}", "fetcher_unconfigured")
+            else:
+                pred = _unknown_predicted(
+                    f"{venue}:{market.id}", "predicted_funding_unsupported_venue")
+        except Exception as exc:  # noqa: BLE001 - fetch failure stays visible UNKNOWN
+            pred = _unknown_predicted(f"{venue}:{market.id}",
+                                      f"fetch_error:{type(exc).__name__}:{exc}")
+        pred_cache[market.id] = pred
+        reasons = list(dict.fromkeys(list(pred.reasons) + attempts))
+        sources[f"funding:{market.id}"] = {
+            "rate": pred.rate, "mark_price": pred.mark_price,
+            "settlement_ts": pred.settlement_ts,
+            "source_ref": pred.source_ref, "reasons": reasons,
+        }
+        return pred
+
+    leg_rules: list = []
+    scenarios: list = []
+    for rev in revisions:
+        event_id = rev.event_id
+        sec_markets = [m for m in markets
+                       if m.base.upper() == rev.security_id.strip().upper()]
+        for m in sec_markets:
+            next_seq_box[0] += 1
+            leg_rules.append(unknown_leg_rule(
+                event_id=event_id, venue=str(m.venue), native_id=m.id,
+                received_ts=now_ts, received_seq=next_seq_box[0],
+                source_ref="live:unknown_leg_rule"))
+        for long_m in sec_markets:
+            for short_m in sec_markets:
+                if long_m.id == short_m.id:
+                    continue
+                long_pred = predicted_for(long_m)
+                short_pred = predicted_for(short_m)
+                long_pt = funding_point_from_predicted(
+                    long_pred, venue=str(long_m.venue),
+                    market_id=long_m.id, side=+1)
+                short_pt = funding_point_from_predicted(
+                    short_pred, venue=str(short_m.venue),
+                    market_id=short_m.id, side=-1)
+                next_seq_box[0] += 1
+                scenarios.append(PairScenario(
+                    event_id=event_id, long_market_id=long_m.id,
+                    short_market_id=short_m.id,
+                    received_seq=next_seq_box[0],
+                    long_funding_points=(long_pt,),
+                    short_funding_points=(short_pt,),
+                    source_ref=";".join(dict.fromkeys(
+                        [long_pt.source_ref, short_pt.source_ref]))))
+    view = DividendView(
+        cursor_seq=next_seq_box[0], revisions=tuple(revisions),
+        leg_rules=tuple(leg_rules), admissions=tuple(admissions),
+        clocks=tuple(clocks), quotes=tuple(quotes),
+        scenarios=tuple(scenarios),
+        reference_prices=reference_prices or {},
+        recording_plan=plan)
+    return view, sources
+
 
 async def _live_main(ns: argparse.Namespace, cfg: DividendConfig,
                      tracker: AlertTracker, out_dir: Path) -> int:
@@ -302,9 +536,7 @@ async def _live_main(ns: argparse.Namespace, cfg: DividendConfig,
     if symbols:
         markets = [m for m in markets if m.base.upper() in symbols]
     discovered = tuple(sorted(m.id for m in markets))
-    required: tuple = ()
-    for sym in (sorted(symbols) if symbols else []):
-        required = tuple(sorted(set(required) | set(first_path_required_market_ids(sym))))
+    required = required_markets_for(markets, symbols or None)
     feeds: Any = feeds_for(markets)
     pollers: dict[str, CalendarPoller] = {}
     for sym in sorted({m.base.upper() for m in markets}):
@@ -322,10 +554,15 @@ async def _live_main(ns: argparse.Namespace, cfg: DividendConfig,
                 body, market=market_name, security_id=sym, received_ts=0,
                 received_seq=0, source_ref=f"arcus:{market_name}")
 
-        pollers[sym] = CalendarPoller(f"arcus:{market_name}", fetch_arcus,
-                                      parse_arcus, min_interval_sec=3600)
+        pollers[sym] = CalendarPoller(
+            f"arcus:{market_name}", fetch_arcus, parse_arcus,
+            min_interval_sec=cfg.source_poll_sec,
+            max_age_sec=cfg.source_max_age_sec,
+            backoff_base_sec=cfg.source_backoff_base_sec,
+            backoff_max_sec=cfg.source_backoff_max_sec)
 
-    seq = [0]
+    next_seq_box = [0]
+    recording_cfg = build_recording_config(ns)
     tasks = [asyncio.create_task(f.run()) for f in dict.fromkeys(feeds.values())]
     print(f"live discovered={len(markets)} markets={list(discovered[:8])}"
           f"{'...' if len(discovered) > 8 else ''} required_missing="
@@ -339,9 +576,9 @@ async def _live_main(ns: argparse.Namespace, cfg: DividendConfig,
             for m in markets:
                 feed = feeds[m.id]
                 snap = feed.snapshot(m, time.time())
-                seq[0] += 1
+                next_seq_box[0] += 1
                 q = leg_quote_from_snapshot(
-                    m.id, snap, received_seq=seq[0],
+                    m.id, snap, received_seq=next_seq_box[0],
                     received_ts_ms=int(time.time() * 1000),
                     fast_levels=provenance_fast_levels(feed))
                 if q is not None:
@@ -349,42 +586,27 @@ async def _live_main(ns: argparse.Namespace, cfg: DividendConfig,
             revisions: tuple = ()
             sources: dict[str, Any] = {}
             for sym, poller in pollers.items():
-                polled = poller.refresh(now_ts, next_seq=seq[0] + 1)
-                seq[0] = polled.next_seq
+                polled = poller.refresh(now_ts, next_seq=next_seq_box[0] + 1)
+                next_seq_box[0] = polled.next_seq
                 revisions = revisions + polled.revisions
                 sources[poller.health(now_ts).name] = dataclasses.asdict(
                     poller.health(now_ts))
-            # Best-effort predicted-funding probes (recorded, never blocking
-            # the tick; UNKNOWN reasons stay visible in the JSONL record).
-            try:
-                hl_rows = fetch_hl_predicted_fundings()
-                probe = hl_predicted_funding(hl_rows, "BTC")
-                sources["hl:predictedFundings:probe"] = {
-                    "rate": probe.rate, "reasons": list(probe.reasons)}
-            except Exception as exc:  # noqa: BLE001 - probe only
-                sources["hl:predictedFundings:probe"] = {"error": repr(exc)}
-            for m in markets:
-                if m.venue == "binance":
-                    try:
-                        pred = binance_predicted_funding(
-                            fetch_binance_premium_index(f"{m.base}USDT"))
-                        sources[f"binance:{m.id}"] = {
-                            "rate": pred.rate, "reasons": list(pred.reasons)}
-                    except Exception as exc:  # noqa: BLE001 - probe only
-                        sources[f"binance:{m.id}"] = {"error": repr(exc)}
-            plan = build_recording_plan((), discovered_market_ids=discovered,
-                                        required_market_ids=required,
-                                        now_ts=now_ts)
-            view = DividendView(cursor_seq=seq[0], revisions=revisions,
-                                quotes=tuple(quotes), recording_plan=plan)
+            view, funding_sources = build_live_view(
+                now_ts=now_ts, markets=markets, quotes=quotes,
+                revisions=revisions, next_seq_box=next_seq_box,
+                binance_premium_fetcher=fetch_binance_premium_index,
+                hl_predicted_fetcher=fetch_hl_predicted_fundings,
+                hl_ctx_fetcher=fetch_hl_meta_and_asset_ctxs,
+                recording_cfg=recording_cfg,
+                scoped_symbols=symbols or None)
+            sources.update(funding_sources)
             emit_tick(now_ts, view, cfg, tracker, out_dir, extra=sources)
             tick += 1
             if ns.once:
                 break
-            if ns.duration is not None and time.time() - start >= ns.duration:
+            if duration_reached(start, time.time(), ns.duration,
+                                cfg.alert_cadence_sec):
                 break
-            if ns.duration is not None and time.time() - start + cfg.alert_cadence_sec >= ns.duration:
-                break  # next tick would start at/after the limit; don't sleep into it
             await asyncio.sleep(float(cfg.alert_cadence_sec))
     finally:
         for task in tasks:

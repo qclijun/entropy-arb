@@ -414,3 +414,281 @@ def test_live_once_smoke_discovers_required_path(tmp_path):
     rec = read_jsonl(tmp_path)[0]
     assert rec["config_version"]
     assert (tmp_path / "symbols.txt").exists()
+
+
+# --- review fixes: default-path required markets + live builder seam ---------------
+
+FIXDIR = os.path.join(os.path.dirname(__file__), "fixtures")
+
+
+def load_fixture(name):
+    with open(os.path.join(FIXDIR, name)) as f:
+        return json.load(f)
+
+
+def _fixture_fetchers(calls=None):
+    def binance_fetch(symbol):
+        if calls is not None:
+            calls.append(("binance", symbol))
+        return load_fixture(
+            "binance-premium-index-ewyusdt-sample-2026-12-16.json")["payload"]
+
+    def hl_pred_fetch(dex):
+        if calls is not None:
+            calls.append(("hl_pred", dex))
+        return load_fixture(
+            "hl-predicted-fundings-sample-2026-12-16.json")["rows"]
+
+    def hl_ctx_fetch(dex):
+        if calls is not None:
+            calls.append(("hl_ctx", dex))
+        return load_fixture(
+            "hl-meta-ctx-io-ewy-sample-2026-12-16.json")["payload"]
+
+    return binance_fetch, hl_pred_fetch, hl_ctx_fetch
+
+
+def _ewy_markets():
+    from entropy_arb.cross.symbols import Market
+    return [Market(venue="binance", base="EWY", native="EWYUSDT"),
+            Market(venue="hl-io", base="EWY", native="io:EWY")]
+
+
+def test_default_path_without_symbols_reports_missing_hl_legs(tmp_path, capsys):
+    # Fix 1: no --symbols on the command line; fake discovery has only the
+    # Binance leg, so required markets derive from the discovered base and
+    # the health/coverage gaps must name the missing HL legs.
+    now = ts((0, 10, 0))
+    deadline = ts((0, 30, 0))
+    captured = {}
+
+    def provider(now_ts, tick):
+        calls = []
+        binance_fetch, hl_pred_fetch, hl_ctx_fetch = _fixture_fetchers(calls)
+        view, sources = xdividend.build_live_view(
+            now_ts=now_ts, markets=_ewy_markets()[:1],  # binance leg only
+            quotes=(quote(LONG, 10, now_ts),),
+            revisions=(final_revision(now_ts - 100),),
+            next_seq_box=[100],
+            binance_premium_fetcher=binance_fetch,
+            hl_predicted_fetcher=hl_pred_fetch,
+            hl_ctx_fetcher=hl_ctx_fetch,
+            admissions=(admission(LONG), admission(SHORT)))
+        captured["view"] = view
+        captured["sources"] = sources
+        captured["calls"] = calls
+        return view
+
+    rc = xdividend.main(["--once", "--out", str(tmp_path), "--tiers", "500"],
+                        provider=provider, now_fn=lambda: float(now),
+                        sleep_fn=lambda s: None)
+    assert rc == 0  # note: no --symbols passed anywhere above
+    rec = read_jsonl(tmp_path)[0]
+    assert set(rec["health"]["missing_market_ids"]) >= {"hl-io.EWY", "hl-xyz.EWY"}
+    gap_markets = {g["market_id"] for g in rec["health"]["gaps"]}
+    assert {"hl-io.EWY", "hl-xyz.EWY"} <= gap_markets
+    assert set(captured["sources"]["missing_market_ids"]) >= {
+        "hl-io.EWY", "hl-xyz.EWY"}
+    assert captured["view"].recording_plan.required_market_ids == (
+        "binance.EWY", "hl-io.EWY", "hl-xyz.EWY")
+
+
+def test_adapter_builder_view_evaluate_chain_missing_funding_blocks(tmp_path, capsys):
+    # Fix 2: fixture payloads -> adapters -> build_live_view -> DividendView
+    # -> evaluate (through the CLI --once seam). HL builder-dex predicted
+    # funding is absent (UNKNOWN) and the HL ctx carries no settlement
+    # instant, so the short leg's funding stays UNKNOWN and blocks upgrade.
+    # No hand-made FundingPoint is injected anywhere.
+    now = ts((0, 10, 0))
+    deadline = ts((0, 30, 0))
+    captured = {}
+
+    def provider(now_ts, tick):
+        calls = []
+        binance_fetch, hl_pred_fetch, hl_ctx_fetch = _fixture_fetchers(calls)
+        view, sources = xdividend.build_live_view(
+            now_ts=now_ts, markets=_ewy_markets(),
+            quotes=(quote(LONG, 10, now_ts), quote(SHORT, 11, now_ts)),
+            revisions=(final_revision(now_ts - 100),),
+            next_seq_box=[100],
+            binance_premium_fetcher=binance_fetch,
+            hl_predicted_fetcher=hl_pred_fetch,
+            hl_ctx_fetcher=hl_ctx_fetch,
+            admissions=(admission(LONG), admission(SHORT)),
+            clocks=(clock(LONG, "binance", deadline),
+                    clock(SHORT, "hl-io", deadline)))
+        captured["view"] = view
+        captured["sources"] = sources
+        captured["calls"] = calls
+        return view
+
+    rc = xdividend.main(["--once", "--out", str(tmp_path), "--tiers", "500"],
+                        provider=provider, now_fn=lambda: float(now),
+                        sleep_fn=lambda s: None)
+    assert rc == 0
+    # Symbol-from-scope regression: fetchers were asked for EWY markets in
+    # scope (EWYUSDT / dex io), never a hard-coded BTC probe.
+    assert ("binance", "EWYUSDT") in captured["calls"]
+    assert ("hl_ctx", "io") in captured["calls"]
+    assert not any(v == "BTC" for _k, v in captured["calls"])
+    view = captured["view"]
+    # Live leg rules are explicit UNKNOWN, never filled in.
+    assert view.leg_rules and all(r.compensation == "UNKNOWN"
+                                  for r in view.leg_rules)
+    # Funding wiring: Binance point carries the fixture rate with the
+    # verified ms->s settlement; the HL point has the ctx rate but an
+    # UNKNOWN settlement instant (None, never epoch 0).
+    scen = next(s for s in view.scenarios
+                if s.long_market_id == LONG and s.short_market_id == SHORT)
+    long_pt = scen.long_funding_points[0]
+    short_pt = scen.short_funding_points[0]
+    assert long_pt.rate == pytest.approx(0.00002246)
+    assert long_pt.settlement_ts == 1797436800  # 1797436800000 ms -> s
+    assert short_pt.rate == pytest.approx(0.0000095709)
+    assert short_pt.settlement_ts is None
+    assert "UNKNOWN" in short_pt.source_ref
+    hl_src = captured["sources"]["funding:hl-io.EWY"]
+    assert any("UNKNOWN" in r for r in hl_src["reasons"])
+    rec = read_jsonl(tmp_path)[0]
+    score = next(s for s in rec["scores"]
+                 if s["long_market_id"] == LONG and s["short_market_id"] == SHORT)
+    assert score["eligible"] is False  # UNKNOWN funding blocks upgrade
+    assert score["regular_funding_net"] is None  # never a silent zero
+    assert any("funding_unknown" in r for r in score["reasons"])
+
+
+# --- review fixes: state config-version, CLI field mapping, runtime read-only ------
+
+def test_config_change_state_restore_starts_fresh_with_warning(tmp_path, capsys):
+    t0 = ts((0, 10, 0))
+    deadline = ts((0, 30, 0))
+    views = [make_view(t0 + 10 * i, 10 + 2 * i, deadline=deadline,
+                       arrival=t0 - 100) for i in range(3)]
+    clock = FakeClock(t0)
+    xdividend.main(["--duration", "15", "--out", str(tmp_path), "--tiers", "500"],
+                   provider=SeqProvider(views[:2]), now_fn=clock.time,
+                   sleep_fn=clock.sleep)
+    capsys.readouterr()
+    # Same out dir, different config digest (--tiers 2000): continuity must
+    # NOT carry silently across the change; the 3rd sample alone cannot alert.
+    rc = xdividend.main(["--once", "--out", str(tmp_path), "--tiers", "2000"],
+                        provider=SeqProvider([views[2]]),
+                        now_fn=lambda: float(t0 + 20), sleep_fn=lambda s: None)
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "state_config_mismatch" in out
+    assert "ALERT FINAL_OPPORTUNITY" not in out
+
+
+def test_state_json_round_trip_preserves_every_field_group(tmp_path, capsys):
+    t0 = ts((0, 10, 0))
+    deadline = ts((0, 30, 0))
+    views = [make_view(t0 + 10 * i, 10 + 2 * i, deadline=deadline,
+                       arrival=t0 - 100) for i in range(3)]
+    fclock = FakeClock(t0)
+    xdividend.main(["--duration", "25", "--out", str(tmp_path), "--tiers", "500"],
+                   provider=SeqProvider(views), now_fn=fclock.time,
+                   sleep_fn=fclock.sleep)
+    capsys.readouterr()
+    cfg = xdividend.build_config(xdividend.parse_args(
+        ["--out", str(tmp_path), "--tiers", "500"]))
+    tracker = xdividend.load_tracker(tmp_path, cfg, print)
+    snap = tracker.snapshot()
+    assert len(snap.seen_evals) == 3
+    entries = dict(snap.entries)
+    st = entries[(EVENT_ID, "rev1", LONG, SHORT, 500.0)]
+    assert st.count == 3
+    assert st.last_valid_ts == t0 + 20
+    assert st.last_seqs == (14, 15)
+    assert st.fingerprint is not None
+    assert st.alerted_final is True
+    assert st.alerted_estimate is False
+
+
+def test_each_cli_flag_maps_onto_its_config_field(tmp_path):
+    defaults = DividendConfig()
+    cases = [
+        (["--cadence", "5"], "alert_cadence_sec", 5),
+        (["--confirm-samples", "7"], "alert_confirm_samples", 7),
+        (["--safety-margin", "60"], "safety_margin_sec", 60),
+        (["--min-base-yield", "0.03"], "min_base_yield", pytest.approx(0.03)),
+        (["--tiers", "500,2000"], "scan_tiers_usd", (500.0, 2000.0)),
+        (["--source-poll-sec", "120"], "source_poll_sec", 120),
+        (["--source-backoff-base-sec", "30"], "source_backoff_base_sec", 30),
+        (["--source-backoff-max-sec", "600"], "source_backoff_max_sec", 600),
+        (["--source-max-age-sec", "86400"], "source_max_age_sec", 86400),
+    ]
+    for args, field, expected in cases:
+        cfg = xdividend.build_config(xdividend.parse_args(
+            ["--out", str(tmp_path)] + args))
+        assert getattr(cfg, field) == expected, field
+        assert cfg.digest() != defaults.digest(), field
+
+
+def test_recording_config_flags_change_plan_and_digest(tmp_path):
+    from entropy_arb.cross.dividend_recording import RecordingConfig
+    assert xdividend.build_recording_config(
+        xdividend.parse_args(["--out", str(tmp_path)])) == RecordingConfig()
+    custom = xdividend.build_recording_config(xdividend.parse_args(
+        ["--out", str(tmp_path), "--pre-record-sec", "3600",
+         "--unlock-timeout-sec", "120"]))
+    assert custom.pre_record_sec == 3600 and custom.unlock_timeout_sec == 120
+    assert custom.digest() != RecordingConfig().digest()
+    # And the CLI plan building actually consumes it: plan version/config differ.
+    now = ts((0, 10, 0))
+    binance_fetch, hl_pred_fetch, hl_ctx_fetch = _fixture_fetchers()
+    plan_versions = []
+    for rcfg in (RecordingConfig(), custom):
+        view, _src = xdividend.build_live_view(
+            now_ts=now, markets=_ewy_markets(), quotes=(),
+            revisions=(), next_seq_box=[0],
+            binance_premium_fetcher=binance_fetch,
+            hl_predicted_fetcher=hl_pred_fetch, hl_ctx_fetcher=hl_ctx_fetch,
+            recording_cfg=rcfg)
+        plan_versions.append((view.recording_plan.version,
+                              view.recording_plan.config_version))
+    assert plan_versions[0] != plan_versions[1]
+    assert plan_versions[1][1] == custom.version
+
+
+def _ast_imported_names(path):
+    tree = ast.parse(open(path).read())
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module)
+            imported.update(f"{node.module}.{a.name}" for a in node.names)
+    return imported
+
+
+def test_cli_and_sources_import_surfaces_have_no_order_path():
+    base = os.path.join(os.path.dirname(__file__), "..")
+    for rel in ("tools/xdividend.py", "entropy_arb/cross/dividend_sources.py"):
+        path = os.path.join(base, rel)
+        joined = " ".join(sorted(_ast_imported_names(path)))
+        assert "execute" not in joined, rel
+        src = open(path).read()
+        for forbidden in ("cross.execute", "place_order", "systemctl",
+                          "subprocess", "os.system"):
+            assert forbidden not in src, (rel, forbidden)
+
+
+def test_once_run_imports_no_execution_module_at_runtime(tmp_path, capsys):
+    # Drop any execution module an earlier test may have loaded, then prove
+    # the CLI --once path itself does not (re)import it.
+    for name in [k for k in sys.modules
+                 if k == "entropy_arb.cross.execute"
+                 or k.startswith("entropy_arb.cross.execute.")]:
+        del sys.modules[name]
+    now = ts((0, 10, 0))
+    view = make_view(now, 10, deadline=ts((0, 30, 0)), arrival=now - 100)
+    rc = xdividend.main(["--once", "--out", str(tmp_path), "--tiers", "500"],
+                        provider=SeqProvider([view]),
+                        now_fn=lambda: float(now), sleep_fn=lambda s: None)
+    assert rc == 0
+    leaked = [k for k in sys.modules
+              if k == "entropy_arb.cross.execute"
+              or k.startswith("entropy_arb.cross.execute.")]
+    assert leaked == []
