@@ -4,7 +4,7 @@
 
 Status: ready-for-agent
 
-**Blocked by:** None
+**Blocked by:** 02, 03, 04, 05（伞票：子票全部完成后关闭）
 
 ## 规格
 
