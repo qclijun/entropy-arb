@@ -10,5 +10,6 @@ dividend_recording per-leg clocks, effective deadlines, recording plan handoff (
 dividend_books tiered matchable capacity / VWAP walks (ticket 04)
 dividend_funding round-trip cashflows, funding points, stress scenarios (ticket 04)
 dividend unified read-only entry, alert continuity, no-open gate output, replay (ticket 05)
+dividend_sources read-only source adapters: calendar poller, feeds, predicted funding (ticket 06)
 backtest  shared single-pair and symbol-batch replay helpers
 """

@@ -1,0 +1,4 @@
+{
+  "_source": "GET https://fapi.binance.com/fapi/v1/premiumIndex?symbol=EWYUSDT fetched live 2026-12-16, payload verbatim",
+  "payload": {"symbol": "EWYUSDT", "markPrice": "120.33000000", "indexPrice": "120.28224627", "estimatedSettlePrice": "120.28729718", "lastFundingRate": "0.00002246", "interestRate": "0.00000000", "nextFundingTime": 1797436800000, "time": 1797413575204}
+}
