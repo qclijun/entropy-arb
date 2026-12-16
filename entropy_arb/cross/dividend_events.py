@@ -69,6 +69,11 @@ class DividendConfig:
     max_quote_age_ms: int = 1000
     max_leg_skew_ms: int = 1000
     min_base_yield: float = 0.025     # research threshold (spec \u00a76); 05 owns alerting
+    # Ticket 05 (entry/alerts) knobs, same versioned-config regime.
+    alert_cadence_sec: int = 10       # expected scoring cadence
+    alert_confirm_samples: int = 3    # consecutive valid samples to upgrade
+    safety_margin_sec: int = 0        # subtracted from the original deadline
+    min_stress_per_share: float = 0.0  # combined stress must exceed this (>0 default)
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.priority_floor_pct) or self.priority_floor_pct < 0:
@@ -81,6 +86,12 @@ class DividendConfig:
             raise ValueError("quote age/skew limits must be >= 0")
         if not math.isfinite(self.min_base_yield) or self.min_base_yield < 0:
             raise ValueError(f"bad min_base_yield {self.min_base_yield!r}")
+        if self.alert_cadence_sec <= 0 or self.alert_confirm_samples <= 0:
+            raise ValueError("alert cadence/samples must be > 0")
+        if self.safety_margin_sec < 0:
+            raise ValueError("safety_margin_sec must be >= 0")
+        if not math.isfinite(self.min_stress_per_share):
+            raise ValueError(f"bad min_stress_per_share {self.min_stress_per_share!r}")
 
     def digest(self) -> str:
         canonical = json.dumps(asdict(self), sort_keys=True)
