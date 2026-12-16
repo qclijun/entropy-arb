@@ -1,0 +1,27 @@
+# EWY 型跨场所分红套利扫描器
+
+## Notes
+
+本图为本地执行图。正式规格与工单分开维护，交易口径以[规格正文](../../docs/strategies/dividend-arbitrage-scanner-spec.md)为准。工单记录完成度与验收证据。
+
+- 本地研究材料（另存） · 设计稿 `docs/research/dividend-arbitrage-scanner-design-2026-12-16.md` · EWY 复盘 `docs/research/ewy-dividend-arbitrage-20261215.md` · 排期样例 `docs/research/tradfi-perp-dividend-watch-2026-12-15.md`
+- 本地审核证据（另存） · 独立审核 `.scratch/dividend-scanner-review/assets/review.md` · 样本及输入哈希 `.scratch/dividend-scanner-review/assets/results.txt` · 复核脚本 `.scratch/dividend-scanner-review/assets/check.py`
+- [领域术语](../../GLOSSARY.md) · [ADR 0001](../../docs/adr/0001-cross-spread-viz-architecture.md)
+
+## Tickets
+
+- [01 · EWY 型分红套利扫描器规格与验收](issues/01-dividend-arbitrage-scanner.md)
+
+## Decisions so far
+
+- 2026-12-16 用户确认实时与回放用统一只读入口验收。以相同事件版本、规则、盘口和资金费核对录制名单、评分、告警和禁开结果。
+- 日历、录制、机会资格分开。每腿独立维护规则与时间，按同底层数量计算完整往返净收益。EWY 仅验证时序、单腿深度与算术。
+- [01](issues/01-dividend-arbitrage-scanner.md) 已发布规格，执行待办。后续证据放入本图 assets 目录。
+
+## Not yet specified
+
+各来源的实际抓取频率、可用额度、延迟预算、压力幅度与正式告警阈值需在独立事件验证前配置并冻结。不得把研究参数当作实盘设置。
+
+## Out of scope
+
+自动交易、生产部署、改动运行中的采集服务、现货执行及账户税务认定。
