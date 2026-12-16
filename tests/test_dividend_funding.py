@@ -68,7 +68,7 @@ def inputs(**kw):
         short_specials=(),
         long_funding_points=(cash_point("binance", "binance.EWY", +1, 0.02777),),
         short_funding_points=(cash_point("hl-io", "hl-io.EWY", -1, -0.695, settlement_id="reg-2"),),
-        entry_ts=ENTRY, expected_exit_ts=EXIT,
+        entry_ts=ENTRY, expected_exit_ts=EXIT, delayed_exit_ts=2500,
         exit_evidence=ExitEvidence(expected_exit_ts=EXIT, basis="SAME_SCALE_EXIT_BOOK",
                                    reliable=True, source_ref="book:exit"),
         tier_usd=500.0, matched_qty=3.57,
@@ -207,3 +207,55 @@ def test_regular_funding_net_unknown_point_poisons_only_its_total():
     got = regular_funding_net((unknown,), (), entry_ts=ENTRY, exit_ts=EXIT)
     assert got.amount_per_share is None and got.long_amount_per_share is None
     assert got.short_amount_per_share == 0.0  # empty leg sums to explicit zero points
+
+
+# --- Review P1-2: delayed-unlock stress always emitted (spec §5) ---------------
+
+def test_review_missing_delayed_exit_still_emits_unquantified_scenario_and_blocks():
+    b = round_trip_breakdown(inputs(delayed_exit_ts=None))
+    by_name = {s.name: s for s in b.stress_scenarios}
+    assert "DELAYED_UNLOCK" in by_name
+    assert by_name["DELAYED_UNLOCK"].delta_per_share is None
+    assert by_name["DELAYED_UNLOCK"].stressed_per_share is None
+    assert b.stress_per_share is None        # never summed away
+    assert b.upgradeable is False
+    assert any("delayed" in r for r in b.reasons)
+
+
+# --- Review P1-3: per-component-kind compensation (spec §2/§5) -----------------
+
+def _kind_rule(venue, native, comp_kind, kinds=(), frac=None):
+    return LegRule(event_id="EWY01:CASH_DISTRIBUTION:2026Q4", venue=venue,
+                   native_id=native, compensation=comp_kind,
+                   compensation_fraction=frac, component_kinds=kinds,
+                   eligibility_snapshot_ts=40, eligibility_verified=True,
+                   exclusion_verified=True, basis="VERIFIED",
+                   evidence_expires_ts=10_000, verified_ts=50, source_ref="rule:1")
+
+
+def test_review_rule_covering_one_kind_never_full_sums_other_kind():
+    # Long rule recognises ORDINARY only; short rule explicitly pays nothing
+    # on everything. The old collapsed sum would report 16.0; the capital-
+    # gains kind is UNKNOWN for the long leg and must block, not vanish.
+    b = round_trip_breakdown(inputs(
+        long_rule=_kind_rule("binance", "binance.EWY", "FULL", kinds=("ORDINARY",)),
+        short_rule=_kind_rule("hl-io", "hl-io.EWY", "EXPLICIT_NONE"),
+        distribution_amount_per_share=16.0,
+        component_amounts=(("ORDINARY", 10.0), ("CAPITAL_GAINS_ST", 6.0)),
+    ))
+    assert b.net_compensation is None and b.rule_net_compensation is None
+    assert b.net_compensation != 16.0
+    assert b.upgradeable is False
+    assert any("CAPITAL_GAINS_ST" in r for r in b.reasons)
+
+
+def test_review_per_kind_compensation_sums_when_both_kinds_covered():
+    b = round_trip_breakdown(inputs(
+        long_rule=_kind_rule("binance", "binance.EWY", "FULL"),
+        short_rule=_kind_rule("hl-io", "hl-io.EWY", "PARTIAL", frac=0.5),
+        distribution_amount_per_share=16.0,
+        component_amounts=(("ORDINARY", 10.0), ("CAPITAL_GAINS_ST", 6.0)),
+    ))
+    # ordinary: 10 - 5 = 5 ; capital gains: 6 - 3 = 3 ; total 8 (not 16-8 by luck of totals alone)
+    assert b.rule_net_compensation == 8.0
+    assert b.net_compensation is not None

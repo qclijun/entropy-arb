@@ -2,8 +2,6 @@
 
 **Status:** done
 
-Status: ready-for-agent
-
 **Blocked by:** 03, 04
 
 ## 规格
