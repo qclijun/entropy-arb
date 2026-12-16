@@ -42,7 +42,6 @@ Fixture/schema-only shapes:
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
 import math
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional, Sequence
@@ -55,7 +54,9 @@ from entropy_arb.cross.dividend_events import (
     LegRule,
 )
 from entropy_arb.cross.dividend_funding import FundingPoint, SpecialFundingEntry
-from entropy_arb.cross.dividend_recording import check_required_markets
+from entropy_arb.cross.dividend_recording import (  # noqa: F401  (re-exported for callers)
+    check_required_markets,
+)
 from entropy_arb.maker.corporate import CASH_DIVIDEND, parse_actions
 
 CALENDAR_WINDOW_DAYS = 21
@@ -166,15 +167,25 @@ def funding_point_from_predicted(pred: PredictedFunding, *, venue: str,
                                  mark_price: Optional[float] = None,
                                  expected_settlement_ts: Optional[int] = None,
                                  currency: str = "USD") -> FundingPoint:
-    """FundingPoint from a prediction; UNKNOWN predictions stay rate=None."""
+    """FundingPoint from a prediction; UNKNOWN predictions stay rate=None.
+
+    Unknown settlement instant stays None (never a fabricated epoch 0 or a
+    guessed boundary) unless the caller supplies expected_settlement_ts;
+    a None settlement cannot be windowed, so regular_funding_net reports
+    funding UNKNOWN for it. Prediction reasons ride on source_ref so they
+    reach evaluate via PairScore.source_refs instead of being dropped.
+    """
     settle = pred.settlement_ts
     if settle is None:
-        settle = expected_settlement_ts if expected_settlement_ts is not None else 0
+        settle = expected_settlement_ts
+    source_ref = pred.source_ref
+    if pred.reasons:
+        source_ref = source_ref + ";" + ";".join(pred.reasons)
     return FundingPoint(
-        venue=venue, market_id=market_id, settlement_ts=int(settle), side=side,
+        venue=venue, market_id=market_id, settlement_ts=settle, side=side,
         rate=pred.rate,
         mark_price=mark_price if mark_price is not None else pred.mark_price,
-        currency=currency, source_ref=pred.source_ref)
+        currency=currency, source_ref=source_ref)
 
 
 # --- live REST fetchers (verified shapes above; sync stdlib HTTP) ------------
@@ -193,6 +204,21 @@ def fetch_hl_predicted_fundings(dex: str = "", *, timeout: float = 10.0) -> Any:
     import json as _json
     import urllib.request
     body: dict[str, Any] = {"type": "predictedFundings"}
+    if dex:
+        body["dex"] = dex
+    req = urllib.request.Request(
+        "https://api.hyperliquid.xyz/info",
+        data=_json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed public URL
+        return _json.loads(resp.read().decode())
+
+
+def fetch_hl_meta_and_asset_ctxs(dex: str = "", *, timeout: float = 10.0) -> Any:
+    """POST HL info metaAndAssetCtxs (rate+mark, no settlement instant)."""
+    import json as _json
+    import urllib.request
+    body: dict[str, Any] = {"type": "metaAndAssetCtxs"}
     if dex:
         body["dex"] = dex
     req = urllib.request.Request(
@@ -240,12 +266,6 @@ def leg_quote_from_snapshot(market_id: str, snapshot: Any, *,
                     truncated=truncated)
 
 
-def missing_required_markets(discovered: Sequence[str],
-                             required: Sequence[str]) -> tuple[str, ...]:
-    """Required markets absent from discovery (T04: never silently one-leg)."""
-    return check_required_markets(discovered, required)
-
-
 # --- event sources -> EventRevision ----------------------------------------------
 
 def parse_arcus_actions(body: Mapping[str, Any], *, market: str,
@@ -289,13 +309,6 @@ def parse_issuer_calendar(payload: Any, *, security_id: str, received_ts: int,
     """
     _ = (payload, security_id, received_ts, received_seq, tz_name)
     return (), (f"{UNKNOWN}:issuer_calendar_shape_unverified",)
-
-
-def within_calendar_window(day: dt.date, now_ts: int,
-                           days: int = CALENDAR_WINDOW_DAYS) -> bool:
-    """True when `day` is in [today_utc, today_utc + days] (21d refresh)."""
-    today = dt.datetime.fromtimestamp(now_ts, tz=dt.timezone.utc).date()
-    return today <= day <= today + dt.timedelta(days=days)
 
 
 # --- announcements -> LegRule -------------------------------------------------------
@@ -413,6 +426,10 @@ class CalendarPoller:
                  max_age_sec: int = 2 * 86400,
                  backoff_base_sec: int = 60,
                  backoff_max_sec: int = 3600) -> None:
+        # min_interval_sec is the POST-SUCCESS poll gap only (config
+        # source_poll_sec). After a failure the due instant is governed by
+        # exponential backoff alone, so a 3600s poll gap can never mask a
+        # +60s retry (review P2-4).
         self._name = name
         self._fetch = fetch
         self._parse = parse
@@ -425,6 +442,7 @@ class CalendarPoller:
         self._last_attempt: Optional[int] = None
         self._failures = 0
         self._next_retry: Optional[int] = None
+        self._next_attempt: Optional[int] = None
         self._last_error = ""
 
     def health(self, now_ts: int) -> SourceHealth:
@@ -452,12 +470,7 @@ class CalendarPoller:
 
     def refresh(self, now_ts: int, *, next_seq: int) -> PollResult:
         seq = int(next_seq)
-        due = True
-        if self._last_attempt is not None \
-                and now_ts - self._last_attempt < self._min_interval:
-            due = False  # source rate limit: no fetch inside the interval
-        if self._next_retry is not None and now_ts < self._next_retry:
-            due = False  # failure backoff
+        due = self._next_attempt is None or now_ts >= self._next_attempt
         if due:
             self._last_attempt = now_ts
             try:
@@ -469,6 +482,7 @@ class CalendarPoller:
                 backoff = min(self._backoff_max,
                               self._backoff_base * (2 ** (self._failures - 1)))
                 self._next_retry = now_ts + backoff
+                self._next_attempt = self._next_retry  # backoff governs retry
             else:
                 for rev in parsed:
                     if rev.revision_id not in self._cache:
@@ -479,6 +493,7 @@ class CalendarPoller:
                 self._failures = 0
                 self._last_error = ""
                 self._next_retry = None
+                self._next_attempt = now_ts + self._min_interval  # poll governs
         health = self.health(now_ts)
         # An attempted-and-failed refresh past max_age is EXPIRED even when
         # the failure just landed (age already exceeds the limit).

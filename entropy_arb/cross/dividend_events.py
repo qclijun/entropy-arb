@@ -74,6 +74,15 @@ class DividendConfig:
     alert_confirm_samples: int = 3    # consecutive valid samples to upgrade
     safety_margin_sec: int = 0        # subtracted from the original deadline
     min_stress_per_share: float = 0.0  # combined stress must exceed this (>0 default)
+    # Ticket 06 review: calendar-source polling/expiry knobs (spec \u00a71/\u00a72:
+    # configured source polling, failure backoff and expiry, all visible).
+    # source_poll_sec governs the gap AFTER a successful refresh;
+    # source_backoff_*_sec govern retries AFTER a failure (they never mask
+    # each other); source_max_age_sec is when cached evidence turns EXPIRED.
+    source_poll_sec: int = 3600
+    source_backoff_base_sec: int = 60
+    source_backoff_max_sec: int = 3600
+    source_max_age_sec: int = 2 * 86400
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.priority_floor_pct) or self.priority_floor_pct < 0:
@@ -92,6 +101,11 @@ class DividendConfig:
             raise ValueError("safety_margin_sec must be >= 0")
         if not math.isfinite(self.min_stress_per_share):
             raise ValueError(f"bad min_stress_per_share {self.min_stress_per_share!r}")
+        if self.source_poll_sec <= 0 or self.source_backoff_base_sec <= 0 \
+                or self.source_backoff_max_sec <= 0 or self.source_max_age_sec <= 0:
+            raise ValueError("source poll/backoff/max_age must be > 0")
+        if self.source_backoff_max_sec < self.source_backoff_base_sec:
+            raise ValueError("source_backoff_max_sec must be >= source_backoff_base_sec")
 
     def digest(self) -> str:
         canonical = json.dumps(asdict(self), sort_keys=True)

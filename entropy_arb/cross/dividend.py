@@ -600,6 +600,19 @@ class _KeyState:
     alerted_estimate: bool = False
 
 
+def make_key_state(count: int = 0, last_valid_ts: Optional[int] = None,
+                   last_seqs: Optional[tuple[int, int]] = None,
+                   fingerprint: Optional[tuple] = None,
+                   alerted_final: bool = False,
+                   alerted_estimate: bool = False) -> _KeyState:
+    """Public constructor for persisted per-key alert state (ticket 06 CLI
+    state restore); callers never touch the private _KeyState directly."""
+    return _KeyState(count=count, last_valid_ts=last_valid_ts,
+                     last_seqs=last_seqs, fingerprint=fingerprint,
+                     alerted_final=alerted_final,
+                     alerted_estimate=alerted_estimate)
+
+
 @dataclass(frozen=True)
 class AlertState:
     """Explicit, serialisable continuity evidence (restart recovery contract).
