@@ -24,6 +24,7 @@
 - 2026-12-16 [05](issues/05-entry-alerts-gate-replay.md) 完成并合入集成分支（d7ef7a3）：统一只读入口 `evaluate()`、告警连续性状态机、独立禁开输出、回放一致，T09–T11 共 16 测试；证据存 `assets/t05-evidence.md`。
 - 2026-12-16 双轴 code-review 后修复并合入（c0cf993，1025 测试全绿）：HL 慢深确认上限、延迟解锁压力必现、补偿逐组成过规则、received_seq 全覆盖、人工摘要与录制计划序列化、60 项变异证明回填。伞票 [01](issues/01-dividend-arbitrage-scanner.md) 关闭。实盘 feed/部署与独立事件验证仍按 out-of-scope/未验证记录，未假装完成。
 - 2026-12-16 用户确认开 [06](issues/06-xdividend-cli-adapters.md)：`tools/xdividend.py` 薄 CLI + 数据源适配器，做成可挂跑的只读监控（仍不下单、不改生产门禁、不启停服务）。
+- 2026-12-16 [06](issues/06-xdividend-cli-adapters.md) 完成：`tools/xdividend.py` 薄 CLI + `dividend_sources.py` 适配器（HL/Binance 预估资金费实盘样本核验、Arcus 事件 fixture、发行方/场所公告 UNKNOWN 回退），systemd 单元仅文件；双轴审查后修复默认路径缺腿健康、tick builder 接线、settlement 未知不伪造、poller 配置化、51 项变异证明回填。证据 `assets/t06-evidence.md`。实盘准入/时钟/费用假设仍 UNKNOWN（需来源样本），不假装可评分。
 
 ## Not yet specified
 
