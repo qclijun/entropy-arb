@@ -1,6 +1,6 @@
 # 05 · 统一只读入口、告警、独立禁开输出与回放一致
 
-**Status:** todo
+**Status:** done
 
 Status: ready-for-agent
 
@@ -23,3 +23,33 @@ Status: ready-for-agent
 - [ ] T09、T10、T11 场景测试全绿；与 02–04 合计覆盖 T01–T11。
 - [ ] 变异证明记录在案；`scripts/check.sh` 通过。
 - [ ] 证据写入 `.scratch/dividend-arbitrage-scanner/assets/`（gitignore，入库需 `git add -f`）。
+
+## Answer
+
+新增 `entropy_arb/cross/dividend.py`：纯函数 `evaluate(now_ts, view, cfg)`（统一只读入口；`DividendView` 的 seq 类输入在任何腿拼接前先按 `received_seq <= cursor` 过滤，准入/时钟为调用方快照并由自身过期时间把关；输出事件名单、录制计划引用、逐方向逐档 `PairScore`（消费 03 截止 + 04 容量/现金流/压力）、数据健康、逐标的 `NoOpenWindow` 禁开窗口（无配对事件也发；未改 `maker/corporate.py`、`cross/gate.py` 与任何生产配置，兼容性只由测试模拟消费证明））、`AlertTracker`（连续性键=事件×修订×配对/方向×规模，另以规则/情景 seq 指纹感知规则变更；10s 节拍可配、3 个连续有效样本升级 `FINAL_OPPORTUNITY`、基准 ≥2.5% 且组合压力 >0（`min_stress_per_share`）；跳拍/重复旧报价/版本或指纹变更/任一失败重置；第三拍恰在有效截止禁止升级；ESTIMATE 阶段提示单列且每键只发一次；修订/取消/过期/停牌/深度失效立即 `INVALIDATED`（含告警键消失）；同 `(now_ts, cursor)` 重复投递幂等；重启靠显式 `AlertTracker.snapshot/from_snapshot` 恢复，无快照则从零重新确认；排序=证据等级组→规模→压力收益率→基准收益率→剩余秒数，失败原因全保留）、`evaluate_with_alerts`、`replay` 回放驱动与 `replay_report`（逐档有效采样占比、被拒原因、提前量、无法判断时段；删任一腿深度只出降级估算+覆盖缺口）。`DividendConfig` 新增 `alert_cadence_sec`、`alert_confirm_samples`、`safety_margin_sec`、`min_stress_per_share`（digest 随之变更，已记录于证据文件）。模块已加入 `scripts/check.sh` mypy 枚举（64 files）与 `cross/__init__.py` 文档行。
+
+### 变异证明（CODING_STANDARDS.md）
+
+每项改一行、跑对应测试确认红、还原后全绿（16 passed）。细节与行号见 `assets/t05-evidence.md`：
+
+| 变异 | 位置 | 红的断言 |
+|---|---|---|
+| 跳拍间隔门 `> cadence` 改 `> 10**9` | dividend.py:664 | T09 skipped beat 告警时刻错误 |
+| 重复旧报价等值判断 `==` 改 `!=` | dividend.py:651 | T09 duplicate old quote |
+| 规则指纹重置禁用 | dividend.py:638 | T09 rule change |
+| 报价 cursor 过滤删除 | dividend.py:208 | T11 future quote 被选中 |
+| 截止 blocker + eligible 截止条款删除 | dividend.py:411,475 | T09 third-at-deadline |
+| 缺现金流 `degraded=True` 改 False | dividend.py:470 | T11 missing leg degraded |
+| 无配对门禁 reason 改名 | dividend.py:321 | T10 no-pair gate |
+| 确认门槛 3 改 1 | dividend.py:670 | T09 three-valid-once |
+| 重复投递幂等禁用 | dividend.py:613 | T09 duplicate delivery |
+| `EvaluationResult` 改 unfrozen | dividend.py:182 | T10 data-only |
+| ESTIMATE 阶段强制 FINAL | dividend.py:274 | T10 estimate observable |
+
+注：修订 cursor 过滤为三层（`_visible_revisions` + `event_list`/`merge_events` 的 `up_to_seq`），单删一层不泄漏（纵深防御本身）；报价路径单点变异已证可红。
+
+### 验证
+
+- `tests/test_dividend_entry.py`（T09/T10/T11，16 tests）：16 passed；与 02–04 合计覆盖 T01–T11。
+- `scripts/check.sh`：958 passed / 3 skipped / 19 subtests，mypy 64 files clean。worktree 需临时 symlink 主仓 `.venv` 与 `.scratch/ondo-lp-maker-build/assets`（`reward` 模块主仓独有）才能全量收集，验证后已移除、不入提交。
+- 证据：`.scratch/dividend-arbitrage-scanner/assets/t05-evidence.md`（含运行配置 digest/阈值、输入夹具版本、未覆盖项：实时 feed 适配器未实现、独立事件验证待后续、EWY 仅时序+算术样例）。
