@@ -64,10 +64,23 @@ class DividendConfig:
     """
     priority_floor_pct: float = 2.0   # estimated allocation % that raises priority only
     holidays: tuple[str, ...] = ()    # ISO dates, for prev_trading_day via reuse
+    # Ticket 04 (capacity/cashflow) knobs, same versioned-config regime.
+    scan_tiers_usd: tuple[float, ...] = (500.0, 2_000.0, 5_000.0, 10_000.0, 25_000.0)
+    max_quote_age_ms: int = 1000
+    max_leg_skew_ms: int = 1000
+    min_base_yield: float = 0.025     # research threshold (spec \u00a76); 05 owns alerting
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.priority_floor_pct) or self.priority_floor_pct < 0:
             raise ValueError(f"bad priority_floor_pct {self.priority_floor_pct!r}")
+        if not self.scan_tiers_usd or any(
+                not math.isfinite(t) or t <= 0 for t in self.scan_tiers_usd) \
+                or len(set(self.scan_tiers_usd)) != len(self.scan_tiers_usd):
+            raise ValueError(f"bad scan_tiers_usd {self.scan_tiers_usd!r}")
+        if self.max_quote_age_ms < 0 or self.max_leg_skew_ms < 0:
+            raise ValueError("quote age/skew limits must be >= 0")
+        if not math.isfinite(self.min_base_yield) or self.min_base_yield < 0:
+            raise ValueError(f"bad min_base_yield {self.min_base_yield!r}")
 
     def digest(self) -> str:
         canonical = json.dumps(asdict(self), sort_keys=True)

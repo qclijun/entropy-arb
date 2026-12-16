@@ -7,5 +7,7 @@ sim       spread-reversion replay (pure)
 quotes    quote-layer Parquet cache + pre-start center warmup
 dividend_events dividend event merge/visibility, leg rules, contract admission (ticket 02)
 dividend_recording per-leg clocks, effective deadlines, recording plan handoff (ticket 03)
+dividend_books tiered matchable capacity / VWAP walks (ticket 04)
+dividend_funding round-trip cashflows, funding points, stress scenarios (ticket 04)
 backtest  shared single-pair and symbol-batch replay helpers
 """
