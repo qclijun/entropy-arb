@@ -50,6 +50,24 @@ from entropy_arb.cross.dividend import (  # noqa: E402
     make_key_state,
 )
 from entropy_arb.cross.dividend_events import DividendConfig  # noqa: E402
+from entropy_arb.cross.dividend_evidence import (  # noqa: E402
+    apply_evidence_inputs,
+    input_sources_health,
+    load_evidence_pack,
+    load_fee_profile,
+    load_security_master,
+)
+from entropy_arb.cross.dividend_metadata import (  # noqa: E402
+    admission_evidence_from_spec,
+    fetch_arcus_corporate_actions,
+    fetch_arcus_markets,
+    fetch_binance_exchange_info,
+    margin_pressure_input_from_spec,
+    parse_arcus_market,
+    parse_binance_exchange_info,
+    parse_hl_meta_and_asset_ctxs,
+    unknown_contract_spec,
+)
 from entropy_arb.cross.dividend_recording import (  # noqa: E402
     RecordingConfig,
     build_recording_plan,
@@ -114,6 +132,12 @@ def parse_args(argv: Optional[list] = None) -> argparse.Namespace:
                    help="recording lead before an event instant (default: RecordingConfig.pre_record_sec)")
     p.add_argument("--unlock-timeout-sec", type=int, default=None,
                    help="recording unlock timeout (default: RecordingConfig.unlock_timeout_sec)")
+    p.add_argument("--security-master", default=None,
+                   help="security_master.yaml path (identity evidence; missing fields stay UNKNOWN)")
+    p.add_argument("--fee-profile", default=None,
+                   help="fee_profile.yaml path (per-venue taker/maker bps + discount)")
+    p.add_argument("--evidence-dir", default=None,
+                   help="human-verified evidence pack directory (events/leg_rules/clocks/exits/special_funding)")
     return p.parse_args(argv)
 
 
@@ -173,6 +197,8 @@ def startup_lines(ns: argparse.Namespace, cfg: DividendConfig) -> list:
         f"recording_pre_record_sec={rcfg.pre_record_sec} "
         f"recording_unlock_timeout_sec={rcfg.unlock_timeout_sec} "
         f"recording_config_version={rcfg.version}",
+        f"inputs evidence_dir={ns.evidence_dir} security_master={ns.security_master} "
+        f"fee_profile={ns.fee_profile}",
         f"mode={'once' if ns.once else 'loop'} duration={ns.duration} "
         f"out={ns.out} venues={ns.venues} symbols={ns.symbols or 'ALL'}",
         "sources live_admissions/clocks/fees/exit_evidence=UNCONFIGURED "
@@ -318,6 +344,15 @@ def emit_tick(now_ts: int, view: DividendView, cfg: DividendConfig,
               log: Callable[[str], None] = print,
               extra: Optional[dict] = None) -> EvaluationResult:
     result = evaluate_with_alerts(now_ts, view, cfg, tracker)
+    if view.unapplied_evidence:
+        merged: dict[str, Any] = dict(extra) if extra else {}
+        ep = dict(merged.get("evidence_pack") or {})
+        ep["unapplied"] = list(dict.fromkeys(
+            list(ep.get("unapplied") or []) + list(view.unapplied_evidence)))
+        merged["evidence_pack"] = ep
+        extra = merged
+        for reason in view.unapplied_evidence:
+            log(f"WARN evidence_unapplied {reason}")
     record = result_record(result, cfg, extra=extra)
     with open(out_dir / JSONL_NAME, "a") as fh:
         fh.write(json.dumps(record, sort_keys=True) + "\n")
@@ -348,13 +383,15 @@ def duration_reached(start: float, now: float, duration: Optional[float],
 def run_loop(provider: ViewProvider, cfg: DividendConfig, tracker: AlertTracker,
              out_dir: Path, *, once: bool, duration: Optional[float],
              now_fn: Callable[[], float], sleep_fn: Callable[[float], None],
-             log: Callable[[str], None] = print) -> int:
+             log: Callable[[str], None] = print,
+             extra: Optional[dict] = None) -> int:
     """Sync tick loop (tests inject provider/clock; live uses the async twin)."""
     start = now_fn()
     tick = 0
     while True:
         now_ts = int(now_fn())
-        emit_tick(now_ts, provider(now_ts, tick), cfg, tracker, out_dir, log=log)
+        emit_tick(now_ts, provider(now_ts, tick), cfg, tracker, out_dir, log=log,
+                  extra=extra)
         tick += 1
         if once:
             break
@@ -394,6 +431,8 @@ def build_live_view(*, now_ts: int, markets: Any, quotes: Any, revisions: Any,
                     binance_premium_fetcher: Optional[Callable] = None,
                     hl_predicted_fetcher: Optional[Callable] = None,
                     hl_ctx_fetcher: Optional[Callable] = None,
+                    binance_exchange_info_fetcher: Optional[Callable] = None,
+                    arcus_markets_fetcher: Optional[Callable] = None,
                     recording_cfg: Optional[RecordingConfig] = None,
                     recording_requests: Any = (),
                     scoped_symbols: Optional[Any] = None,
@@ -412,6 +451,10 @@ def build_live_view(*, now_ts: int, markets: Any, quotes: Any, revisions: Any,
     Returns (view, sources) where sources records every fetch outcome
     (rate/settlement/reasons) for the JSONL tick record. Fees, exit
     evidence and the rest of each scenario stay UNKNOWN (None).
+    Machine metadata fetchers (exchangeInfo / HL metaAndAssetCtxs / Arcus
+    markets) populate admissions when no explicit `admissions` are passed;
+    security-master identity and fee profile are overlaid later by
+    `apply_evidence_inputs` (ticket 07).
     """
     markets = list(markets)
     discovered = tuple(sorted(m.id for m in markets))
@@ -424,6 +467,68 @@ def build_live_view(*, now_ts: int, markets: Any, quotes: Any, revisions: Any,
         "required_market_ids": list(required),
         "missing_market_ids": list(plan.missing_market_ids),
     }
+    raw_cache: dict[tuple, tuple[bool, Any]] = {}
+
+    def cached_fetch(key: tuple, fn: Optional[Callable], *args: Any) -> Any:
+        if key not in raw_cache:
+            assert fn is not None
+            try:
+                raw_cache[key] = (True, fn(*args))
+            except Exception as exc:  # fetch failure stays visible UNKNOWN
+                raw_cache[key] = (False, exc)
+        ok, value = raw_cache[key]
+        if not ok:
+            raise value
+        return value
+
+    admissions_list = list(admissions or ())
+    metadata_specs: dict[str, Any] = {}
+    if not admissions_list:
+        for m in markets:
+            venue = str(m.venue)
+            dex = venue[3:] if venue.startswith("hl-") else ""
+            try:
+                if venue == "binance":
+                    if binance_exchange_info_fetcher is None:
+                        spec = unknown_contract_spec(
+                            m, "binance_exchange_info_fetcher_unconfigured")
+                    else:
+                        spec = parse_binance_exchange_info(
+                            cached_fetch(("binance_exchange_info",),
+                                         binance_exchange_info_fetcher),
+                            market=m)
+                elif venue == "hl" or venue.startswith("hl-"):
+                    if hl_ctx_fetcher is None:
+                        spec = unknown_contract_spec(m, "hl_ctx_fetcher_unconfigured")
+                    else:
+                        spec = parse_hl_meta_and_asset_ctxs(
+                            cached_fetch(("hl_ctx", dex), hl_ctx_fetcher, dex),
+                            market=m)
+                elif venue == "arcus":
+                    if arcus_markets_fetcher is None:
+                        spec = unknown_contract_spec(
+                            m, "arcus_markets_fetcher_unconfigured")
+                    else:
+                        spec = parse_arcus_market(
+                            cached_fetch(("arcus_markets",), arcus_markets_fetcher),
+                            market=m)
+                else:
+                    spec = unknown_contract_spec(m, "metadata_adapter_unsupported_venue")
+            except Exception as exc:  # noqa: BLE001 - fetch failure stays visible UNKNOWN
+                spec = unknown_contract_spec(
+                    m, f"metadata_fetch_error:{type(exc).__name__}:{exc}")
+            metadata_specs[m.id] = spec
+            admissions_list.append(admission_evidence_from_spec(spec))
+            sources[f"metadata:{m.id}"] = {
+                "source_ref": spec.source_ref, "listing_ok": spec.listing_ok,
+                "qty_step": spec.qty_step, "min_notional": spec.min_notional,
+                "economic_multiplier": spec.economic_multiplier,
+                "taker_fee_bps": spec.taker_fee_bps,
+                "maker_fee_bps": spec.maker_fee_bps,
+                "initial_margin_fraction": spec.initial_margin_fraction,
+                "maintenance_margin_fraction": spec.maintenance_margin_fraction,
+                "reasons": list(spec.reasons),
+            }
     pred_cache: dict[str, PredictedFunding] = {}
 
     def predicted_for(market: Any) -> PredictedFunding:
@@ -439,7 +544,8 @@ def build_live_view(*, now_ts: int, markets: Any, quotes: Any, revisions: Any,
                         f"binance:{market.id}", "fetcher_unconfigured")
                 else:
                     pred = binance_predicted_funding(
-                        binance_premium_fetcher(f"{market.base}USDT"))
+                        cached_fetch(("binance_premium", f"{market.base}USDT"),
+                                     binance_premium_fetcher, f"{market.base}USDT"))
             elif venue == "hl" or venue.startswith("hl-"):
                 dex = venue[3:] if venue.startswith("hl-") else ""
                 coin = f"{dex}:{market.base}" if dex else str(market.base)
@@ -447,13 +553,15 @@ def build_live_view(*, now_ts: int, markets: Any, quotes: Any, revisions: Any,
                 pred_ctx: Optional[PredictedFunding] = None
                 if hl_predicted_fetcher is not None:
                     pred_main = hl_predicted_funding(
-                        hl_predicted_fetcher(dex), coin)
+                        cached_fetch(("hl_pred", dex), hl_predicted_fetcher, dex),
+                        coin)
                     attempts.extend(pred_main.reasons)
                 if pred_main is None or pred_main.rate is None \
                         or pred_main.settlement_ts is None:
                     if hl_ctx_fetcher is not None:
                         pred_ctx = hl_ctx_predicted_funding(
-                            hl_ctx_fetcher(dex), coin)
+                            cached_fetch(("hl_ctx", dex), hl_ctx_fetcher, dex),
+                            coin)
                         attempts.extend(pred_ctx.reasons)
                 if pred_main is not None and pred_main.settlement_ts is not None:
                     pred = pred_main
@@ -505,6 +613,24 @@ def build_live_view(*, now_ts: int, markets: Any, quotes: Any, revisions: Any,
                 short_pt = funding_point_from_predicted(
                     short_pred, venue=str(short_m.venue),
                     market_id=short_m.id, side=-1)
+                long_spec = metadata_specs.get(long_m.id)
+                short_spec = metadata_specs.get(short_m.id)
+                long_fee_bps = (long_spec.taker_fee_bps
+                                if long_spec is not None else None)
+                short_fee_bps = (short_spec.taker_fee_bps
+                                 if short_spec is not None else None)
+                margin_inputs = tuple(
+                    margin_pressure_input_from_spec(spec)
+                    for spec in (long_spec, short_spec)
+                    if spec is not None
+                    and (spec.maintenance_margin_fraction is not None
+                         or spec.initial_margin_fraction is not None))
+                meta_refs = [
+                    spec.source_ref for spec in (long_spec, short_spec)
+                    if spec is not None
+                    and (spec.taker_fee_bps is not None
+                         or spec.maintenance_margin_fraction is not None
+                         or spec.initial_margin_fraction is not None)]
                 next_seq_box[0] += 1
                 scenarios.append(PairScenario(
                     event_id=event_id, long_market_id=long_m.id,
@@ -512,11 +638,15 @@ def build_live_view(*, now_ts: int, markets: Any, quotes: Any, revisions: Any,
                     received_seq=next_seq_box[0],
                     long_funding_points=(long_pt,),
                     short_funding_points=(short_pt,),
+                    long_fee_bps=long_fee_bps,
+                    short_fee_bps=short_fee_bps,
+                    margin_inputs=margin_inputs,
                     source_ref=";".join(dict.fromkeys(
-                        [long_pt.source_ref, short_pt.source_ref]))))
+                        [long_pt.source_ref, short_pt.source_ref]
+                        + meta_refs))))
     view = DividendView(
         cursor_seq=next_seq_box[0], revisions=tuple(revisions),
-        leg_rules=tuple(leg_rules), admissions=tuple(admissions),
+        leg_rules=tuple(leg_rules), admissions=tuple(admissions_list),
         clocks=tuple(clocks), quotes=tuple(quotes),
         scenarios=tuple(scenarios),
         reference_prices=reference_prices or {},
@@ -525,9 +655,12 @@ def build_live_view(*, now_ts: int, markets: Any, quotes: Any, revisions: Any,
 
 
 async def _live_main(ns: argparse.Namespace, cfg: DividendConfig,
-                     tracker: AlertTracker, out_dir: Path) -> int:
+                     tracker: AlertTracker, out_dir: Path, *,
+                     evidence_pack: Any = None, security_master: Any = None,
+                     fee_profile: Any = None,
+                     input_sources: Optional[dict] = None) -> int:
     import aiohttp  # noqa: PLC0415
-    from entropy_arb.cross.venues import ARCUS_API, discover, feeds_for  # noqa: PLC0415
+    from entropy_arb.cross.venues import discover, feeds_for  # noqa: PLC0415
 
     venues = {v.strip() for v in ns.venues.split(",") if v.strip()}
     symbols = {s.strip().upper() for s in ns.symbols.split(",") if s.strip()}
@@ -543,10 +676,7 @@ async def _live_main(ns: argparse.Namespace, cfg: DividendConfig,
         market_name = f"{sym}-USD"
 
         def fetch_arcus(market_name: str = market_name) -> Any:
-            import urllib.request  # noqa: PLC0415
-            url = f"{ARCUS_API}/v1/corporateActions/{market_name}"
-            with urllib.request.urlopen(url, timeout=10) as resp:  # noqa: S310
-                return json.loads(resp.read().decode())
+            return fetch_arcus_corporate_actions(market_name)
 
         def parse_arcus(body: Any, market_name: str = market_name,
                         sym: str = sym) -> tuple:
@@ -591,15 +721,24 @@ async def _live_main(ns: argparse.Namespace, cfg: DividendConfig,
                 revisions = revisions + polled.revisions
                 sources[poller.health(now_ts).name] = dataclasses.asdict(
                     poller.health(now_ts))
+            if evidence_pack is not None:
+                revisions = revisions + evidence_pack.revisions
             view, funding_sources = build_live_view(
                 now_ts=now_ts, markets=markets, quotes=quotes,
                 revisions=revisions, next_seq_box=next_seq_box,
                 binance_premium_fetcher=fetch_binance_premium_index,
                 hl_predicted_fetcher=fetch_hl_predicted_fundings,
                 hl_ctx_fetcher=fetch_hl_meta_and_asset_ctxs,
+                binance_exchange_info_fetcher=fetch_binance_exchange_info,
+                arcus_markets_fetcher=fetch_arcus_markets,
                 recording_cfg=recording_cfg,
                 scoped_symbols=symbols or None)
+            view = apply_evidence_inputs(
+                view, evidence_pack=evidence_pack,
+                security_master=security_master, fee_profile=fee_profile)
             sources.update(funding_sources)
+            if input_sources:
+                sources.update(input_sources)
             emit_tick(now_ts, view, cfg, tracker, out_dir, extra=sources)
             tick += 1
             if ns.once:
@@ -614,6 +753,18 @@ async def _live_main(ns: argparse.Namespace, cfg: DividendConfig,
     return 0
 
 
+def _log_input_warnings(sources: dict, log: Callable[[str], None] = print) -> None:
+    ep = sources.get("evidence_pack") or {}
+    for reason in ep.get("reasons", []):
+        log(f"WARN input evidence_pack {reason}")
+    for rec in ep.get("rejected", []):
+        log(f"WARN evidence_record_rejected kind={rec['kind']} "
+            f"path={rec['path']} reasons={rec['reasons']}")
+    for key in ("security_master", "fee_profile"):
+        for reason in (sources.get(key) or {}).get("reasons", []):
+            log(f"WARN input {key} {reason}")
+
+
 def main(argv: Optional[list] = None, *, provider: Optional[ViewProvider] = None,
          now_fn: Callable[[], float] = time.time,
          sleep_fn: Callable[[float], None] = time.sleep) -> int:
@@ -621,13 +772,31 @@ def main(argv: Optional[list] = None, *, provider: Optional[ViewProvider] = None
     cfg = build_config(ns)
     out_dir = Path(ns.out)
     out_dir.mkdir(parents=True, exist_ok=True)
+    pack = load_evidence_pack(ns.evidence_dir) if ns.evidence_dir is not None else None
+    sm = load_security_master(ns.security_master) if ns.security_master is not None else None
+    fp = load_fee_profile(ns.fee_profile) if ns.fee_profile is not None else None
+    input_sources = input_sources_health(
+        evidence_pack=pack if ns.evidence_dir is not None else None,
+        security_master=sm if ns.security_master is not None else None,
+        fee_profile=fp if ns.fee_profile is not None else None)
     for line in startup_lines(ns, cfg):
         print(line)
+    _log_input_warnings(input_sources)
     tracker = load_tracker(out_dir, cfg, print)
     if provider is not None:
+        if pack is not None or sm is not None or fp is not None:
+            def merged_provider(now_ts: int, tick: int) -> DividendView:
+                return apply_evidence_inputs(
+                    provider(now_ts, tick), evidence_pack=pack,
+                    security_master=sm, fee_profile=fp)
+            return run_loop(merged_provider, cfg, tracker, out_dir, once=ns.once,
+                            duration=ns.duration, now_fn=now_fn,
+                            sleep_fn=sleep_fn, extra=input_sources or None)
         return run_loop(provider, cfg, tracker, out_dir, once=ns.once,
                         duration=ns.duration, now_fn=now_fn, sleep_fn=sleep_fn)
-    return asyncio.run(_live_main(ns, cfg, tracker, out_dir))
+    return asyncio.run(_live_main(
+        ns, cfg, tracker, out_dir, evidence_pack=pack, security_master=sm,
+        fee_profile=fp, input_sources=input_sources or None))
 
 
 if __name__ == "__main__":

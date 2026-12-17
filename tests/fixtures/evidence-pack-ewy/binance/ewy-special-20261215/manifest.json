@@ -1,0 +1,8 @@
+{
+  "source_url": "sample://binance/EWYUSDT/special-funding",
+  "captured_ts": 1797292844,
+  "source": "binance",
+  "id": "ewy-special-20261215",
+  "raw_file": "raw.json",
+  "sha256": "e5796162feb8f944998d8669f701444d60f84c6ead4c2d83a43955a10caebd7c"
+}

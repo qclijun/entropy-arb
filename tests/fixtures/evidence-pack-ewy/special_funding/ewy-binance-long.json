@@ -1,0 +1,14 @@
+{
+  "event_id": "EWY:CASH_DISTRIBUTION:2026Q4",
+  "venue": "binance",
+  "market_id": "binance.EWY",
+  "side": "long",
+  "settlement_id": "sample:EWY:special:1",
+  "settlement_ts": 1797296400,
+  "amount_per_share": 16.0816,
+  "source_ref": "sample:binance:special:EWY:1",
+  "raw_snapshot": {
+    "path": "binance/ewy-special-20261215/raw.json",
+    "sha256": "e5796162feb8f944998d8669f701444d60f84c6ead4c2d83a43955a10caebd7c"
+  }
+}

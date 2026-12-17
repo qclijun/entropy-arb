@@ -1,0 +1,35 @@
+{
+  "_source": "POST https://api.hyperliquid.xyz/info {\"type\":\"metaAndAssetCtxs\",\"dex\":\"io\"} fetched live 2026-12-17T12:36Z; payload trim: universe/ctx lists trimmed to io:EWY entries verbatim (31 entries total each)",
+  "payload": [
+    {
+      "universe": [
+        {
+          "szDecimals": 2,
+          "name": "io:EWY",
+          "maxLeverage": 25,
+          "marginTableId": 25,
+          "growthMode": "enabled",
+          "lastFeeScaleChangeTime": "2026-09-18T14:52:57.947522621",
+          "deployerFeeScale": "1.0"
+        }
+      ]
+    },
+    [
+      {
+        "funding": "0.0000366834",
+        "openInterest": "11941.86",
+        "prevDayPx": "120.63",
+        "dayNtlVlm": "1278081.6171999993",
+        "premium": "0.0009319241",
+        "oraclePx": "124.42",
+        "markPx": "124.53",
+        "midPx": "124.535",
+        "impactPxs": [
+          "124.4977",
+          "124.5742"
+        ],
+        "dayBaseVlm": "10437.21"
+      }
+    ]
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "revision_id": "sample-ewy-final-1",
+  "security_id": "EWY",
+  "action_type": "CASH_DISTRIBUTION",
+  "batch": "2026Q4",
+  "scope": "ISSUER",
+  "ex_date": "2026-12-15",
+  "received_ts": 1797292844,
+  "received_seq": 1,
+  "published_ts": 1797292844,
+  "verified_ts": 1797292844,
+  "tz_name": "America/New_York",
+  "source_ref": "sample:issuer:EWY:2026-12-15",
+  "reviewed_by": "ticket-07-sample",
+  "reviewed_at": 1797292844,
+  "raw_snapshot": {
+    "path": "issuer/ewy-20261215/raw.json",
+    "sha256": "cea3db13e3e702fe013ebe281302dfe2ffe9f8951ae346a77d1e5a024f64ed03"
+  },
+  "components": [
+    {
+      "kind": "ORDINARY",
+      "status": "FINAL",
+      "amount_low": 16.0816,
+      "amount_high": 16.0816,
+      "currency": "USD"
+    }
+  ]
+}
