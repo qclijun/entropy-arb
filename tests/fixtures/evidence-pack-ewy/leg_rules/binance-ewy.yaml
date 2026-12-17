@@ -1,0 +1,14 @@
+event_id: "EWY:CASH_DISTRIBUTION:2026Q4"
+compensation: "FULL"
+eligibility_snapshot_ts: 1797206400
+eligibility_verified: true
+exclusion_verified: true
+basis: "VERIFIED"
+evidence_expires_ts: 4000000000
+verified_ts: 1797292844
+received_ts: 1797292844
+received_seq: 2
+source_ref: "sample:leg_rule:EWY:2026-12-15"
+venue: "binance"
+native_id: "binance.EWY"
+raw_snapshot: {"path": "binance/ewy-20261215/raw.json", "sha256": "445aa892f328d9bf6e652637c1cee6c92730fe8395620d6a429764f57faeddad"}

@@ -1,0 +1,35 @@
+# Security master — example / 证券主数据示例
+#
+# Copy to record/security_master.yaml (or pass --security-master <path>) and
+# replace every value with independently verified evidence. Missing fields
+# are left absent on purpose: the loader maps absence to None (UNKNOWN) and
+# 02 admission rejects the pair; expired evidence_expires_ts is rejected by
+# 02 admission at evaluation time. Never guess a field to make admission pass.
+#
+# Schema per entry:
+#   security_id        canonical id matching the event security_id
+#   issuer             issuer name
+#   share_class        e.g. common
+#   leverage_direction NONE | LONG | SHORT
+#   leverage_multiple  e.g. 1.0 / 2.0 / -1.0
+#   split_version      split/reverse-split effective version
+#   verified_ts        epoch seconds when this identity evidence was verified
+#   evidence_expires_ts optional epoch seconds after which 02 rejects it
+#   source_ref         provenance string
+#   native_symbols     venue.market_id -> venue native symbol
+schema_version: 1
+securities:
+  - security_id: EWY
+    issuer: iShares
+    share_class: common
+    leverage_direction: NONE
+    leverage_multiple: 1.0
+    split_version: v3
+    verified_ts: 1797206400
+    evidence_expires_ts: 4000000000
+    source_ref: "sample:security_master:EWY:2026-12-15"
+    native_symbols:
+      binance.EWY: EWYUSDT
+      hl-io.EWY: io:EWY
+      hl-xyz.EWY: xyz:EWY
+      arcus.EWY: EWY-USD

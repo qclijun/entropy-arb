@@ -1,0 +1,8 @@
+{
+  "source_url": "sample://binance/EWYUSDT/leg-rule",
+  "captured_ts": 1797292844,
+  "source": "binance",
+  "id": "ewy-20261215",
+  "raw_file": "raw.json",
+  "sha256": "445aa892f328d9bf6e652637c1cee6c92730fe8395620d6a429764f57faeddad"
+}

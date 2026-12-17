@@ -1,0 +1,9 @@
+{
+  "source_url": "sample://issuer/EWY/2026-12-15",
+  "captured_ts": 1797292844,
+  "note": "EWY timing/arithmetic regression sample; not independent event verification",
+  "source": "issuer",
+  "id": "ewy-20261215",
+  "raw_file": "raw.json",
+  "sha256": "cea3db13e3e702fe013ebe281302dfe2ffe9f8951ae346a77d1e5a024f64ed03"
+}

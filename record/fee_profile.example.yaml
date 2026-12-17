@@ -1,0 +1,21 @@
+# Fee profile — example / 费用档位示例
+#
+# Copy to record/fee_profile.yaml (or pass --fee-profile <path>) and replace
+# with your venues' verified fee schedule. A key matches a venue exactly or
+# as a prefix ("hl" covers hl-io, hl-xyz; the longest matching key wins).
+# Missing taker_bps or discount -> fee UNKNOWN (None), never a silent zero.
+# effective taker fee = taker_bps * (1 - discount).
+schema_version: 1
+venues:
+  binance:
+    taker_bps: 5.0
+    maker_bps: 2.0
+    discount: 0.0
+  hl:
+    taker_bps: 4.5
+    maker_bps: 1.5
+    discount: 0.0
+  arcus:
+    taker_bps: 2.25
+    maker_bps: 0.0
+    discount: 0.0

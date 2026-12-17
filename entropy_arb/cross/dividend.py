@@ -103,6 +103,11 @@ class PairScenario:
     stress: StressAssumptions = StressAssumptions()
     margin_inputs: tuple[MarginPressureInput, ...] = ()
     source_ref: str = ""
+    # Effective taker fee bps per leg from --fee-profile (ticket 07); used
+    # only where the explicit per-share fee field is None. Missing rate stays
+    # None (UNKNOWN), never 0.
+    long_fee_bps: Optional[float] = None
+    short_fee_bps: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -452,15 +457,32 @@ def evaluate(now_ts: int, view: DividendView, cfg: Optional[DividendConfig] = No
                                            qty=cap.target_qty if cap.passed else cap.matched_qty,
                                            evaluated_ts=now_ts, cfg=config)
                         entry_ts = now_ts
+
+                        def _fee(explicit: Optional[float], bps: Optional[float],
+                                 vwap: Optional[float]) -> Optional[float]:
+                            if explicit is not None:
+                                return explicit
+                            if bps is None or vwap is None:
+                                return None
+                            return vwap * bps / 10_000.0
+
+                        long_open_fee = _fee(scen.long_open_fee, scen.long_fee_bps,
+                                             cap.long_vwap)
+                        short_open_fee = _fee(scen.short_open_fee, scen.short_fee_bps,
+                                              cap.short_vwap)
+                        long_exit_fee = _fee(scen.long_exit_fee, scen.long_fee_bps,
+                                             exit_w.long_vwap if exit_w.passed else None)
+                        short_exit_fee = _fee(scen.short_exit_fee, scen.short_fee_bps,
+                                              exit_w.short_vwap if exit_w.passed else None)
                         inp = RoundTripInputs(
                             long_entry_vwap=cap.long_vwap,
                             short_entry_vwap=cap.short_vwap,
-                            long_open_fee=scen.long_open_fee,
-                            short_open_fee=scen.short_open_fee,
+                            long_open_fee=long_open_fee,
+                            short_open_fee=short_open_fee,
                             long_exit_vwap=exit_w.long_vwap if exit_w.passed else None,
                             short_exit_vwap=exit_w.short_vwap if exit_w.passed else None,
-                            long_exit_fee=scen.long_exit_fee,
-                            short_exit_fee=scen.short_exit_fee,
+                            long_exit_fee=long_exit_fee,
+                            short_exit_fee=short_exit_fee,
                             other_incremental_costs=scen.other_incremental_costs,
                             distribution_amount_per_share=amount,
                             component_amounts=kind_amounts,

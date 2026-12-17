@@ -1,0 +1,14 @@
+event_id: "EWY:CASH_DISTRIBUTION:2026Q4"
+compensation: "FULL"
+eligibility_snapshot_ts: 1797206400
+eligibility_verified: true
+exclusion_verified: true
+basis: "VERIFIED"
+evidence_expires_ts: 4000000000
+verified_ts: 1797292844
+received_ts: 1797292844
+received_seq: 2
+source_ref: "sample:leg_rule:EWY:2026-12-15"
+venue: "hl-io"
+native_id: "hl-io.EWY"
+raw_snapshot: {"path": "hl/ewy-20261215/raw.json", "sha256": "def50b263cbddc22b18ebd17f6ae5c3fca90a3b18c154323bb90cb5a5f120b3d"}
