@@ -56,6 +56,28 @@ from entropy_arb.cross.dividend_recording import (
     interval_from_local,
 )
 
+# Explicit cap for pack record files and raw snapshots: checked via stat()
+# before any read/hash so a hostile or accidental huge file is rejected with a
+# visible reason instead of being loaded into memory. Configurable per call.
+MAX_EVIDENCE_FILE_BYTES = 8 * 1024 * 1024
+
+
+def _read_yaml_root(path: Optional[str], *, label: str, container_key: str,
+                    container_type: type):
+    """Shared YAML loader scaffold; returns (raw, path_str, error_reasons)."""
+    if path is None:
+        return None, None, None
+    p = Path(path)
+    if not p.exists():
+        return None, str(p), (f"{UNKNOWN}:{label}_missing:{p}",)
+    try:
+        raw = yaml.safe_load(p.read_text())
+    except Exception as exc:
+        return None, str(p), (f"{UNKNOWN}:{label}_parse_error:{type(exc).__name__}:{exc}",)
+    if not isinstance(raw, Mapping) or not isinstance(raw.get(container_key), container_type):
+        return None, str(p), (f"{UNKNOWN}:{label}_malformed",)
+    return raw, str(p), None
+
 
 # --- security master -------------------------------------------------------------
 
@@ -146,19 +168,12 @@ def load_security_master(path: Optional[str]) -> SecurityMaster:
     """Load security_master.yaml; missing/invalid stays visible, never guessed."""
     if path is None:
         return SecurityMaster()
-    p = Path(path)
-    if not p.exists():
-        return SecurityMaster(
-            reasons=(f"{UNKNOWN}:security_master_missing:{p}",), path=str(p))
-    try:
-        raw = yaml.safe_load(p.read_text())
-    except Exception as exc:
-        return SecurityMaster(
-            reasons=(f"{UNKNOWN}:security_master_parse_error:{type(exc).__name__}:{exc}",),
-            path=str(p))
-    if not isinstance(raw, Mapping) or not isinstance(raw.get("securities"), list):
-        return SecurityMaster(
-            reasons=(f"{UNKNOWN}:security_master_malformed",), path=str(p))
+    raw, path_str, err = _read_yaml_root(
+        path, label="security_master", container_key="securities",
+        container_type=list)
+    if err is not None:
+        return SecurityMaster(reasons=err, path=path_str)
+    assert raw is not None
     records: dict[str, SecurityRecord] = {}
     reasons: list[str] = []
     for idx, entry in enumerate(raw["securities"]):
@@ -205,7 +220,7 @@ def load_security_master(path: Optional[str]) -> SecurityMaster:
             verified_ts=verified_ts, evidence_expires_ts=expires,
             source_ref=_str_or_none(entry.get("source_ref")),
             native_symbols=native_symbols)
-    return SecurityMaster(records=records, reasons=tuple(reasons), path=str(p))
+    return SecurityMaster(records=records, reasons=tuple(reasons), path=path_str)
 
 
 # --- fee profile -------------------------------------------------------------------
@@ -240,20 +255,20 @@ class FeeProfile:
 
 
 def load_fee_profile(path: Optional[str]) -> FeeProfile:
-    """Load fee_profile.yaml; missing fields stay None (never 0)."""
+    """Load fee_profile.yaml; missing fields stay None (never 0).
+
+    `maker_bps` is validated/kept for profile completeness, but v1 entries and
+    exits are taker-only VWAP executions, so evaluate consumes only
+    `effective_taker_bps()`.
+    """
     if path is None:
         return FeeProfile()
-    p = Path(path)
-    if not p.exists():
-        return FeeProfile(reasons=(f"{UNKNOWN}:fee_profile_missing:{p}",), path=str(p))
-    try:
-        raw = yaml.safe_load(p.read_text())
-    except Exception as exc:
-        return FeeProfile(
-            reasons=(f"{UNKNOWN}:fee_profile_parse_error:{type(exc).__name__}:{exc}",),
-            path=str(p))
-    if not isinstance(raw, Mapping) or not isinstance(raw.get("venues"), Mapping):
-        return FeeProfile(reasons=(f"{UNKNOWN}:fee_profile_malformed",), path=str(p))
+    raw, path_str, err = _read_yaml_root(
+        path, label="fee_profile", container_key="venues",
+        container_type=Mapping)
+    if err is not None:
+        return FeeProfile(reasons=err, path=path_str)
+    assert raw is not None
     venues: dict[str, VenueFee] = {}
     reasons: list[str] = []
     for key, entry in raw["venues"].items():
@@ -286,7 +301,7 @@ def load_fee_profile(path: Optional[str]) -> FeeProfile:
         if discount is not None and not (0.0 <= discount <= 1.0):
             reasons.append(f"fee_profile_bad_discount:{venue}:{discount}")
         venues[venue] = VenueFee(taker_bps=taker, maker_bps=maker, discount=discount)
-    return FeeProfile(venues=venues, reasons=tuple(reasons), path=str(p))
+    return FeeProfile(venues=venues, reasons=tuple(reasons), path=path_str)
 
 
 # --- evidence pack -------------------------------------------------------------------
@@ -344,12 +359,24 @@ _CATEGORIES = (("events", (".json",)), ("leg_rules", (".yaml", ".yml", ".json"))
                ("special_funding", (".json",)))
 
 
+def _file_size(path: Path) -> Optional[int]:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
+
+
 def _sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
-def _verify_raw(root: Path, data: Mapping[str, Any]) -> tuple[Optional[tuple[str, str]],
-                                                               list[str]]:
+def _verify_raw(root: Path, data: Mapping[str, Any], *,
+                max_file_bytes: int = MAX_EVIDENCE_FILE_BYTES
+                ) -> tuple[Optional[tuple[str, str]], list[str]]:
     raw = data.get("raw_snapshot")
     if not isinstance(raw, Mapping):
         return None, ["missing_raw_snapshot"]
@@ -371,6 +398,11 @@ def _verify_raw(root: Path, data: Mapping[str, Any]) -> tuple[Optional[tuple[str
         return None, [f"raw_snapshot_outside_root:{rel}"]
     if not target.is_file():
         return None, [f"raw_snapshot_missing_file:{rel}"]
+    size = _file_size(target)
+    if size is None:
+        return None, [f"raw_snapshot_stat_error:{rel}"]
+    if size > max_file_bytes:
+        return None, [f"raw_snapshot_too_large:{rel}:{size}>{max_file_bytes}"]
     actual = _sha256_file(target)
     if actual.lower() != sha.strip().lower():
         return None, [f"raw_snapshot_sha256_mismatch:{rel}"]
@@ -450,6 +482,14 @@ def _req_str(data: Mapping[str, Any], key: str) -> str:
     return val.strip()
 
 
+def _req_int(data: Mapping[str, Any], key: str) -> int:
+    if key not in data or data.get(key) is None:
+        raise ValueError(f"missing required integer field {key}")
+    val = _int_strict(data.get(key), key)
+    assert val is not None
+    return val
+
+
 def _parse_event(data: Mapping[str, Any], source_ref: str) -> EventRevision:
     ex_raw = _req_str(data, "ex_date")
     ex_date = dt.date.fromisoformat(ex_raw)
@@ -480,14 +520,14 @@ def _parse_event(data: Mapping[str, Any], source_ref: str) -> EventRevision:
         batch=_req_str(data, "batch"),
         scope=_req_str(data, "scope"),
         ex_date=ex_date,
-        received_ts=_int_strict(data.get("received_ts"), "received_ts") or 0,
-        received_seq=_int_strict(data.get("received_seq"), "received_seq") or 0,
+        received_ts=_req_int(data, "received_ts"),
+        received_seq=_req_int(data, "received_seq"),
         source_ref=source_ref,
         components=tuple(comps),
         announcement_status=str(data.get("announcement_status", "ACTIVE")),
         record_date=rec_date, pay_date=pay_date,
         tz_name=str(data.get("tz_name", "America/New_York")),
-        published_ts=_int_strict(data.get("published_ts"), "published_ts") or 0,
+        published_ts=_req_int(data, "published_ts"),
         effective_from_ts=_int_strict(data.get("effective_from_ts"), "effective_from_ts"),
         effective_to_ts=_int_strict(data.get("effective_to_ts"), "effective_to_ts"),
         verified_ts=_int_strict(data.get("verified_ts"), "verified_ts"),
@@ -513,8 +553,8 @@ def _parse_leg_rule(data: Mapping[str, Any], source_ref: str) -> LegRule:
     return LegRule(
         event_id=_req_str(data, "event_id"), venue=_req_str(data, "venue"),
         native_id=_req_str(data, "native_id"), compensation=comp,
-        received_ts=_int_strict(data.get("received_ts"), "received_ts") or 0,
-        received_seq=_int_strict(data.get("received_seq"), "received_seq") or 0,
+        received_ts=_req_int(data, "received_ts"),
+        received_seq=_req_int(data, "received_seq"),
         source_ref=source_ref,
         compensation_fraction=_float_strict(data.get("compensation_fraction"),
                                             "compensation_fraction"),
@@ -558,7 +598,7 @@ def _parse_clock(data: Mapping[str, Any], source_ref: str) -> LegClock:
         observed_unlock_ts=_parse_ts(data.get("observed_unlock_ts"), tz,
                                      "observed_unlock_ts"),
         source_ref=source_ref,
-        received_seq=_int_strict(data.get("received_seq"), "received_seq") or 0)
+        received_seq=_req_int(data, "received_seq"))
 
 
 def _parse_exit(data: Mapping[str, Any], source_ref: str) -> ExitRecord:
@@ -635,7 +675,8 @@ _PARSERS = {
 }
 
 
-def _load_record(root: Path, kind: str, path: Path):
+def _load_record(root: Path, kind: str, path: Path, *,
+                 max_file_bytes: int = MAX_EVIDENCE_FILE_BYTES):
     rel = str(path.relative_to(root))
     try:
         text = path.read_text()
@@ -650,7 +691,7 @@ def _load_record(root: Path, kind: str, path: Path):
     reasons: list[str] = []
     if source_ref is None:
         reasons.append("missing_source_ref")
-    _, raw_reasons = _verify_raw(root, data)
+    _, raw_reasons = _verify_raw(root, data, max_file_bytes=max_file_bytes)
     reasons.extend(raw_reasons)
     if reasons:
         return None, EvidenceRecord(kind, rel, source_ref, False, tuple(reasons))
@@ -676,10 +717,17 @@ def _load_record(root: Path, kind: str, path: Path):
                                reviewed_by, reviewed_at)
 
 
-def load_evidence_pack(root_arg: Optional[str]) -> EvidencePack:
+def load_evidence_pack(root_arg: Optional[str], *,
+                       max_file_bytes: int = MAX_EVIDENCE_FILE_BYTES) -> EvidencePack:
     """Load and validate a human-verified evidence directory (never raises)."""
     if root_arg is None:
         return EvidencePack(digest=hashlib.sha256(b"[]").hexdigest())
+    if isinstance(max_file_bytes, bool) or not isinstance(max_file_bytes, int) \
+            or max_file_bytes <= 0:
+        return EvidencePack(
+            root=str(root_arg),
+            reasons=(f"{UNKNOWN}:evidence_max_file_bytes_invalid:{max_file_bytes}",),
+            digest=hashlib.sha256(b"[]").hexdigest())
     root = Path(root_arg)
     if not root.is_dir():
         return EvidencePack(
@@ -698,9 +746,18 @@ def load_evidence_pack(root_arg: Optional[str]) -> EvidencePack:
         files = sorted(p for p in d.iterdir()
                        if p.is_file() and p.suffix.lower() in suffixes)
         for path in files:
-            digest_parts.append([str(path.relative_to(root)),
-                                 _sha256_file(path)])
-            obj, meta = _load_record(root, kind, path)
+            rel = str(path.relative_to(root))
+            size = _file_size(path)
+            if size is None or size > max_file_bytes:
+                marker = "stat_error" if size is None else f"oversized:{size}"
+                digest_parts.append([rel, marker])
+                reason = ("record_file_stat_error" if size is None else
+                          f"record_file_too_large:{size}>{max_file_bytes}")
+                metas.append(EvidenceRecord(kind, rel, None, False, (reason,)))
+                continue
+            digest_parts.append([rel, _sha256_file(path)])
+            obj, meta = _load_record(root, kind, path,
+                                     max_file_bytes=max_file_bytes)
             metas.append(meta)
             if meta.accepted and obj is not None:
                 buckets[kind].append(obj)
@@ -715,7 +772,8 @@ def load_evidence_pack(root_arg: Optional[str]) -> EvidencePack:
 
 # --- health + view application ------------------------------------------------------
 
-def evidence_pack_health(pack: Optional[EvidencePack]) -> dict[str, Any]:
+def evidence_pack_health(pack: Optional[EvidencePack], *,
+                         unapplied: tuple[str, ...] = ()) -> dict[str, Any]:
     if pack is None:
         return {}
     return {
@@ -729,6 +787,7 @@ def evidence_pack_health(pack: Optional[EvidencePack]) -> dict[str, Any]:
         "rejected": [{"kind": r.kind, "path": r.path,
                       "source_ref": r.source_ref, "reasons": list(r.reasons)}
                      for r in pack.records if not r.accepted],
+        "unapplied": list(unapplied),
         "reasons": list(pack.reasons),
     }
 
@@ -774,11 +833,17 @@ def apply_evidence_inputs(
     - pack events/rules/clocks merge; pack leg rules replace live
       `unknown_leg_rule` placeholders for the same (event, native contract).
     - security master fills identity fields on matching admissions (missing
-      fields become None; machine contract fields are kept).
-    - fee profile attaches effective taker bps per leg; evaluate converts them
-      to per-share fees at the capacity/exit VWAPs (None stays UNKNOWN).
+      fields become None; machine contract fields are kept), but it never
+      resurrects an admission whose machine listing gate failed: `verified_ts`
+      stays unverified and `listing_ok` stays False.
+    - fee profile attaches effective taker bps per leg (an absent venue does
+      not wipe an exchange-published fee already on the scenario); evaluate
+      converts them to per-share fees at the capacity/exit VWAPs (None stays
+      UNKNOWN). `maker_bps` is profile completeness only: v1 entries/exits are
+      taker-only VWAP walks.
     - exits/special_funding overlay matching scenarios (exit records also
-      create a scenario when none exists).
+      create a scenario when none exists); unmatched special funding records
+      are recorded in `view.unapplied_evidence` with visible reasons.
     """
     cursor = view.cursor_seq
     revisions = list(view.revisions)
@@ -823,14 +888,19 @@ def apply_evidence_inputs(
                 leverage_direction=fields["leverage_direction"],
                 leverage_multiple=fields["leverage_multiple"],
                 split_version=fields["split_version"],
-                verified_ts=fields["verified_ts"],
+                verified_ts=(fields["verified_ts"] if a.listing_ok
+                             else a.verified_ts),
                 evidence_expires_ts=fields["evidence_expires_ts"],
-                native_symbol=fields["native_symbol"],
+                native_symbol=(fields["native_symbol"]
+                               if fields["native_symbol"] is not None
+                               else a.native_symbol),
+                listing_ok=a.listing_ok,
                 source_ref=_join_refs(
                     a.source_ref or "", str(fields["source_ref"] or ""))))
         admissions = updated
 
     scenarios = list(view.scenarios)
+    unapplied: list[str] = list(view.unapplied_evidence)
     if evidence_pack is not None:
         for exit_rec in evidence_pack.exits:
             matches = [i for i, s in enumerate(scenarios)
@@ -865,6 +935,7 @@ def apply_evidence_inputs(
                     exit_evidence=exit_rec.exit_evidence, stress=exit_rec.stress,
                     source_ref=_join_refs(s.source_ref, exit_rec.source_ref))
         for special_rec in evidence_pack.special_funding:
+            applied = False
             for i, s in enumerate(scenarios):
                 if s.event_id != special_rec.event_id:
                     continue
@@ -872,22 +943,35 @@ def apply_evidence_inputs(
                     scenarios[i] = dataclasses.replace(
                         s, long_specials=s.long_specials + (special_rec.entry,),
                         source_ref=_join_refs(s.source_ref, special_rec.source_ref))
+                    applied = True
                 elif special_rec.side < 0 and s.short_market_id == special_rec.market_id:
                     scenarios[i] = dataclasses.replace(
                         s, short_specials=s.short_specials + (special_rec.entry,),
                         source_ref=_join_refs(s.source_ref, special_rec.source_ref))
+                    applied = True
+            if not applied:
+                unapplied.append(
+                    f"special_funding_unmatched:{special_rec.event_id}:"
+                    f"{special_rec.market_id}:side={special_rec.side}:"
+                    f"{special_rec.entry.settlement_id}")
 
     if fee_profile is not None:
-        scenarios = [
-            dataclasses.replace(
+        updated_scenarios = []
+        for s in scenarios:
+            long_bps = fee_profile.effective_taker_bps_for(s.long_market_id)
+            short_bps = fee_profile.effective_taker_bps_for(s.short_market_id)
+            updated_scenarios.append(dataclasses.replace(
                 s,
-                long_fee_bps=fee_profile.effective_taker_bps_for(s.long_market_id),
-                short_fee_bps=fee_profile.effective_taker_bps_for(s.short_market_id))
-            for s in scenarios]
+                long_fee_bps=(long_bps if long_bps is not None
+                              else s.long_fee_bps),
+                short_fee_bps=(short_bps if short_bps is not None
+                               else s.short_fee_bps)))
+        scenarios = updated_scenarios
 
     for s in scenarios:
         cursor = max(cursor, s.received_seq)
     return dataclasses.replace(
         view, cursor_seq=cursor, revisions=tuple(revisions),
         leg_rules=tuple(rules), clocks=tuple(clocks),
-        admissions=tuple(admissions), scenarios=tuple(scenarios))
+        admissions=tuple(admissions), scenarios=tuple(scenarios),
+        unapplied_evidence=tuple(dict.fromkeys(unapplied)))

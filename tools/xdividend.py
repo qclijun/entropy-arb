@@ -62,6 +62,7 @@ from entropy_arb.cross.dividend_metadata import (  # noqa: E402
     fetch_arcus_corporate_actions,
     fetch_arcus_markets,
     fetch_binance_exchange_info,
+    margin_pressure_input_from_spec,
     parse_arcus_market,
     parse_binance_exchange_info,
     parse_hl_meta_and_asset_ctxs,
@@ -343,6 +344,15 @@ def emit_tick(now_ts: int, view: DividendView, cfg: DividendConfig,
               log: Callable[[str], None] = print,
               extra: Optional[dict] = None) -> EvaluationResult:
     result = evaluate_with_alerts(now_ts, view, cfg, tracker)
+    if view.unapplied_evidence:
+        merged: dict[str, Any] = dict(extra) if extra else {}
+        ep = dict(merged.get("evidence_pack") or {})
+        ep["unapplied"] = list(dict.fromkeys(
+            list(ep.get("unapplied") or []) + list(view.unapplied_evidence)))
+        merged["evidence_pack"] = ep
+        extra = merged
+        for reason in view.unapplied_evidence:
+            log(f"WARN evidence_unapplied {reason}")
     record = result_record(result, cfg, extra=extra)
     with open(out_dir / JSONL_NAME, "a") as fh:
         fh.write(json.dumps(record, sort_keys=True) + "\n")
@@ -472,6 +482,7 @@ def build_live_view(*, now_ts: int, markets: Any, quotes: Any, revisions: Any,
         return value
 
     admissions_list = list(admissions or ())
+    metadata_specs: dict[str, Any] = {}
     if not admissions_list:
         for m in markets:
             venue = str(m.venue)
@@ -506,11 +517,16 @@ def build_live_view(*, now_ts: int, markets: Any, quotes: Any, revisions: Any,
             except Exception as exc:  # noqa: BLE001 - fetch failure stays visible UNKNOWN
                 spec = unknown_contract_spec(
                     m, f"metadata_fetch_error:{type(exc).__name__}:{exc}")
+            metadata_specs[m.id] = spec
             admissions_list.append(admission_evidence_from_spec(spec))
             sources[f"metadata:{m.id}"] = {
                 "source_ref": spec.source_ref, "listing_ok": spec.listing_ok,
                 "qty_step": spec.qty_step, "min_notional": spec.min_notional,
                 "economic_multiplier": spec.economic_multiplier,
+                "taker_fee_bps": spec.taker_fee_bps,
+                "maker_fee_bps": spec.maker_fee_bps,
+                "initial_margin_fraction": spec.initial_margin_fraction,
+                "maintenance_margin_fraction": spec.maintenance_margin_fraction,
                 "reasons": list(spec.reasons),
             }
     pred_cache: dict[str, PredictedFunding] = {}
@@ -597,6 +613,24 @@ def build_live_view(*, now_ts: int, markets: Any, quotes: Any, revisions: Any,
                 short_pt = funding_point_from_predicted(
                     short_pred, venue=str(short_m.venue),
                     market_id=short_m.id, side=-1)
+                long_spec = metadata_specs.get(long_m.id)
+                short_spec = metadata_specs.get(short_m.id)
+                long_fee_bps = (long_spec.taker_fee_bps
+                                if long_spec is not None else None)
+                short_fee_bps = (short_spec.taker_fee_bps
+                                 if short_spec is not None else None)
+                margin_inputs = tuple(
+                    margin_pressure_input_from_spec(spec)
+                    for spec in (long_spec, short_spec)
+                    if spec is not None
+                    and (spec.maintenance_margin_fraction is not None
+                         or spec.initial_margin_fraction is not None))
+                meta_refs = [
+                    spec.source_ref for spec in (long_spec, short_spec)
+                    if spec is not None
+                    and (spec.taker_fee_bps is not None
+                         or spec.maintenance_margin_fraction is not None
+                         or spec.initial_margin_fraction is not None)]
                 next_seq_box[0] += 1
                 scenarios.append(PairScenario(
                     event_id=event_id, long_market_id=long_m.id,
@@ -604,8 +638,12 @@ def build_live_view(*, now_ts: int, markets: Any, quotes: Any, revisions: Any,
                     received_seq=next_seq_box[0],
                     long_funding_points=(long_pt,),
                     short_funding_points=(short_pt,),
+                    long_fee_bps=long_fee_bps,
+                    short_fee_bps=short_fee_bps,
+                    margin_inputs=margin_inputs,
                     source_ref=";".join(dict.fromkeys(
-                        [long_pt.source_ref, short_pt.source_ref]))))
+                        [long_pt.source_ref, short_pt.source_ref]
+                        + meta_refs))))
     view = DividendView(
         cursor_seq=next_seq_box[0], revisions=tuple(revisions),
         leg_rules=tuple(leg_rules), admissions=tuple(admissions_list),
