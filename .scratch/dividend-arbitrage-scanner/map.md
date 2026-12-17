@@ -26,6 +26,7 @@
 - 2026-12-16 用户确认开 [06](issues/06-xdividend-cli-adapters.md)：`tools/xdividend.py` 薄 CLI + 数据源适配器，做成可挂跑的只读监控（仍不下单、不改生产门禁、不启停服务）。
 - 2026-12-16 [06](issues/06-xdividend-cli-adapters.md) 完成：`tools/xdividend.py` 薄 CLI + `dividend_sources.py` 适配器（HL/Binance 预估资金费实盘样本核验、Arcus 事件 fixture、发行方/场所公告 UNKNOWN 回退），systemd 单元仅文件；双轴审查后修复默认路径缺腿健康、tick builder 接线、settlement 未知不伪造、poller 配置化、51 项变异证明回填。证据 `assets/t06-evidence.md`。实盘准入/时钟/费用假设仍 UNKNOWN（需来源样本），不假装可评分。
 - 2026-12-16 用户确认开 [07](issues/07-machine-sources-evidence-pack.md)（机器元数据 adapter + 人工核验证据包）→ 08（发行方/公告 parser + 独立事件验证）。已实测公开接口：Binance exchangeInfo/premiumIndex/fundingRate（含 `rateType` Special/Regular）、HL metaAndAssetCtxs（io dex）、Arcus markets/corporateActions；金额与公告原文仍需样本归档，不猜。
+- 2026-12-16 [07](issues/07-machine-sources-evidence-pack.md) 完成并合入集成分支（fa17eac）：`dividend_metadata.py`（Binance exchangeInfo/fundingRate、HL metaAndAssetCtxs、Arcus markets/corporateActions）与 `dividend_evidence.py`（security_master/fee_profile 配置、`--evidence-dir` 证据包 SHA/大小/schema 校验、未应用记录可见），CLI 新旗标与 EWY 样例端到端；双轴审查后修复 listing 门被 security-master 覆盖、时间/序号缺省 0、未匹配特殊流水静默丢弃、Arcus 费用/保证金接线，变异证明回填至 103 行。证据 `assets/t07-evidence.md`。仍未覆盖：HL min_notional 未公开（准入保持 UNKNOWN）、Arcus 无 EWY 市场、发行方/OCC parser 与独立事件验证归 08。
 
 ## Not yet specified
 
