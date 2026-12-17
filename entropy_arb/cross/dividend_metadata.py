@@ -98,6 +98,8 @@ class ContractSpec:
     margin_table_id: Optional[int] = None
     next_funding_ts: Optional[int] = None
     taker_fee_bps: Optional[float] = None
+    # Kept/validated from the published shape, but v1 entries and exits are
+    # taker-only VWAP walks, so evaluate consumes only taker_fee_bps.
     maker_fee_bps: Optional[float] = None
     initial_margin_fraction: Optional[float] = None
     maintenance_margin_fraction: Optional[float] = None
@@ -425,7 +427,8 @@ def admission_evidence_from_spec(
         economic_multiplier=spec.economic_multiplier,
         qty_step=spec.qty_step, min_notional=spec.min_notional,
         verified_ts=vts, evidence_expires_ts=exp,
-        source_ref=";".join(ref_parts), received_seq=received_seq)
+        source_ref=";".join(ref_parts), received_seq=received_seq,
+        listing_ok=spec.listing_ok)
 
 
 def margin_pressure_input_from_spec(spec: ContractSpec) -> MarginPressureInput:

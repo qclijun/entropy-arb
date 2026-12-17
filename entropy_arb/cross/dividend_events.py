@@ -436,6 +436,10 @@ class AdmissionEvidence:
     evidence_expires_ts: Optional[int] = None
     source_ref: str = ""
     received_seq: int = 0   # cursor visibility (review P2-4); 0 = always visible
+    # Machine listing gate (ticket 07 review P1): False means the venue
+    # metadata explicitly rejected the listing; overlays must never turn it
+    # into verified evidence.
+    listing_ok: bool = True
 
 
 def admission_from_market(market: Market, *, security_id: Optional[str],
@@ -495,6 +499,8 @@ def admit_pair(a: AdmissionEvidence, b: AdmissionEvidence, *,
             or not math.isclose(a.leverage_multiple, b.leverage_multiple, rel_tol=0.0, abs_tol=1e-12):
         reasons.append("leverage_mismatch")
     for ev in (a, b):
+        if not ev.listing_ok:
+            reasons.append(f"listing_not_ok:{ev.market_id}")
         if ev.economic_multiplier is None or not math.isfinite(ev.economic_multiplier) \
                 or ev.economic_multiplier <= 0:
             reasons.append(f"economic_multiplier_unknown:{ev.market_id}")

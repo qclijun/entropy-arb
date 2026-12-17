@@ -5,6 +5,8 @@
 # as a prefix ("hl" covers hl-io, hl-xyz; the longest matching key wins).
 # Missing taker_bps or discount -> fee UNKNOWN (None), never a silent zero.
 # effective taker fee = taker_bps * (1 - discount).
+# maker_bps is validated for profile completeness only: v1 entries and exits
+# are taker-only (marketable VWAP walks), so evaluate uses taker_bps only.
 schema_version: 1
 venues:
   binance:

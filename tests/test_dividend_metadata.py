@@ -96,11 +96,14 @@ def test_binance_exchange_info_missing_symbol_is_unknown_with_reason():
 
 
 def test_binance_exchange_info_malformed_payload_is_unknown():
-    for payload in (None, {}, {"symbols": "nope"}, {"symbols": [42]}):
+    for payload in (None, {}, {"symbols": "nope"}):
         spec = parse_binance_exchange_info(payload, market=BN)
         assert spec.listing_ok is False
         assert spec.qty_step is None and spec.min_notional is None
-        assert any("UNKNOWN" in r for r in spec.reasons)
+        assert any("binance_exchange_info_malformed" in r for r in spec.reasons)
+    rows = parse_binance_exchange_info({"symbols": [42]}, market=BN)
+    assert rows.listing_ok is False and rows.qty_step is None
+    assert any("binance_symbol_absent" in r for r in rows.reasons)
 
 
 def test_binance_exchange_info_non_trading_or_unsupported_contract_rejected():
@@ -265,7 +268,7 @@ def test_hl_meta_ctx_missing_coin_or_malformed_is_unknown():
     assert any("hl_coin_absent" in r for r in missing.reasons)
     malformed = parse_hl_meta_and_asset_ctxs("nope", market=HL_IO)
     assert malformed.listing_ok is False and malformed.qty_step is None
-    assert any("UNKNOWN" in r for r in malformed.reasons)
+    assert any("hl_coin_absent" in r for r in malformed.reasons)
 
 
 # --- Arcus /v1/markets -------------------------------------------------------------
@@ -321,7 +324,7 @@ def test_arcus_markets_malformed_is_unknown():
     for payload in (None, {}, {"markets": "nope"}):
         spec = parse_arcus_market(payload, market=ARCUS_SPY)
         assert spec.listing_ok is False and spec.qty_step is None
-        assert any("UNKNOWN" in r for r in spec.reasons)
+        assert any("arcus_markets_malformed" in r for r in spec.reasons)
 
 
 def test_arcus_margin_pressure_inputs_are_explicit_or_none():

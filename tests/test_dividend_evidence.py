@@ -27,11 +27,17 @@ from entropy_arb.cross.dividend import (  # noqa: E402
 from entropy_arb.cross.dividend_books import LegQuote  # noqa: E402
 from entropy_arb.cross.dividend_events import (  # noqa: E402
     AdmissionEvidence,
+    ComponentAmount,
     DividendConfig,
+    EventRevision,
+    LegRule,
     admit_pair,
     leg_amount,
 )
 from entropy_arb.cross.dividend_evidence import (  # noqa: E402
+    MAX_EVIDENCE_FILE_BYTES,
+    SecurityMaster,
+    SecurityRecord,
     apply_evidence_inputs,
     evidence_pack_health,
     input_sources_health,
@@ -40,6 +46,7 @@ from entropy_arb.cross.dividend_evidence import (  # noqa: E402
     load_security_master,
 )
 from entropy_arb.cross.dividend_funding import (  # noqa: E402
+    ExitEvidence,
     FundingPoint,
     RoundTripInputs,
     dedupe_special,
@@ -849,6 +856,41 @@ def test_evidence_pack_same_second_regular_funding_survives_special_entry():
     assert delayed.delta_per_share == pytest.approx(-0.001 * 100.0)
 
 
+@pytest.mark.parametrize("attr,expected", [
+    ("long_fee_bps", 5.0),
+    ("short_fee_bps", 4.5),
+])
+def test_fee_profile_overlay_sets_leg_bps(attr, expected):
+    view = _compose(ARRIVAL)
+    assert getattr(view.scenarios[0], attr) == pytest.approx(expected)
+
+
+def test_evidence_pack_missing_raw_snapshot_sha256_rejected(tmp_path):
+    root = copy_pack(tmp_path)
+    p = root / "events" / "ewy-final.json"
+    data = json.loads(p.read_text())
+    del data["raw_snapshot"]["sha256"]
+    p.write_text(json.dumps(data))
+    pack = load_evidence_pack(str(root))
+    assert pack.revisions == ()
+    rejected = [r for r in pack.records if not r.accepted]
+    assert any("missing_raw_snapshot_sha256" in x
+               for r in rejected for x in r.reasons)
+
+
+def test_evidence_pack_missing_raw_snapshot_path_rejected(tmp_path):
+    root = copy_pack(tmp_path)
+    p = root / "events" / "ewy-final.json"
+    data = json.loads(p.read_text())
+    del data["raw_snapshot"]["path"]
+    p.write_text(json.dumps(data))
+    pack = load_evidence_pack(str(root))
+    assert pack.revisions == ()
+    rejected = [r for r in pack.records if not r.accepted]
+    assert any("missing_raw_snapshot_path" in x
+               for r in rejected for x in r.reasons)
+
+
 def test_cli_input_flags_listed_in_startup_and_parse(tmp_path):
     ns = xdividend.parse_args(
         ["--out", str(tmp_path), "--evidence-dir", "e",
@@ -877,3 +919,303 @@ def test_new_modules_keep_read_only_import_surface():
         for forbidden in ("cross.execute", "place_order", "systemctl",
                           "subprocess", "os.system"):
             assert forbidden not in src, (rel, forbidden)
+
+
+# --- review fixes (P1/P2) ------------------------------------------------------------
+
+def test_security_master_overlay_does_not_resurrect_failed_listing_gate():
+    payload = fixture("binance-exchange-info-ewyusdt-sample-2026-12-17.json")["payload"]
+    sym = payload["symbols"][0]
+    halted = {"symbols": [dict(sym, status="SETTLING")]}
+    spec = parse_binance_exchange_info(halted, market=BN)
+    assert spec.listing_ok is False
+    b_failed = admission_evidence_from_spec(
+        spec, security={"security_id": "EWY", "issuer": "iShares",
+                        "share_class": "common", "leverage_direction": "NONE",
+                        "leverage_multiple": 1.0, "split_version": "v3",
+                        "verified_ts": 100})
+    assert b_failed.verified_ts is None
+    assert b_failed.listing_ok is False
+
+    h_payload = fixture("hl-meta-asset-ctxs-io-ewy-sample-2026-12-17.json")["payload"]
+    h_spec = parse_hl_meta_and_asset_ctxs(h_payload, market=HL_IO)
+    h_adm = dataclasses.replace(admission_evidence_from_spec(h_spec),
+                                min_notional=5.0)
+    sm = load_security_master(SECURITY_MASTER)
+    view = apply_evidence_inputs(
+        DividendView(cursor_seq=0, admissions=(b_failed, h_adm)),
+        security_master=sm)
+    b2, h2 = view.admissions
+    assert b2.verified_ts is None            # master must not resurrect it
+    assert b2.listing_ok is False
+    assert "binance_status_not_trading:SETTLING" in b2.source_ref
+    res = admit_pair(b2, h2, as_of_ts=200)
+    assert res.admitted is False
+    assert any("listing_not_ok:binance.EWY" in r for r in res.reasons)
+    assert any("evidence_unverified:binance.EWY" in r for r in res.reasons)
+
+    # Control: same master overlay on a valid listing admits with evidence.
+    valid_spec = parse_binance_exchange_info(payload, market=BN)
+    b_valid = admission_evidence_from_spec(valid_spec)
+    view2 = apply_evidence_inputs(
+        DividendView(cursor_seq=0, admissions=(b_valid, h_adm)),
+        security_master=sm)
+    b3, h3 = view2.admissions
+    assert b3.listing_ok is True and h3.listing_ok is True
+    assert b3.verified_ts == sm.records["EWY"].verified_ts == h3.verified_ts
+    assert admit_pair(b3, h3, as_of_ts=200).admitted is True
+
+
+def _distinct_security_master():
+    return SecurityMaster(records={
+        "EWY": SecurityRecord(
+            security_id="EWY", issuer="MasterIssuer",
+            share_class="master_class", leverage_direction="LONG",
+            leverage_multiple=2.5, split_version="m-v9", verified_ts=1234,
+            evidence_expires_ts=987654, source_ref="master:ref",
+            native_symbols={"binance.EWY": "MASTER_EWY"}),
+    })
+
+
+@pytest.mark.parametrize("field,expected", [
+    ("security_id", "EWY"),
+    ("issuer", "MasterIssuer"),
+    ("share_class", "master_class"),
+    ("leverage_direction", "LONG"),
+    ("leverage_multiple", 2.5),
+    ("split_version", "m-v9"),
+    ("verified_ts", 1234),
+    ("evidence_expires_ts", 987654),
+    ("native_symbol", "MASTER_EWY"),
+    ("source_ref", ("binance:exchangeInfo:EWYUSDT", "master:ref")),
+    ("qty_step", 0.01),
+    ("min_notional", 5.0),
+    ("economic_multiplier", 1.0),
+])
+def test_security_master_overlay_sets_field(field, expected):
+    payload = fixture("binance-exchange-info-ewyusdt-sample-2026-12-17.json")["payload"]
+    spec = parse_binance_exchange_info(payload, market=BN)
+    bare = admission_evidence_from_spec(spec)
+    view = apply_evidence_inputs(
+        DividendView(cursor_seq=0, admissions=(bare,)),
+        security_master=_distinct_security_master())
+    ev = view.admissions[0]
+    value = getattr(ev, field)
+    if field == "source_ref":
+        assert all(part in value for part in expected)
+    else:
+        assert value == expected
+    assert ev.listing_ok is True           # machine listing gate preserved
+
+
+@pytest.mark.parametrize("rel,field", [
+    ("events/ewy-final.json", "published_ts"),
+    ("events/ewy-final.json", "received_ts"),
+    ("events/ewy-final.json", "received_seq"),
+    ("leg_rules/binance-ewy.yaml", "received_ts"),
+    ("leg_rules/binance-ewy.yaml", "received_seq"),
+    ("clocks/binance-ewy.json", "received_seq"),
+])
+def test_evidence_pack_missing_time_sequence_fields_rejected(tmp_path, rel, field):
+    root = copy_pack(tmp_path)
+    p = root / rel
+    if p.suffix == ".json":
+        data = json.loads(p.read_text())
+        data.pop(field)
+        p.write_text(json.dumps(data))
+    else:
+        data = yaml.safe_load(p.read_text())
+        data.pop(field)
+        p.write_text(yaml.safe_dump(data))
+    pack = load_evidence_pack(str(root))
+    assert len(pack.records) == 7
+    rejected = [r for r in pack.records if not r.accepted]
+    assert len(rejected) == 1 and rejected[0].path == rel
+    assert field in " ".join(rejected[0].reasons)
+    assert evidence_pack_health(pack)["rejected"][0]["path"] == rel
+
+
+@pytest.mark.parametrize("rel,field", [
+    ("events/ewy-final.json", "published_ts"),
+    ("events/ewy-final.json", "received_ts"),
+    ("events/ewy-final.json", "received_seq"),
+    ("leg_rules/binance-ewy.yaml", "received_ts"),
+    ("leg_rules/binance-ewy.yaml", "received_seq"),
+])
+def test_evidence_pack_null_time_sequence_fields_rejected(tmp_path, rel, field):
+    root = copy_pack(tmp_path)
+    p = root / rel
+    if p.suffix == ".json":
+        data = json.loads(p.read_text())
+        data[field] = None
+        p.write_text(json.dumps(data))
+    else:
+        data = yaml.safe_load(p.read_text())
+        data[field] = None
+        p.write_text(yaml.safe_dump(data))
+    pack = load_evidence_pack(str(root))
+    rejected = [r for r in pack.records if not r.accepted]
+    assert len(rejected) == 1 and rejected[0].path == rel
+    assert field in " ".join(rejected[0].reasons)
+
+
+def test_evidence_pack_unmatched_special_funding_visible_reason(tmp_path):
+    root = copy_pack(tmp_path)
+    sp = root / "special_funding" / "ewy-binance-long.json"
+    data = json.loads(sp.read_text())
+    data["market_id"] = "hl-xyz.EWY"       # no scenario/leg matches this
+    sp.write_text(json.dumps(data))
+    pack = load_evidence_pack(str(root))
+    view = apply_evidence_inputs(
+        _base_view(ARRIVAL), evidence_pack=pack,
+        security_master=load_security_master(SECURITY_MASTER),
+        fee_profile=load_fee_profile(FEE_PROFILE))
+    assert any("special_funding_unmatched" in r
+               and "sample:EWY:special:1" in r
+               for r in view.unapplied_evidence)
+    cfg = DividendConfig(scan_tiers_usd=(500.0,), safety_margin_sec=0)
+    res = evaluate(ARRIVAL, view, cfg)
+    assert any("special_funding_unmatched" in r for r in res.health.reasons)
+
+
+def test_cli_unmatched_special_funding_in_sources_and_warn(tmp_path, capsys):
+    root = copy_pack(tmp_path)
+    sp = root / "special_funding" / "ewy-binance-long.json"
+    data = json.loads(sp.read_text())
+    data["market_id"] = "hl-xyz.EWY"
+    sp.write_text(json.dumps(data))
+
+    class Provider:
+        def __call__(self, now_ts, tick):
+            return _base_view(now_ts)
+
+    rc = xdividend.main(
+        ["--once", "--out", str(tmp_path / "out"), "--tiers", "500",
+         "--safety-margin", "0", "--evidence-dir", str(root),
+         "--security-master", SECURITY_MASTER, "--fee-profile", FEE_PROFILE],
+        provider=Provider(), now_fn=lambda: float(ARRIVAL), sleep_fn=lambda s: None)
+    assert rc == 0
+    rec = [json.loads(line) for line in
+           (tmp_path / "out" / "dividend.jsonl").read_text().splitlines()
+           if line.strip()][0]
+    unapplied = rec["sources"]["evidence_pack"]["unapplied"]
+    assert any("special_funding_unmatched" in r and "sample:EWY:special:1" in r
+               for r in unapplied)
+    assert "WARN evidence_unapplied" in capsys.readouterr().out
+
+
+def test_evidence_pack_oversized_record_file_rejected_visible(tmp_path):
+    root = copy_pack(tmp_path)
+    big = root / "events" / "zz-oversized.json"
+    with open(big, "wb") as fh:
+        fh.truncate(MAX_EVIDENCE_FILE_BYTES + 1)
+    pack = load_evidence_pack(str(root))
+    assert len(pack.revisions) == 1        # valid records still load
+    rejected = [r for r in pack.records if not r.accepted]
+    assert len(rejected) == 1
+    assert rejected[0].path == "events/zz-oversized.json"
+    assert any("record_file_too_large" in r for r in rejected[0].reasons)
+    assert "record_file_too_large" in str(evidence_pack_health(pack)["rejected"])
+
+
+def test_evidence_pack_configurable_max_file_bytes_rejects(tmp_path):
+    root = copy_pack(tmp_path)
+    pack = load_evidence_pack(str(root), max_file_bytes=8)
+    assert len(pack.records) == 7
+    assert all(not r.accepted for r in pack.records)
+    assert all(any("record_file_too_large" in x for x in r.reasons)
+               for r in pack.records)
+
+
+def test_evidence_pack_oversized_raw_snapshot_rejected(tmp_path):
+    root = copy_pack(tmp_path)
+    big = root / "issuer" / "ewy-20261215" / "raw-big.bin"
+    with open(big, "wb") as fh:
+        fh.truncate(MAX_EVIDENCE_FILE_BYTES + 1)
+    p = root / "events" / "ewy-final.json"
+    data = json.loads(p.read_text())
+    data["raw_snapshot"]["path"] = "issuer/ewy-20261215/raw-big.bin"
+    p.write_text(json.dumps(data))
+    pack = load_evidence_pack(str(root))
+    assert pack.revisions == ()
+    rejected = [r for r in pack.records if not r.accepted]
+    assert any("raw_snapshot_too_large" in x for r in rejected for x in r.reasons)
+
+
+def _build_arcus_spy_view():
+    now = ARRIVAL
+    arcus_spy = Market(venue="arcus", base="SPY", native="SPY-USD")
+    hl_spy = Market(venue="hl-io", base="SPY", native="io:SPY")
+    rev = EventRevision(
+        revision_id="spy-rev-1", security_id="SPY",
+        action_type="CASH_DISTRIBUTION", batch="2026Q4", scope="ISSUER",
+        ex_date=dt.date(2026, 12, 15), received_ts=now, received_seq=1,
+        source_ref="issuer:spy",
+        components=(ComponentAmount(kind="ORDINARY", status="FINAL",
+                                    amount_low=1.0, amount_high=1.0,
+                                    currency="USD"),))
+
+    def arcus_markets():
+        return fixture("arcus-markets-spyusd-sample-2026-12-17.json")["payload"]
+
+    return xdividend.build_live_view(
+        now_ts=now, markets=[arcus_spy, hl_spy], quotes=(),
+        revisions=(rev,), next_seq_box=[0],
+        arcus_markets_fetcher=arcus_markets)
+
+
+def test_live_builder_wires_arcus_long_leg_fee_bps():
+    view, _sources = _build_arcus_spy_view()
+    sc = next(s for s in view.scenarios if s.long_market_id == "arcus.SPY")
+    assert sc.long_fee_bps == pytest.approx(2.25)
+    assert sc.short_fee_bps is None
+
+
+def test_live_builder_wires_arcus_short_leg_fee_bps():
+    view, _sources = _build_arcus_spy_view()
+    sc = next(s for s in view.scenarios if s.short_market_id == "arcus.SPY")
+    assert sc.short_fee_bps == pytest.approx(2.25)
+    assert sc.long_fee_bps is None
+
+
+def test_live_builder_wires_arcus_margin_inputs_unknown_visible():
+    now = ARRIVAL
+    view, sources = _build_arcus_spy_view()
+    sc = next(s for s in view.scenarios if s.long_market_id == "arcus.SPY")
+    margins = {m.market_id: m for m in sc.margin_inputs}
+    assert set(margins) == {"arcus.SPY"}    # HL publishes no margin fields
+    am = margins["arcus.SPY"]
+    assert am.maintenance_margin_per_share == pytest.approx(704.68 * 0.013334)
+    assert am.initial_margin_per_share == pytest.approx(704.68 * 0.02)
+    assert am.adverse_move_per_share is None  # not published -> stays UNKNOWN
+    meta = sources["metadata:arcus.SPY"]
+    assert meta["taker_fee_bps"] == pytest.approx(2.25)
+    assert meta["maintenance_margin_fraction"] == pytest.approx(0.013334)
+
+    # The wired margin inputs surface as an explicit UNKNOWN pressure, not 0.
+    rule_l = LegRule(event_id=EVENT_ID, venue="arcus", native_id="arcus.SPY",
+                     compensation="FULL", received_ts=now, received_seq=1,
+                     source_ref="test", eligibility_snapshot_ts=1,
+                     eligibility_verified=True, exclusion_verified=True,
+                     basis="VERIFIED")
+    rule_s = LegRule(event_id=EVENT_ID, venue="hl-io", native_id="hl-io.SPY",
+                     compensation="FULL", received_ts=now, received_seq=2,
+                     source_ref="test", eligibility_snapshot_ts=1,
+                     eligibility_verified=True, exclusion_verified=True,
+                     basis="VERIFIED")
+    b = round_trip_breakdown(RoundTripInputs(
+        long_entry_vwap=100.0, short_entry_vwap=99.0,
+        long_open_fee=0.05, short_open_fee=0.05,
+        long_exit_vwap=99.0, short_exit_vwap=100.0,
+        long_exit_fee=0.05, short_exit_fee=0.05,
+        other_incremental_costs=0.0, distribution_amount_per_share=1.0,
+        long_rule=rule_l, short_rule=rule_s, as_of_ts=now,
+        exit_evidence=ExitEvidence(expected_exit_ts=now + 100, basis="test",
+                                   reliable=True, source_ref="test"),
+        entry_ts=now, expected_exit_ts=now + 100, delayed_exit_ts=now + 200,
+        tier_usd=500.0, matched_qty=1.0, margin_inputs=sc.margin_inputs))
+    assert "margin_pressure_unknown" in b.reasons
+    pressure = {m.market_id: m for m in b.margin_pressure}
+    assert pressure["arcus.SPY"].status == "UNKNOWN"
+    assert any("margin_input_unknown:adverse_move" in r
+               for r in pressure["arcus.SPY"].reasons)

@@ -126,6 +126,9 @@ class DividendView:
     reference_price_seqs: Mapping[str, int] = field(default_factory=dict)
     gate_strategies: tuple[str, ...] = ()   # caller-supplied (§3); empty = no gate windows
     recording_plan: Optional[RecordingPlan] = None
+    # Evidence-pack records that could not be attached (ticket 07 review P2):
+    # surfaced in health reasons, never silently dropped.
+    unapplied_evidence: tuple[str, ...] = ()
 
 
 # --- outputs ---------------------------------------------------------------------
@@ -588,6 +591,7 @@ def evaluate(now_ts: int, view: DividendView, cfg: Optional[DividendConfig] = No
                 missing_markets.add(m)
         gaps.extend(view.recording_plan.gaps)
     health_reasons: list[str] = []
+    health_reasons.extend(f"evidence_unapplied:{r}" for r in view.unapplied_evidence)
     if missing_markets:
         health_reasons.extend(f"missing_quote:{m}" for m in sorted(missing_markets))
     degraded_count = sum(1 for s in scores_t if s.degraded)
