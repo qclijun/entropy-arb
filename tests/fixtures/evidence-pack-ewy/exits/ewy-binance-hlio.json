@@ -1,0 +1,21 @@
+{
+  "event_id": "EWY:CASH_DISTRIBUTION:2026Q4",
+  "long_market_id": "binance.EWY",
+  "short_market_id": "hl-io.EWY",
+  "expected_exit_ts": 1797296400,
+  "delayed_exit_ts": 1797300000,
+  "basis": "SAME_SCALE_EXIT_BOOK",
+  "reliable": true,
+  "other_incremental_costs": 0.0,
+  "stress": {
+    "comp_shortfall_per_share": 0.0,
+    "short_overcharge_per_share": 0.0,
+    "exit_spread_worsening_per_share": 0.0
+  },
+  "received_seq": 4,
+  "source_ref": "sample:exit:EWY:2026-12-15",
+  "raw_snapshot": {
+    "path": "book/ewy-20261215/raw.json",
+    "sha256": "825e7ef82345b10fcc41e7c731f145ca36f15c4865bbaacd304a60eb455e12f2"
+  }
+}

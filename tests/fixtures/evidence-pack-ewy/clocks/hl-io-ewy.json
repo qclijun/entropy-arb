@@ -1,0 +1,38 @@
+{
+  "event_id": "EWY:CASH_DISTRIBUTION:2026Q4",
+  "market_id": "hl-io.EWY",
+  "venue": "hl-io",
+  "tz_name": "UTC",
+  "eligible": [
+    {
+      "start": "2026-12-14T00:00:00Z",
+      "end": "2026-12-15T01:00:00Z",
+      "tz_name": "UTC"
+    }
+  ],
+  "increase_banned": [
+    {
+      "start": "2026-12-15T00:30:00Z",
+      "end": "2026-12-15T01:00:00Z",
+      "tz_name": "UTC"
+    }
+  ],
+  "halted": [],
+  "eligibility_snapshot_ts": 1797206400,
+  "eligibility_verified": true,
+  "evidence_expires_ts": 4000000000,
+  "regular_settlement_ts": [
+    1797296400
+  ],
+  "special_settlement_ts": null,
+  "ex_ts": null,
+  "us_open_ts": null,
+  "index_switch_ts": null,
+  "observed_unlock_ts": null,
+  "received_seq": 3,
+  "source_ref": "sample:clock:EWY:2026-12-15",
+  "raw_snapshot": {
+    "path": "hl/ewy-20261215/raw.json",
+    "sha256": "def50b263cbddc22b18ebd17f6ae5c3fca90a3b18c154323bb90cb5a5f120b3d"
+  }
+}

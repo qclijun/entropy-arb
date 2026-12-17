@@ -422,11 +422,11 @@ def net_compensation(long_rule: LegRule, short_rule: LegRule,
 class AdmissionEvidence:
     """Per-listing evidence that a native contract is the claimed exposure."""
     market_id: str                    # Market.id, e.g. binance.EWY / hl-io.EWY
-    native_symbol: str                # venue ticker (never sufficient alone)
+    native_symbol: Optional[str]              # venue ticker (never sufficient alone)
     security_id: Optional[str] = None
     issuer: Optional[str] = None
     share_class: Optional[str] = None
-    leverage_direction: str = "NONE"  # NONE | LONG | SHORT
+    leverage_direction: Optional[str] = "NONE"  # NONE | LONG | SHORT; None = UNKNOWN
     leverage_multiple: Optional[float] = None
     split_version: Optional[str] = None
     economic_multiplier: Optional[float] = None   # cf. Market.ct
@@ -487,7 +487,10 @@ def admit_pair(a: AdmissionEvidence, b: AdmissionEvidence, *,
             reasons.append(f"{label}_unknown")
         elif x is not None and y is not None and x.strip().upper() != y.strip().upper():
             reasons.append(f"{label}_mismatch")
-    if a.leverage_direction.strip().upper() != b.leverage_direction.strip().upper() \
+    if _missing(a.leverage_direction) or _missing(b.leverage_direction):
+        reasons.append("leverage_direction_unknown")
+    if (a.leverage_direction or "").strip().upper() \
+            != (b.leverage_direction or "").strip().upper() \
             or a.leverage_multiple is None or b.leverage_multiple is None \
             or not math.isclose(a.leverage_multiple, b.leverage_multiple, rel_tol=0.0, abs_tol=1e-12):
         reasons.append("leverage_mismatch")

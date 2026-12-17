@@ -1,0 +1,130 @@
+{
+  "_source": "GET https://api.arcus.xyz/v1/markets fetched live 2026-12-17T12:36Z (full payload 181731 bytes, 92 markets, EWY absent); payload trim: markets=[SPY-USD entry verbatim]",
+  "payload": {
+    "markets": [
+      {
+        "marketDisplayName": "SPY-USD",
+        "fullAssetName": "SPDR S&P 500 ETF Trust",
+        "marketId": 23,
+        "status": "ONLINE",
+        "baseAsset": "SPY",
+        "quoteAsset": "USD",
+        "tickSize": "0.01",
+        "stepSize": "0.0000001",
+        "tickTiers": [
+          {
+            "upToPrice": "5000",
+            "tick": "0.01"
+          },
+          {
+            "upToPrice": "10000",
+            "tick": "0.02"
+          },
+          {
+            "upToPrice": "20000",
+            "tick": "0.05"
+          },
+          {
+            "upToPrice": "50000",
+            "tick": "0.1"
+          },
+          {
+            "upToPrice": "100000",
+            "tick": "0.2"
+          },
+          {
+            "tick": "0.5"
+          }
+        ],
+        "minOrderNotional": "5",
+        "minOrderSize": "0.001",
+        "maxOrderSize": "10000",
+        "oraclePrice": "704.93",
+        "markPrice": "704.68",
+        "lastTradePrice": "704.69",
+        "fundingRate": "-0.000015714496960884",
+        "nextFundingRate": "-0.00002472777366927791",
+        "nextFundingAt": 1797512400,
+        "priceChange24h": "0.0167",
+        "volume24h": "43459.16",
+        "volume24hNotional": "30236880.83",
+        "high24h": "705.37",
+        "low24h": "687.3",
+        "trades24h": 36872,
+        "openInterest": "27613.6625539",
+        "openInterestCapNotional": "128000000",
+        "liquidationFeePpm": 2000,
+        "initialMarginFraction": "0.02",
+        "maintenanceMarginFraction": "0.013334",
+        "offHoursInitialMarginFraction": "0.03",
+        "regularTradingHours": {
+          "startSecondsOfDay": 14400,
+          "endSecondsOfDay": 72000,
+          "timezone": "America/New_York",
+          "isOvernight": false
+        },
+        "isOutsideRth": false,
+        "currentSettlementPrice": null,
+        "upperTradingBound": null,
+        "lowerTradingBound": null,
+        "nextUpperTradingBound": null,
+        "nextLowerTradingBound": null,
+        "isUpperInExpansionZone": null,
+        "isLowerInExpansionZone": null,
+        "upperZoneEnteredAt": null,
+        "upperExpectedExpansionAt": null,
+        "lowerZoneEnteredAt": null,
+        "lowerExpectedExpansionAt": null,
+        "markTier": "FAST",
+        "type": "PERPETUAL",
+        "category": "INDICES",
+        "addedTimestamp": 1778786860,
+        "assetResolution": "10000000000",
+        "pythId": "1398",
+        "baseMakerFeePpm": 150,
+        "baseTakerFeePpm": 450,
+        "hasCustomFeeSchedule": true,
+        "effectiveMakerFeePpm": 0,
+        "effectiveTakerFeePpm": 225,
+        "feeTiers": [
+          {
+            "level": 0,
+            "makerFeePpm": 0,
+            "takerFeePpm": 225
+          },
+          {
+            "level": 1,
+            "makerFeePpm": 0,
+            "takerFeePpm": 190
+          },
+          {
+            "level": 2,
+            "makerFeePpm": 0,
+            "takerFeePpm": 160
+          },
+          {
+            "level": 3,
+            "makerFeePpm": 0,
+            "takerFeePpm": 135
+          },
+          {
+            "level": 4,
+            "makerFeePpm": 0,
+            "takerFeePpm": 115
+          },
+          {
+            "level": 5,
+            "makerFeePpm": -20,
+            "takerFeePpm": 100
+          },
+          {
+            "level": 6,
+            "makerFeePpm": -30,
+            "takerFeePpm": 95
+          }
+        ],
+        "upcomingCorporateActions": []
+      }
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 # 07 · 机器数据源适配器与人工核验证据包
 
-**Status:** todo
+**Status:** done
 
 Status: ready-for-agent
 
@@ -60,3 +60,15 @@ Status: ready-for-agent
 
 - 不改生产门禁/配置、不下单、不启停服务。
 - 不猜测 HTML/PDF 解析（归 08 票）；本票只收已核验结构的 JSON 接口与规范化证据包。
+
+## Answer
+
+新增只读机器元数据适配器与人工核验证据包入口（不猜字段、不静默置零，未触生产门禁/下单/服务控制）：
+
+- `entropy_arb/cross/dividend_metadata.py`：Binance `exchangeInfo`（EWYUSDT 实测 `TRADIFI_PERPETUAL/TRADING`、`LOT_SIZE.stepSize=0.01`、`MIN_NOTIONAL=5`、乘数取 `Market.ct`；status/contractType/base/quote 门禁，缺 filter→None+原因）、Binance `fundingRate` 仅 `rateType=Special` 产出 `SpecialFundingEntry`（稳定键 `binance:<symbol>:<ms>:<rateType>`，金额 `-side*rate*mark`，缺 markPrice→None，Regular 行不混入、计数可见；04 去重保留）、HL `metaAndAssetCtxs`（`szDecimals → 10^-sz` 步长、`maxLeverage/marginTableId`、ctx mark/funding/oracle；HL 无公开最低名义→None+`hl_min_notional_unpublished`，02 因此拒绝 HL 腿）、Arcus `/v1/markets`（SPY-USD 实测 shape：baseAsset/fullAssetName/stepSize/minOrderSize/minOrderNotional/effective fee ppm/margin fractions/nextFundingAt/upcomingCorporateActions；EWY 当前不在 92 个市场中→`arcus_market_absent:EWY-USD` UNKNOWN）、Arcus corporateActions 400 可见（`SourceFetchError` 点名 `arcus_corporate_actions_http_400:EWY-USD`，`CalendarPoller` health 展示；SPY 200 复用现有 `parse_arcus_actions`）。Binance premiumIndex 复用既有 adapter，补测缺 `nextFundingTime` 保持 None+UNKNOWN。全部只读、可注入 fetcher；畸形/超时/缺字段→显式 UNKNOWN+原因。
+- `entropy_arb/cross/dividend_evidence.py`：`security_master.example.yaml` / `fee_profile.example.yaml` 示例与加载器（缺文件/缺字段→None/UNKNOWN+可见原因；`evidence_expires_ts` 交由 02 拒绝；费用率按 VWAP 在 `evaluate` 换算，缺 venue/费率→费用 None 降级阻断）；`--evidence-dir` 证据包导入（events/leg_rules/clocks/exits/special_funding，逐条校验 `source_ref`、`raw_snapshot{path,sha256}` 与 schema，坏条目不进入域对象且原因列在 `sources.evidence_pack.rejected` + WARN 日志；不静默丢弃）。证据包格式与原始快照 `<source>/<id>/raw.*` + `manifest.json` 约定写入 `assets/t07-evidence.md`。
+- `tools/xdividend.py`：新增 `--security-master`、`--fee-profile`、`--evidence-dir`；live builder 无显式 admissions 时按实测元数据构造 `AdmissionEvidence` 并在 `sources.metadata:*` 记录；`_live_main` 将证据包修订并入 builder 让包内事件也取资金费，并统一应用证据/主数据/费率覆盖。`PairScenario` 新增可选 `long_fee_bps/short_fee_bps`，`AdmissionEvidence.leverage_direction` 允许 None 并在 `admit_pair` 以 `leverage_direction_unknown` 拒绝；既有 API 兼容。
+- 测试：`tests/test_dividend_metadata.py`（24）+ `tests/test_dividend_evidence.py`（35）共 59 条离线 fixture 测试。EWY 样例包明确标注为时序/算术回归样本（非独立事件验证）：T05 00:00:44 定版→截止 00:30、`seconds_left=1756`、00:31 到达无开仓提示；T07 通过导入包规则/特殊资金费/退出证据 + 费率档位复现净收益 3.9516985（容差 1e-5，固定四笔费用合计 0.2426715）。CLI `--once` 产出与库 `evaluate(apply_evidence_inputs(...))` 逐字段一致；坏 SHA/缺来源/过期规则/缺费率均可见原因并阻断升级。
+- 验证：`scripts/check.sh` 全绿 **1121 passed, 4 skipped**（跳过明细：1x live xdividend smoke、1x Ondo sandbox creds、2x spy sampled depth），19 subtests passed；mypy clean **68 source files**（新增两模块已入 `scripts/check.sh` 枚举）。54 行有效变异证明见 `assets/t07-evidence.md`（含每行 file:line 与失败断言）。
+- 未覆盖/残余：HL 最低名义无公开来源，实盘 HL 准入仍 UNKNOWN（样例 CLI 测试以测试专用 min_notional 才走通升级路径，已明示）；Arcus 当前无 EWY 市场/公司行动（400 可见）；Binance fundingRate 特殊结算仅作为 adapter+证据包输入，未自动挂到实时情景（缺事件窗口过滤）；保证金 adverse move 无机器来源保持 UNKNOWN；发行方/OCC HTML/PDF parser 与独立事件验证留 08。
+
